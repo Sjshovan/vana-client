@@ -13,6 +13,7 @@ pub const TEXT_EM: f32 = 14.0;
 pub const TEXT_DY: f32 = -0.5;
 const REGULAR: &[u8] = include_bytes!("../../assets/fonts/FiraSans-Regular.ttf");
 const BOLD: &[u8] = include_bytes!("../../assets/fonts/FiraSans-SemiBold.ttf");
+const SYMBOL_FALLBACK: &[u8] = include_bytes!("../../assets/fonts/Inter-SemiBold.ttf");
 /// Raster sizes (em, px): the smallest at or above the size on screen.
 const BUCKETS: [u16; 10] = [10, 12, 14, 16, 20, 24, 28, 34, 42, 56];
 
@@ -52,7 +53,26 @@ fn atlas() -> &'static Mutex<Atlas> {
 }
 
 fn face(f: Face) -> FontRef<'static> {
-    FontRef::try_from_slice(if f == Face::Bold { BOLD } else { REGULAR }).expect("bundled Inter")
+    FontRef::try_from_slice(if f == Face::Bold { BOLD } else { REGULAR }).expect("bundled Fira Sans")
+}
+
+fn fallback_face() -> FontRef<'static> {
+    FontRef::try_from_slice(SYMBOL_FALLBACK).expect("bundled Inter SemiBold")
+}
+
+/// Resolves `c` against `f`, falling back to Inter SemiBold when Fira Sans returns `.notdef` (e.g. ♪, ▶, triangles).
+fn resolve_glyph(c: char, f: Face) -> (FontRef<'static>, ab_glyph::GlyphId, bool) {
+    let primary = face(f);
+    let id = primary.glyph_id(c);
+    if id != ab_glyph::GlyphId(0) {
+        return (primary, id, false);
+    }
+    let fb = fallback_face();
+    let fb_id = fb.glyph_id(c);
+    if fb_id != ab_glyph::GlyphId(0) {
+        return (fb, fb_id, true);
+    }
+    (primary, id, false)
 }
 
 /// Screen pixels per layout pixel, from the last frame.
@@ -87,9 +107,8 @@ impl Atlas {
     }
 
     fn raster(&mut self, c: char, f: Face, px: u16) -> Option<Glyph> {
-        let font = face(f);
+        let (font, id, _) = resolve_glyph(c, f);
         let scale = PxScale::from(px as f32);
-        let id = font.glyph_id(c);
         let adv = font.as_scaled(scale).h_advance(id);
         let Some(o) = font.outline_glyph(id.with_scale_and_position(scale, point(0.0, 0.0))) else {
             return Some(Glyph { at: [0; 4], off: [0.0; 2], adv });
@@ -130,17 +149,17 @@ fn bucket(em: f32) -> (u16, f32) {
 /// A string's width at `em` layout pixels.
 pub fn width(s: &str, f: Face, em: f32) -> f32 {
     let (px, k) = bucket(em);
-    let font = face(f);
-    let sf = font.as_scaled(PxScale::from(px as f32));
+    let scale = PxScale::from(px as f32);
     let mut prev = None;
     let mut w = 0.0;
     for c in s.chars() {
-        let id = sf.glyph_id(c);
-        if let Some(p) = prev {
+        let (font, id, is_fallback) = resolve_glyph(c, f);
+        let sf = font.as_scaled(scale);
+        if !is_fallback && let Some(p) = prev {
             w += sf.kern(p, id);
         }
         w += sf.h_advance(id);
-        prev = Some(id);
+        prev = (!is_fallback).then_some(id);
     }
     w * k
 }
@@ -148,19 +167,18 @@ pub fn width(s: &str, f: Face, em: f32) -> f32 {
 /// A string's glyph quads (layout rect, atlas uv) from x with its line's top at `top`; and the end x.
 pub fn layout(s: &str, f: Face, em: f32, x: f32, top: f32) -> (Vec<([f32; 4], [f32; 4])>, f32) {
     let (px, k) = bucket(em);
-    let font = face(f);
-    let sf = font.as_scaled(PxScale::from(px as f32));
-    let base = top + sf.ascent() * k;
+    let scale = PxScale::from(px as f32);
+    let base = top + face(f).as_scaled(scale).ascent() * k;
     let Ok(mut a) = atlas().lock() else { return (Vec::new(), x) };
     let mut out = Vec::with_capacity(s.len());
     let mut pen = 0.0f32;
     let mut prev = None;
     for c in s.chars() {
-        let id = sf.glyph_id(c);
-        if let Some(p) = prev {
-            pen += sf.kern(p, id);
+        let (font, id, is_fallback) = resolve_glyph(c, f);
+        if !is_fallback && let Some(p) = prev {
+            pen += font.as_scaled(scale).kern(p, id);
         }
-        prev = Some(id);
+        prev = (!is_fallback).then_some(id);
         let Some(g) = a.glyph(c, f, px) else { continue };
         if g.at[2] > 0 {
             let side = a.side as f32;
@@ -171,4 +189,23 @@ pub fn layout(s: &str, f: Face, em: f32, x: f32, top: f32) -> (Vec<([f32; 4], [f
         pen += g.adv;
     }
     (out, x + pen * k)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn symbol_fallback_rasterizes_music_note_and_menu_triangles() {
+        for ch in ['\u{266A}', '\u{25B6}', '\u{25B3}', '\u{25B2}', '\u{25BD}', '\u{25BC}'] {
+            let (_, id, is_fallback) = resolve_glyph(ch, Face::Regular);
+            assert!(is_fallback, "expected Inter-SemiBold fallback for {ch:?}");
+            assert_ne!(id, ab_glyph::GlyphId(0), "missing fallback glyph for {ch:?}");
+        }
+        let sample = "fortunery?\u{266A} \u{25B6} \u{25BC}";
+        assert!(width(sample, Face::Regular, TEXT_EM) > 0.0);
+        let (quads, end_x) = layout(sample, Face::Regular, TEXT_EM, 0.0, 0.0);
+        assert!(end_x > 0.0);
+        assert!(quads.len() >= 10);
+    }
 }
