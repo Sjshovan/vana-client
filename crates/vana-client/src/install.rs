@@ -19,19 +19,38 @@ pub fn installer_volume_name(i: usize) -> String {
     if i == 1 { "FFXIFullSetup_US.part1.exe".into() } else { format!("FFXIFullSetup_US.part{i}.rar") }
 }
 
-/// One installer volume under `dir`, matching [`installer_volume_name`] without regard to case (Android shared storage
-/// and some download managers keep different casing).
-pub fn find_installer_volume(dir: &Path, part: usize) -> Option<PathBuf> {
-    let want = installer_volume_name(part);
-    let exact = dir.join(&want);
+pub fn fxpk_volume_name(i: usize) -> String {
+    format!("FFXI_US.p{i:02}")
+}
+
+fn find_volume_named(dir: &Path, want: &str) -> Option<PathBuf> {
+    let exact = dir.join(want);
     if exact.is_file() {
         return Some(exact);
     }
     let Ok(rd) = std::fs::read_dir(dir) else { return None };
     rd.flatten()
         .filter(|e| e.file_type().map(|t| t.is_file()).unwrap_or(false))
-        .find(|e| e.file_name().to_string_lossy().eq_ignore_ascii_case(&want))
+        .find(|e| e.file_name().to_string_lossy().eq_ignore_ascii_case(want))
         .map(|e| e.path())
+}
+
+fn dir_uses_fxpk(dir: &Path) -> bool {
+    find_volume_named(dir, &fxpk_volume_name(1)).is_some()
+}
+
+fn volume_name_for_dir(dir: &Path, i: usize) -> String {
+    if dir_uses_fxpk(dir) { fxpk_volume_name(i) } else { installer_volume_name(i) }
+}
+
+/// First staged installer entry under `dir` (`FFXI_US.p01` or `FFXIFullSetup_US.part1.exe`).
+pub fn staged_installer_entry(dir: &Path) -> Option<PathBuf> {
+    find_volume_named(dir, &fxpk_volume_name(1)).or_else(|| find_volume_named(dir, &installer_volume_name(1)))
+}
+
+/// One installer volume under `dir`, matching `FFXI_US.p01`..`p05` or `FFXIFullSetup_US.part1..5` without regard to case.
+pub fn find_installer_volume(dir: &Path, part: usize) -> Option<PathBuf> {
+    find_volume_named(dir, &volume_name_for_dir(dir, part))
 }
 
 fn missing_volume_hint(dir: &Path, want: &str) -> String {
@@ -108,18 +127,29 @@ fn has_rar_magic(buf: &[u8]) -> bool {
     buf.windows(7).any(|w| w.starts_with(b"Rar!\x1a\x07"))
 }
 
-/// True when a volume looks like a real Square Enix part, not a stub or a failed browser download.
+/// True when a volume looks like a real Square Enix part (`FXPK` or `RAR5`), not a stub or failed browser download.
 pub fn installer_volume_ok(path: &Path, part: usize) -> Result<()> {
     let name = path.file_name().and_then(|s| s.to_str()).unwrap_or("?");
     let meta = std::fs::metadata(path).with_context(|| format!("cannot read {name}"))?;
     let size = meta.len();
-    let min = if part == 1 { 1_000_000 } else { 50_000_000 };
+    let is_fxpk = name.to_ascii_lowercase().starts_with("ffxi_us.p");
+    let min = if is_fxpk || part == 1 { 1_000_000 } else { 50_000_000 };
     if size < min {
         bail!(
-            "{name} is only {size} bytes (expected at least {min}). Download all five FFXIFullSetup parts from Square Enix into one folder — partial or placeholder files cannot install."
+            "{name} is only {size} bytes (expected at least {min}). Download all five installer parts from Square Enix into one folder — partial or placeholder files cannot install."
         );
     }
     let mut f = std::fs::File::open(path).with_context(|| format!("cannot open {name}"))?;
+    if is_fxpk {
+        if part == 1 {
+            let mut magic = [0u8; 4];
+            f.read_exact(&mut magic)?;
+            if &magic != b"FXPK" {
+                bail!("{name} is not a valid FXPK installer part.");
+            }
+        }
+        return Ok(());
+    }
     let mut head = vec![0u8; if part == 1 { 1 << 20 } else { 16 }];
     let n = f.read(&mut head)?;
     let head = &head[..n];
@@ -152,7 +182,7 @@ pub fn stage_installer_volumes(src: &Path, stash: &Path, progress: &Progress) ->
     progress.begin("Preparing installer files", total);
     let mut done = 0u64;
     for i in 1..=INSTALLER_VOLUMES {
-        let name = installer_volume_name(i);
+        let name = volume_name_for_dir(src, i);
         let from = find_installer_volume(src, i).with_context(|| format!("missing {name} under {}", src.display()))?;
         let dest = stash.join(&name);
         installer_volume_ok(&from, i)?;
@@ -206,7 +236,7 @@ pub fn remove_installer_volumes(dir: &Path) -> Result<()> {
 /// All five volumes in one folder, each readable and large enough to unpack.
 pub fn validate_installer_dir(dir: &Path) -> Result<()> {
     for i in 1..=INSTALLER_VOLUMES {
-        let want = installer_volume_name(i);
+        let want = volume_name_for_dir(dir, i);
         let Some(path) = find_installer_volume(dir, i) else {
             bail!("missing {want}{}", missing_volume_hint(dir, &want));
         };

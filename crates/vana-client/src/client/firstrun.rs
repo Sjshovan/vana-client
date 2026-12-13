@@ -17,10 +17,6 @@ const VOLUMES: usize = 5;
 /// 7,734,210,712 bytes, what the CDN's lengths add up to (for the estimate before the first response).
 const TOTAL: u64 = 7_734_210_712;
 
-fn volume(i: usize) -> String {
-    if i == 1 { "FFXIFullSetup_US.part1.exe".into() } else { format!("FFXIFullSetup_US.part{i}.rar") }
-}
-
 /// The fallback once those volumes are gone: FFXIDownloaderUS.exe's manifest and split `FXPK` parts. That CDN
 /// serves only requests with the downloader's User-Agent.
 const FXPK_CDN: &str = "https://download.playonline.com/installer/us";
@@ -83,6 +79,7 @@ pub fn interrupted_install(game_dir: &Path) -> bool {
     game_dir.join(MARKER).is_file()
         || game_dir.join(".staging").is_dir()
         || game_dir.join(".download").join(volume(1)).is_file()
+        || game_dir.join(".download").join(crate::install::fxpk_volume_name(1)).is_file()
         || game_dir.join(".download").is_dir()
 }
 
@@ -256,8 +253,6 @@ enum Stage {
     Recovery,
     Ask,
     Working,
-    /// Install finished; the user chooses whether to delete staged installer volumes.
-    CleanupOffer(PathBuf),
     Done,
     Failed(String),
 }
@@ -355,7 +350,7 @@ impl FirstRun {
         let stage = match &*self.stage.lock().unwrap() {
             Stage::Recovery | Stage::Ask => 0,
             Stage::Working => 1,
-            Stage::Done | Stage::CleanupOffer(_) => 2,
+            Stage::Done => 2,
             Stage::Failed(_) => 3,
         };
         if stage == 2 && !super::desktop::supported() {
@@ -600,7 +595,7 @@ fn download_fxpk(dl: &Path, p: &Arc<Progress>) -> Result<PathBuf> {
 }
 
 /// Download, install, update, clean up.
-fn run(game_dir: &Path, p: &Arc<Progress>) -> Result<()> {
+pub(super) fn run(game_dir: &Path, p: &Arc<Progress>) -> Result<()> {
     let dl = game_dir.join(".download");
     std::fs::create_dir_all(&dl).with_context(|| dl.display().to_string())?;
     std::fs::write(game_dir.join(MARKER), b"")?;
