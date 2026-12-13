@@ -48,3 +48,5 @@ cpal = { git = "https://github.com/lenonk/cpal", rev = "813764ce5fceb151e13d236d
 winit = { path = "patches/winit" }
 # unrar_sys 0.5.8, with Android bionic fixes (patches/unrar_sys/VANA.md). No in-place edits to ~/.cargo/registry.
 unrar_sys = { path = "patches/unrar_sys" }
+# lzxd 0.2.7 with its E8 fix-up of a zero target corrected (vendor/lzxd/src/lib.rs, postprocess).
+lzxd = { path = "vendor/lzxd" }

@@ -80,6 +80,7 @@ sevenz-rust2 = { version = "0.24.1", default-features = false, features = ["util
 gilrs = "0.11.2"
 # LAN voice chat's discovery socket (several clients on one port, multicast).
 socket2 = "0.6"
+lzxd = "0.2.7"
 
 [target."cfg(not(target_os = \"android\"))".dependencies]
 rfd = "0.15"
