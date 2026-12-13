@@ -108,7 +108,7 @@ impl FirstRun {
         match existing(&pick) {
             Ok(game_dir) => {
                 log::info!("starting with game files in {}", game_dir.display());
-                crate::android_fs::mark_setup_done();
+                crate::android_fs::mark_setup_done(&game_dir);
                 self.path_input = game_dir.display().to_string();
                 self.game_dir = game_dir;
                 *action = Action::Ready;
@@ -245,7 +245,7 @@ impl FirstRun {
             let r = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
                 crate::android_fs::clear_setup_done();
                 super::run(&game_dir, &progress)?;
-                crate::android_fs::mark_setup_done();
+                crate::android_fs::mark_setup_done(&game_dir);
                 Ok::<(), anyhow::Error>(())
             }))
             .unwrap_or_else(|_| Err(anyhow::anyhow!("the download stopped unexpectedly (see logcat)")));
@@ -414,7 +414,7 @@ impl FirstRun {
         match existing(&parent) {
             Ok(game_dir) => {
                 log::info!("recovery: install at {} is complete", game_dir.display());
-                crate::android_fs::mark_setup_done();
+                crate::android_fs::mark_setup_done(&game_dir);
                 self.game_dir = game_dir.clone();
                 self.path_input = game_dir.display().to_string();
                 *action = Action::Ready;
