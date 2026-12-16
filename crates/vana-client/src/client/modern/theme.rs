@@ -1007,7 +1007,11 @@ mod tests {
 
     #[test]
     fn proportional_and_mono_include_inter_symbol_fallback() {
-        let defs = font_definitions(None);
+        let ctx = egui::Context::default();
+        install_fonts(&ctx, &Theme::named("Neon"));
+        let mut out = ctx.run_ui(Default::default(), |_| {});
+        out.textures_delta.clear();
+        let defs = ctx.fonts(|f| f.definitions().clone());
         let prop = &defs.families[&FontFamily::Proportional];
         assert_eq!(prop[0], "FiraSans-Regular");
         assert_eq!(prop[1], "Inter-SemiBold");
