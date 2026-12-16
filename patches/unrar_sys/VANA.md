@@ -10,3 +10,5 @@ targets take the changes below.
    the wide-character path used on Windows.
 2. `vendor/unrar/ulinks.cpp` — bionic has no `lutimes`; Android builds call `utimes` on symlink
    targets, other Unix targets still use `lutimes`.
+3. `vendor/unrar/unicode.cpp` — `_ANDROID` uses `WideToUtf`/`UtfToWide` like `_APPLE` so path
+   conversions do not depend on bionic's `mbsrtowcs`/`wcsrtombs` or `LC_CTYPE`.

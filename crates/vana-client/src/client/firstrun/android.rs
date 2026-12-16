@@ -408,7 +408,7 @@ impl FirstRun {
         let parent = self.install_parent();
         let ffxi = parent.join("FINAL FANTASY XI");
         if !install_complete(&ffxi) {
-            self.note = install_incomplete_detail(&ffxi);
+            self.note = "Install is still incomplete (see details above).".into();
             return;
         }
         match existing(&parent) {
