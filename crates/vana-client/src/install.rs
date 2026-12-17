@@ -332,10 +332,11 @@ fn unpack_rar(
     }
     let first_volume = std::fs::canonicalize(first_volume).unwrap_or_else(|_| first_volume.to_path_buf());
     let mut total = 0;
-    let mut listing = unrar::Archive::new(&first_volume)
+    let listing = unrar::Archive::new(&first_volume)
         .open_for_listing()
         .with_context(|| format!("opening RAR archive at {}", first_volume.display()))?;
-    while let Some(Ok(entry)) = listing.next() {
+    for item in listing {
+        let entry = item.with_context(|| format!("listing RAR archive at {}", first_volume.display()))?;
         if entry.is_file() && wanted(&entry.filename) && !entry.is_split_before() {
             total += entry.unpacked_size;
         }
@@ -343,19 +344,24 @@ fn unpack_rar(
     progress.begin("Unpacking installer archive", total);
 
     std::fs::create_dir_all(staging)?;
-    let mut archive = unrar::Archive::new(&first_volume).open_for_processing()?;
-    while let Some(header) = archive.read_header()? {
+    let mut archive = unrar::Archive::new(&first_volume)
+        .open_for_processing()
+        .with_context(|| format!("opening RAR archive at {} for extraction", first_volume.display()))?;
+    while let Some(header) =
+        archive.read_header().with_context(|| format!("reading RAR header from {}", first_volume.display()))?
+    {
         let entry = header.entry();
         archive = if entry.is_file() && wanted(&entry.filename) {
             let (name, size) = (entry.filename.clone(), entry.unpacked_size);
             log::info!("unpacking {}", name.display());
             *progress.phase.lock().unwrap() =
                 format!("Unpacking {}", name.file_name().unwrap_or_default().to_string_lossy());
-            let next = header.extract_with_base(staging)?;
+            let next = header.extract_with_base(staging).with_context(|| format!("unpacking {}", name.display()))?;
             progress.done.fetch_add(size, Ordering::Relaxed);
             next
         } else {
-            header.skip()?
+            let name = entry.filename.clone();
+            header.skip().with_context(|| format!("skipping {}", name.display()))?
         };
     }
     Ok(staging.join(PACKAGE_DIR))
@@ -474,34 +480,32 @@ pub fn install(opts: &Options, progress: Arc<Progress>) -> Result<()> {
     progress.begin(format!("Installing {} files", targets.len()), total);
 
     let cab_dir = root.join("FINAL_FANTASY_XI");
-    let results: Vec<Result<Vec<cabx::Extracted>>> = std::thread::scope(|s| {
-        let handles: Vec<_> = db
-            .media
-            .iter()
-            .map(|media| {
-                let (targets, progress, cab) = (&targets, &progress, cab_dir.join(&media.cabinet));
-                let (forgot, install_root) = (&forgot, &install_root);
-                s.spawn(move || {
-                    let file = std::fs::File::open(&cab).with_context(|| format!("opening {}", cab.display()))?;
-                    cabx::extract_all(
-                        file,
-                        |name| {
-                            let (p, _) = targets.get(name)?;
-                            let ok = forgot.get_or_init(|| {
-                                crate::patch::forget_applied(install_root).map_err(|e| format!("{e:#}"))
-                            });
-                            ok.is_ok().then(|| p.clone())
-                        },
-                        |n| {
-                            progress.done.fetch_add(n, Ordering::Relaxed);
-                        },
-                    )
-                    .with_context(|| format!("extracting {}", cab.display()))
-                })
-            })
-            .collect();
-        handles.into_iter().map(|h| h.join().unwrap_or_else(|_| Err(anyhow!("extract thread panicked")))).collect()
-    });
+    let extract_one = |media: &crate::msi_db::Media| -> Result<Vec<cabx::Extracted>> {
+        let cab = cab_dir.join(&media.cabinet);
+        let file = std::fs::File::open(&cab).with_context(|| format!("opening {}", cab.display()))?;
+        cabx::extract_all(
+            file,
+            |name| {
+                let (p, _) = targets.get(name)?;
+                let ok =
+                    forgot.get_or_init(|| crate::patch::forget_applied(&install_root).map_err(|e| format!("{e:#}")));
+                ok.is_ok().then(|| p.clone())
+            },
+            |n| {
+                progress.done.fetch_add(n, Ordering::Relaxed);
+            },
+        )
+        .with_context(|| format!("extracting {}", cab.display()))
+    };
+    let results: Vec<Result<Vec<cabx::Extracted>>> = if cfg!(target_os = "android") {
+        // Android shared storage goes through MediaProvider FUSE; sequential cabinet extraction avoids FUSE contention.
+        db.media.iter().map(extract_one).collect()
+    } else {
+        std::thread::scope(|s| {
+            let handles: Vec<_> = db.media.iter().map(|media| s.spawn(|| extract_one(media))).collect();
+            handles.into_iter().map(|h| h.join().unwrap_or_else(|_| Err(anyhow!("extract thread panicked")))).collect()
+        })
+    };
 
     if let Some(Err(e)) = forgot.get() {
         bail!("dropping the applied version: {e}");
