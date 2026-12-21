@@ -39,6 +39,7 @@ fn phrase_id(d: &crate::dat::autotrans::Dictionary, term: &str) -> Option<[u8; 4
 fn interpret(
     spoken: &str,
     after_slash: bool,
+    new_line: bool,
     command: impl Fn(&str, bool) -> bool,
     phrase: impl Fn(&str) -> Option<[u8; 4]>,
 ) -> (String, bool) {
@@ -47,6 +48,20 @@ fn interpret(
     let token = |n: usize| words.get(n).map_or_else(String::new, |w| key(w));
     let first = token(0);
     let second = token(1);
+    // A channel cue addresses this line only. In a message already being composed these are ordinary words.
+    if (new_line || after_slash) && !text.starts_with('/') {
+        let channel = match (first.as_str(), second.as_str()) {
+            ("link", "shell") => Some(("linkshell", 2)),
+            ("linkshell" | "say" | "party", _) => Some((first.as_str(), 1)),
+            _ => None,
+        };
+        if let Some((name, count)) = channel
+            && command(name, false)
+        {
+            let slash = if after_slash { "" } else { "/" };
+            return (format!("{slash}{name} {}", words[count..].join(" ")), false);
+        }
+    }
     let translation = match (first.as_str(), second.as_str()) {
         ("auto", "translate") => 2,
         ("autotranslate", _) => 1,
@@ -179,7 +194,8 @@ mod android {
         let spoken = if next && w.fep.is_some() { format!("auto translate {words}") } else { words };
         let caret = fep::caret(w);
         let after_slash = w.chat_input.chars().take(caret).last() == Some('/') && fep::selection(w).is_none();
-        let (mut draft, suggest) = interpret(&spoken, after_slash, known_command, |term| {
+        let new_line = w.chat_input.is_empty() || fep::selection(w) == Some((0, w.chat_input.chars().count()));
+        let (mut draft, suggest) = interpret(&spoken, after_slash, new_line, known_command, |term| {
             phrase_id(w.battle.as_ref()?.phrases.as_ref()?, term)
         });
         if let Some(k) = w.swkbd.as_mut() {
@@ -212,7 +228,8 @@ mod tests {
         interpret(
             s,
             slash,
-            |cmd, _| matches!(cmd, "wave" | "bow" | "heal" | "party" | "yes" | "no"),
+            !slash,
+            |cmd, _| matches!(cmd, "wave" | "bow" | "heal" | "party" | "say" | "linkshell" | "yes" | "no"),
             |key| (key == "hello").then_some([2, 2, 3, 4]),
         )
     }
@@ -237,6 +254,25 @@ mod tests {
         assert_eq!(draft("Wave.", true), ("wave".into(), false));
     }
     #[test]
+    fn spoken_channels_address_one_chat_message() {
+        for (s, want, mode) in [
+            ("Link shell hello", "/linkshell hello", 5),
+            ("Linkshell, Hello team!", "/linkshell Hello team!", 5),
+            ("Party hello", "/party hello", 4),
+            ("Say hello", "/say hello", 0),
+        ] {
+            let (line, suggest) = draft(s, false);
+            assert_eq!(line, want);
+            assert!(!suggest);
+            assert_eq!(super::super::chat_channel(line.split_once(' ').unwrap().0), Some(mode));
+        }
+        assert_eq!(draft("Meet the party here", false), ("Meet the party here".into(), false));
+        assert_eq!(draft("Party hello", true), ("party hello".into(), false));
+        assert_eq!(draft("linkshell", false), ("/linkshell ".into(), false));
+        assert_eq!(interpret("say hello", false, false, |_, _| true, |_| None), ("say hello".into(), false));
+    }
+
+    #[test]
     fn installed_commands_and_phrases_make_round_trip_drafts() {
         use crate::dat::{DatIndex, autotrans::Dictionary, ffximain};
         let game = crate::config::Config::load().ffxi_dir();
@@ -248,11 +284,14 @@ mod tests {
             ("emote bow", "/bow"),
             ("command heal", "/heal"),
             ("command party Hello", "/party Hello"),
+            ("party Hello", "/party Hello"),
+            ("say Hello", "/say Hello"),
+            ("link shell Hello", "/linkshell Hello"),
             ("emote logout", "emote logout"),
             ("auto translate hello", "Hello!"),
             ("auto translate nice to meet you", "Nice to meet you."),
         ] {
-            let (draft, suggest) = interpret(words, false, known_command, |term| phrase_id(&d, term));
+            let (draft, suggest) = interpret(words, false, true, known_command, |term| phrase_id(&d, term));
             assert!(!suggest, "{words}");
             if expected.starts_with('/') || expected == words {
                 assert_eq!(draft, expected);

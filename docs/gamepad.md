@@ -39,9 +39,16 @@ In chat, try the following English cues.
 | “Forward slash wave”, “command wave” or “emote wave” | `/wave` |
 | “Command”, then tap **Speak** again and say “wave” | `/` followed by `wave` |
 | “Emote bow” | `/bow` |
+| “Link shell hello” or “linkshell hello” | `/linkshell hello` |
+| “Party hello” | `/party hello` |
+| “Say hello” | `/say hello` |
 | “Command party ready to go” | `/party ready to go` |
 | “Auto translate hello” | The game's **Hello!** phrase, if available |
 | “Auto translate” | Open the dictionary. Tap **Speak** again to supply a phrase. |
+
+Start a new line with a channel name to address just that message. The next line keeps your usual chat mode.
+You can also say the channel alone, then tap **Speak** again for the message. Within an existing message,
+channel names are ordinary words. Party chat requires a party and linkshell chat requires an equipped linkshell.
 
 The active game's command table and Auto-Translate dictionary supply the matches. If a phrase is missing,
 Vana keeps the words and asks the usual completion list for suggestions. Saying “wave” alone types ordinary
