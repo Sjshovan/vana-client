@@ -1,0 +1,440 @@
+use super::{Control, Fingers, Sample};
+use egui::{Pos2, Rect, Vec2, pos2, vec2};
+use serde::{Deserialize, Serialize};
+use std::{collections::BTreeMap, path::Path};
+
+mod paint;
+
+// Layout units at an 800 x 400 baseline. Stored centres are fractions of the current surface.
+const DEFAULTS: [(f32, f32); 12] = [
+    (90., 208.),
+    (710., 208.),
+    (210., 310.),
+    (590., 310.),
+    (90., 51.),
+    (90., 103.),
+    (710., 51.),
+    (710., 103.),
+    (290., 344.),
+    (510., 344.),
+    (351., 295.),
+    (449., 295.),
+];
+const GROUPS: [&str; 12] = ["D-pad", "Face", "Move", "Camera", "L2", "L1", "R2", "R1", "L3", "R3", "Select", "Start"];
+const BUTTONS: [u8; 8] = [9, 8, 12, 11, 10, 13, 15, 14];
+const LABELS: [&str; 16] = [
+    "Circle", "Square", "Triangle", "Cross", "Right", "Left", "Up", "Down", "L1", "L2", "L3", "R1", "R2", "R3",
+    "Start", "Select",
+];
+const ACTIONS: [&str; 16] = [
+    "Cancel",
+    "Main menu",
+    "Active window",
+    "Confirm",
+    "Right",
+    "Left",
+    "Up",
+    "Down",
+    "Autorun",
+    "Ctrl macros",
+    "Rest / lock",
+    "Keyboard",
+    "Alt macros",
+    "View",
+    "Log out",
+    "Hide UI",
+];
+const DIRS: [Vec2; 4] = [Vec2::RIGHT, Vec2::LEFT, Vec2::UP, Vec2::DOWN];
+
+#[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize)]
+struct Place {
+    x: f32,
+    y: f32,
+    size: u8,
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct Settings {
+    pub enabled: bool,
+    pub hold: bool,
+    pub opacity: u8,
+    pub bindings: [u8; 16],
+    places: [Place; 12],
+}
+
+impl Default for Settings {
+    fn default() -> Self {
+        Self {
+            enabled: true,
+            hold: false,
+            opacity: 75,
+            bindings: std::array::from_fn(|i| i as u8),
+            places: DEFAULTS.map(|(x, y)| Place { x: x / 800., y: y / 400., size: 100 }),
+        }
+    }
+}
+
+impl Settings {
+    pub fn load(path: &Path) -> Self {
+        std::fs::read(path).ok().and_then(|bytes| serde_json::from_slice(&bytes).ok()).unwrap_or_default()
+    }
+
+    pub fn save(&self, path: &Path) -> std::io::Result<()> {
+        if let Some(parent) = path.parent() {
+            std::fs::create_dir_all(parent)?;
+        }
+        let tmp = path.with_extension("tmp");
+        std::fs::write(&tmp, serde_json::to_vec_pretty(self)?)?;
+        std::fs::rename(tmp, path)
+    }
+}
+
+#[derive(Clone, Copy, PartialEq)]
+pub enum Phase {
+    Down,
+    Move,
+    Up,
+    Cancel,
+}
+
+#[derive(Clone, Copy, PartialEq)]
+enum Action {
+    Panel,
+    Power,
+    Edit,
+    Smaller,
+    Larger,
+    Dim,
+    Bright,
+    Macro,
+    Save,
+    Cancel,
+    Reset,
+    Bind(i8),
+}
+
+#[derive(Clone, Copy)]
+struct Bar {
+    area: Rect,
+    action: Action,
+    label: &'static str,
+}
+
+#[derive(Clone, Copy)]
+enum Touch {
+    Bar(Action),
+    Play(usize, Option<u8>),
+    Drag(usize, Vec2),
+    Blocked,
+}
+
+pub struct Overlay {
+    settings: Settings,
+    draft: Option<Settings>,
+    selected: usize,
+    button: Option<u8>,
+    unit: f32,
+    screen: Vec2,
+    world: bool,
+    preview: bool,
+    contacts: BTreeMap<u64, Touch>,
+    fingers: Fingers,
+    dirty: bool,
+    pub save_failed: bool,
+}
+
+impl Default for Overlay {
+    fn default() -> Self {
+        Self::new(Settings::default())
+    }
+}
+
+impl Overlay {
+    pub fn new(mut settings: Settings) -> Self {
+        settings.opacity = settings.opacity.clamp(20, 100);
+        for (i, b) in settings.bindings.iter_mut().enumerate() {
+            if *b >= 16 {
+                *b = i as u8;
+            }
+        }
+        for p in &mut settings.places {
+            p.x = p.x.clamp(0., 1.);
+            p.y = p.y.clamp(0., 1.);
+            p.size = p.size.clamp(60, 160);
+        }
+        Self {
+            settings,
+            draft: None,
+            selected: 0,
+            button: None,
+            unit: 1.,
+            screen: Vec2::ZERO,
+            world: false,
+            preview: false,
+            contacts: BTreeMap::new(),
+            fingers: Fingers::default(),
+            dirty: false,
+            save_failed: false,
+        }
+    }
+
+    pub fn settings(&self) -> &Settings {
+        &self.settings
+    }
+    pub fn take_changed(&mut self) -> bool {
+        std::mem::take(&mut self.dirty)
+    }
+    fn layout(&self) -> &Settings {
+        self.draft.as_ref().unwrap_or(&self.settings)
+    }
+    pub fn previewing(&self) -> bool {
+        self.preview
+    }
+
+    fn visible(&self) -> bool {
+        self.draft.is_some() || if self.world { self.settings.enabled } else { self.preview }
+    }
+
+    pub fn viewport(&mut self, pixels: [u32; 2], world: bool) {
+        let [w, h] = pixels.map(|x| x as f32);
+        let unit = (w / 800.).min(h / 400.).max(0.01);
+        let screen = vec2(w, h) / unit;
+        if self.screen != screen || self.unit != unit || self.world != world {
+            self.release();
+            if self.world != world {
+                self.preview = false;
+                self.draft = None;
+            }
+            (self.screen, self.unit, self.world) = (screen, unit, world);
+        }
+    }
+
+    pub fn release(&mut self) {
+        self.fingers = Fingers::default();
+        self.contacts.clear();
+    }
+
+    fn scale(&self, i: usize) -> f32 {
+        self.layout().places[i].size as f32 / 100.
+    }
+
+    fn centre(&self, i: usize) -> Pos2 {
+        let p = self.layout().places[i];
+        let margin = match i {
+            0 | 1 => vec2(68., 68.),
+            2 | 3 => vec2(56., 56.),
+            _ => vec2(39., 21.),
+        } * self.scale(i)
+            + Vec2::splat(5.);
+        let at = vec2(p.x * self.screen.x, p.y * self.screen.y);
+        let top = if (at.x - self.screen.x * 0.5).abs() < 215. + margin.x { 96. } else { 0. };
+        at.clamp(margin + vec2(0., top), self.screen - margin).to_pos2()
+    }
+
+    fn hit(&self, point: Pos2) -> Option<(usize, Option<u8>)> {
+        for i in (0..12).rev() {
+            let v = (point - self.centre(i)) / self.scale(i);
+            match i {
+                0 if v.length() <= 69. => return Some((0, direction(v))),
+                1 => {
+                    for (b, d) in DIRS.into_iter().enumerate() {
+                        if (v - d * 42.).length() <= 25. {
+                            return Some((1, Some(b as u8)));
+                        }
+                    }
+                    if self.draft.is_some() && v.length() <= 65. {
+                        return Some((1, None));
+                    }
+                }
+                2 | 3 if v.length() <= 57. => return Some((i, None)),
+                4.. if v.x.abs() <= 39. && v.y.abs() <= 22. => return Some((i, Some(BUTTONS[i - 4]))),
+                _ => {}
+            }
+        }
+        None
+    }
+
+    fn control(&self, i: usize, b: Option<u8>, point: Pos2) -> Control {
+        let delta = (point - self.centre(i)) / self.scale(i);
+        if i == 2 || i == 3 {
+            return Control::Stick { right: i == 3, x: delta.x / 32., y: -delta.y / 32. };
+        }
+        let button = if i == 0 { direction(delta) } else { b };
+        button.map_or(Control::Neutral, |n| Control::Button {
+            index: self.settings.bindings[n as usize],
+            hold: self.settings.hold,
+        })
+    }
+
+    fn bars(&self) -> Vec<Bar> {
+        use Action::*;
+        let mut bars = Vec::new();
+        let mut add = |x: f32, y: f32, w: f32, action, label| {
+            bars.push(Bar {
+                area: Rect::from_center_size(pos2(self.screen.x * 0.5 + x, y), vec2(w, 36.)),
+                action,
+                label,
+            })
+        };
+        if self.draft.is_some() {
+            add(-190., 23., 58., Cancel, "Back");
+            add(-142., 23., 32., Smaller, "-");
+            add(-105., 23., 32., Larger, "+");
+            add(-59., 23., 48., Dim, "Dim");
+            add(-4., 23., 54., Bright, "Bright");
+            add(64., 23., 72., Macro, if self.layout().hold { "Hold" } else { "Toggle" });
+            add(133., 23., 58., Reset, "Reset");
+            add(195., 23., 58., Save, "Save");
+            if self.button.is_some() {
+                add(-110., 69., 37., Bind(-1), "<");
+                add(0., 69., 175., Bind(1), "");
+                add(110., 69., 37., Bind(1), ">");
+            }
+        } else if self.visible() {
+            add(-72., 23., 72., Power, if self.settings.enabled { "Pad on" } else { "Pad off" });
+            add(0., 23., 62., Edit, "Edit");
+            if self.world {
+                add(87., 23., 102., Macro, if self.settings.hold { "L2/R2 Hold" } else { "L2/R2 Tap" });
+            } else {
+                add(76., 23., 78., Panel, "Close");
+            }
+        } else {
+            add(0., 23., 72., if self.world { Power } else { Panel }, if self.world { "Pad off" } else { "PS2 Pad" });
+        }
+        bars
+    }
+
+    fn action(&mut self, action: Action) {
+        use Action::*;
+        self.fingers = Fingers::default();
+        for target in self.contacts.values_mut() {
+            *target = Touch::Blocked;
+        }
+        match action {
+            Panel => self.preview = !self.preview,
+            Power => {
+                self.settings.enabled = !self.settings.enabled;
+                self.dirty = true;
+            }
+            Edit => {
+                self.draft = Some(self.settings.clone());
+                self.button = None;
+            }
+            Cancel => self.draft = None,
+            Save => {
+                if let Some(draft) = self.draft.take() {
+                    self.settings = draft;
+                    self.dirty = true;
+                }
+            }
+            Macro => {
+                if let Some(d) = &mut self.draft {
+                    d.hold = !d.hold;
+                } else {
+                    self.settings.hold = !self.settings.hold;
+                    self.dirty = true;
+                }
+            }
+            other => {
+                if let Some(d) = &mut self.draft {
+                    let size = &mut d.places[self.selected].size;
+                    match other {
+                        Smaller => *size = (*size - 10).max(60),
+                        Larger => *size = (*size + 10).min(160),
+                        Dim => d.opacity = (d.opacity - 5).max(20),
+                        Bright => d.opacity = (d.opacity + 5).min(100),
+                        Bind(step) => {
+                            if let Some(b) = self.button {
+                                let n = &mut d.bindings[b as usize];
+                                *n = (*n as i8 + step).rem_euclid(16) as u8;
+                            }
+                        }
+                        Reset => *d = Settings { enabled: d.enabled, ..Settings::default() },
+                        _ => {}
+                    }
+                }
+            }
+        }
+    }
+
+    /// Capture a finger at its start. Moving over a control never claims a game's existing drag.
+    pub fn touch(&mut self, id: u64, phase: Phase, xy: [f32; 2]) -> bool {
+        if self.screen.x < 799. {
+            return false;
+        }
+        let point = pos2(xy[0] / self.unit, xy[1] / self.unit);
+        let bar = || self.bars().iter().find(|b| b.area.contains(point)).map(|b| b.action);
+        if phase == Phase::Down {
+            let target = if let Some(action) = bar() {
+                Touch::Bar(action)
+            } else if self.visible()
+                && let Some((i, b)) = self.hit(point)
+            {
+                if self.draft.is_some() {
+                    self.selected = i;
+                    self.button = b;
+                    Touch::Drag(i, point - self.centre(i))
+                } else if matches!(i, 0 | 2 | 3)
+                    && self.contacts.values().any(|v| matches!(v, Touch::Play(n, _) if *n == i))
+                {
+                    Touch::Blocked
+                } else {
+                    self.fingers.start(id, self.control(i, b, point));
+                    Touch::Play(i, b)
+                }
+            } else if self.draft.is_some() || self.preview {
+                Touch::Blocked
+            } else {
+                return false;
+            };
+            self.contacts.insert(id, target);
+            return true;
+        }
+        let Some(&target) = self.contacts.get(&id) else {
+            return false;
+        };
+        if phase == Phase::Move {
+            match target {
+                Touch::Play(i, b) => {
+                    self.fingers.update(id, self.control(i, b, point));
+                    if i == 0 {
+                        self.contacts.insert(id, Touch::Play(i, direction((point - self.centre(i)) / self.scale(i))));
+                    }
+                }
+                Touch::Drag(i, offset) => {
+                    if let Some(d) = &mut self.draft {
+                        let at = point - offset;
+                        d.places[i].x = (at.x / self.screen.x).clamp(0., 1.);
+                        d.places[i].y = (at.y / self.screen.y).clamp(0., 1.);
+                    }
+                }
+                _ => {}
+            }
+        } else {
+            let click = matches!(target, Touch::Bar(a) if phase == Phase::Up && Some(a) == bar());
+            self.contacts.remove(&id);
+            self.fingers.end(id, phase == Phase::Cancel);
+            if click && let Touch::Bar(a) = target {
+                self.action(a);
+            }
+        }
+        true
+    }
+
+    pub fn poll(&mut self) -> Sample {
+        let mut sample = Sample::default();
+        self.fingers.poll(&mut sample);
+        if self.world && self.settings.enabled && self.draft.is_none() { sample } else { Sample::default() }
+    }
+}
+
+fn direction(v: Vec2) -> Option<u8> {
+    if v.length() < 9. {
+        None
+    } else if v.x.abs() > v.y.abs() {
+        Some(if v.x > 0. { 4 } else { 5 })
+    } else {
+        Some(if v.y < 0. { 6 } else { 7 })
+    }
+}

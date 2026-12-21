@@ -1,0 +1,141 @@
+use vana_touch_pad::{Overlay, Phase::*, Sample};
+
+fn screen() -> Overlay {
+    let mut pad = Overlay::default();
+    pad.viewport([800, 400], true);
+    pad
+}
+
+#[test]
+fn default_layout_drives_both_sticks_and_a_short_cross_tap() {
+    let mut pad = screen();
+    assert!(!pad.touch(5, Down, [400., 200.]));
+    assert!(pad.touch(1, Down, [210., 310.]));
+    assert!(pad.touch(2, Down, [590., 310.]));
+    pad.touch(1, Move, [226., 310.]);
+    pad.touch(2, Move, [590., 260.]);
+    pad.touch(3, Down, [710., 250.]);
+    pad.touch(3, Up, [710., 250.]);
+    let s: Sample = pad.poll();
+    assert_eq!(s.buttons, 1 << 3);
+    assert!((s.sticks[0][0] - 0.5).abs() < 0.001);
+    assert_eq!(s.sticks[1], [0., 1.]);
+    pad.touch(2, Cancel, [0.; 2]);
+    let next = pad.poll();
+    assert_eq!(next.buttons, 0);
+    assert_eq!(next.sticks, [s.sticks[0], [0., 0.]]);
+    pad.release();
+    assert_eq!(pad.poll().sticks, [[0.; 2]; 2]);
+}
+
+#[test]
+fn editor_saves_button_binding_position_scale_opacity_and_trigger_mode() {
+    let mut pad = screen();
+    let mut tap = |x, y| {
+        assert!(pad.touch(9, Down, [x, y]));
+        pad.touch(9, Up, [x, y]);
+    };
+    tap(400., 22.); // Edit
+    tap(710., 250.); // Cross
+    tap(400., 67.); // Change assignment
+    tap(295., 22.); // Larger
+    tap(341., 22.); // Less opaque
+    tap(480., 22.); // Hold
+    pad.touch(1, Down, [710., 208.]);
+    pad.touch(1, Move, [650., 220.]);
+    pad.touch(1, Up, [650., 220.]);
+    assert_eq!(pad.poll().buttons, 0);
+    pad.touch(1, Down, [595., 22.]); // Save
+    pad.touch(1, Up, [595., 22.]);
+    let saved = pad.settings().clone();
+    assert!(saved.hold);
+    assert_ne!(saved.bindings[3], 3);
+    assert!(saved.opacity < 75);
+    let encoded = serde_json::to_string(&saved).unwrap();
+    let mut again = Overlay::new(serde_json::from_str(&encoded).unwrap());
+    again.viewport([800, 400], true);
+    assert!(again.touch(1, Down, [650., 266.]));
+    assert_eq!(again.poll().buttons, 1 << saved.bindings[3]);
+}
+
+fn tap(pad: &mut Overlay, x: f32, y: f32) {
+    assert!(pad.touch(10, Down, [x, y]));
+    assert!(pad.touch(10, Up, [x, y]));
+}
+
+#[test]
+fn preview_never_acts_on_login_or_carries_touches_into_the_world() {
+    let mut pad = Overlay::default();
+    pad.viewport([2340, 1080], false);
+    assert!(!pad.previewing());
+    tap(&mut pad, 1170., 62.);
+    assert!(pad.previewing());
+    tap(&mut pad, 1375., 62.);
+    assert!(!pad.previewing());
+    tap(&mut pad, 1170., 62.);
+    assert!(pad.touch(1, Down, [2077., 675.]));
+    assert_eq!(pad.poll().buttons, 0);
+    pad.viewport([2340, 1080], true);
+    assert!(!pad.previewing());
+    assert_eq!(pad.poll().buttons, 0);
+    tap(&mut pad, 2077., 675.);
+    assert_eq!(pad.poll().buttons, 1 << 3);
+}
+
+#[test]
+fn cancelling_changes_and_disabling_do_not_leave_stuck_keys() {
+    let mut pad = screen();
+    tap(&mut pad, 400., 23.);
+    tap(&mut pad, 710., 250.);
+    tap(&mut pad, 400., 69.);
+    tap(&mut pad, 210., 23.);
+    assert!(!pad.take_changed());
+    assert_eq!(*pad.settings(), Default::default());
+    pad.touch(1, Down, [90., 51.]);
+    assert_eq!(pad.poll().buttons, 1 << 9);
+    tap(&mut pad, 328., 23.);
+    assert!(pad.take_changed());
+    assert!(!pad.settings().enabled);
+    assert_eq!(pad.poll().buttons, 0);
+    assert!(!pad.touch(2, Down, [710., 250.]));
+    assert!(pad.touch(1, Up, [90., 51.]));
+    tap(&mut pad, 400., 23.);
+    assert!(pad.settings().enabled);
+    assert_eq!(pad.poll().buttons, 0);
+}
+
+#[test]
+fn dpad_slide_keeps_trigger_and_physical_camera_active() {
+    let mut pad = screen();
+    pad.touch(1, Down, [90., 51.]);
+    pad.touch(2, Down, [90., 160.]);
+    assert_eq!(pad.poll().buttons, 1 << 9 | 1 << 6);
+    pad.touch(2, Move, [130., 208.]);
+    let mut buttons = vec![9, 11];
+    let mut axes = [0., 0., 0.2, 0.7, 0., 0.4];
+    pad.poll().mix(&mut buttons, &mut axes);
+    assert_eq!(buttons, [4, 9, 11]);
+    assert_eq!(axes, [0., 0., 0.2, 0.7, 1., 0.4]);
+    pad.touch(2, Move, [90., 208.]);
+    assert_eq!(pad.poll().buttons, 1 << 9);
+    pad.viewport([2340, 1080], true);
+    assert_eq!(pad.poll().buttons, 0);
+}
+
+#[test]
+fn saved_layout_survives_reopening_and_rejects_bad_bindings() {
+    use vana_touch_pad::Settings;
+    let path = std::env::temp_dir().join(format!("vana-pad-test-{}.json", std::process::id()));
+    let settings = Settings::load(&path);
+    settings.save(&path).unwrap();
+    let mut changed = settings;
+    changed.hold = true;
+    changed.bindings[2] = 250;
+    changed.save(&path).unwrap();
+    let pad = Overlay::new(Settings::load(&path));
+    assert!(pad.settings().hold);
+    assert_eq!(pad.settings().bindings[2], 2);
+    std::fs::write(&path, b"{").unwrap();
+    assert_eq!(Settings::load(&path), Settings::default());
+    std::fs::remove_file(&path).unwrap();
+}
