@@ -2490,8 +2490,9 @@ fn install_stubs(root: PathBuf) {
 #[cfg(test)]
 mod tests {
     use super::*;
+    mod wayfinder;
 
-    /// The repository's mods (assets/mods), each a folder.
+    /// The catalogue mods and the separately packaged navigation mod.
     fn repo_mods() -> Vec<PathBuf> {
         let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("assets/mods");
         let mut dirs: Vec<PathBuf> = std::fs::read_dir(&root)
@@ -2500,6 +2501,7 @@ mod tests {
             .map(|e| e.path())
             .filter(|p| p.join("mod.toml").is_file())
             .collect();
+        dirs.push(root.with_file_name("wayfinder"));
         dirs.sort();
         dirs
     }
