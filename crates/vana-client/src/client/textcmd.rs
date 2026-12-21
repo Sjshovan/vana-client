@@ -242,7 +242,8 @@ fn commands() -> &'static Commands {
             map: rows.iter().map(|(n, id, f)| (n.clone(), (*id, *f))).collect(),
             rows,
             help: crate::dat::tables::text_help(dll).map_err(|e| log::warn!("{e:#}")).unwrap_or_default(),
-            help_file: crate::dat::msg::current_slot_file(dll, 1, 0x24),
+            // The English command help is file 55687, base slot 0x23 (current 0x24).
+            help_file: crate::dat::msg::slot_file(dll, 1, 0x23),
         }
     })
 }
@@ -3289,6 +3290,18 @@ mod tests {
         assert!((0..0x200).all(|id| !sys_filtered_at(0, id)));
         assert!(sys_filtered_at(1, 0x59) && !sys_filtered_at(1, 0x5a));
         assert!(sys_filtered_at(3, 7) && !sys_filtered_at(3, 9) && !sys_filtered_at(3, 0x146));
+    }
+
+    #[test]
+    fn english_command_help_names_the_actual_commands() {
+        let game = crate::config::Config::load().ffxi_dir();
+        let Ok(index) = crate::dat::DatIndex::open_stock(&game) else { return };
+        let file = commands().help_file.expect("English command help");
+        let help = crate::dat::msg::Messages::load(&index, file).unwrap();
+        assert!(
+            (0..help.len()).filter_map(|i| help.get(i)).any(|line| line.contains("/heal")),
+            "No /heal in file {file}"
+        );
     }
 
     /// The installed FFXiMain's table: /ma is magic, a target command; /y is no command; /h is /help.
