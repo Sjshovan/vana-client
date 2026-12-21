@@ -18,7 +18,7 @@ pub fn client_release_repo() -> String {
     std::env::var("VANA_RELEASE_REPO").unwrap_or_else(|_| {
         #[cfg(target_os = "android")]
         {
-            return "arusiasotto/vana-client".into();
+            return "Sjshovan/vana-client".into();
         }
         #[cfg(not(target_os = "android"))]
         {
