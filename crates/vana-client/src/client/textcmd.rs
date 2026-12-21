@@ -230,6 +230,28 @@ struct Commands {
     help_file: Option<u32>,
 }
 
+/// The 2019 installer numbers these differently from the dispatch handlers.
+/// Match the table, not the server name. Preserve raw rows for the DLL's own /? help.
+fn dispatch_table(rows: &[(String, u16, u16)]) -> Table {
+    let mut map: Table = rows.iter().map(|(n, id, f)| (n.clone(), (*id, *f))).collect();
+    let shifts = [("/heal", 0x30, id::HEAL), ("/yes", 0x9f, 0xa9), ("/no", 0x9e, 0xa8), ("/wave", 0xa0, 0xaa)];
+    if shifts.iter().all(|&(name, old, _)| map.get(name).is_some_and(|&(id, _)| id == old)) {
+        for (name, _, current) in shifts {
+            map.get_mut(name).unwrap().0 = current;
+        }
+    }
+    map
+}
+
+#[cfg(any(target_os = "android", test))]
+pub(super) fn supports_basic_commands(dll: &[u8]) -> bool {
+    let Some(rows) = parse_rows(dll) else { return false };
+    let table = dispatch_table(&rows);
+    [("/heal", id::HEAL), ("/yes", 0xa9), ("/no", 0xa8), ("/wave", 0xaa)]
+        .into_iter()
+        .all(|(name, id)| table.get(name).is_some_and(|entry| entry.0 == id))
+}
+
 fn commands() -> &'static Commands {
     // The login's game folder's DLL: help_file names a file in that folder's tables.
     static T: crate::dat::DllTable<Commands> = crate::dat::DllTable::new();
@@ -239,7 +261,7 @@ fn commands() -> &'static Commands {
             Vec::new()
         });
         Commands {
-            map: rows.iter().map(|(n, id, f)| (n.clone(), (*id, *f))).collect(),
+            map: dispatch_table(&rows),
             rows,
             help: crate::dat::tables::text_help(dll).map_err(|e| log::warn!("{e:#}")).unwrap_or_default(),
             // The English command help is file 55687, base slot 0x23 (current 0x24).
@@ -3245,6 +3267,26 @@ mod tests {
     use super::*;
 
     #[test]
+    fn legacy_commands_keep_their_flags_and_help_rows() {
+        let mut rows = vec![
+            ("/heal".into(), 0x30, 1),
+            ("/yes".into(), 0x9f, 2),
+            ("/no".into(), 0x9e, 3),
+            ("/wave".into(), 0xa0, 4),
+            ("/say".into(), 1, 0xc3),
+        ];
+        let t = dispatch_table(&rows);
+        assert_eq!(t["/heal"], (id::HEAL, 1));
+        assert_eq!(t["/yes"], (0xa9, 2));
+        assert_eq!(t["/no"], (0xa8, 3));
+        assert_eq!(t["/wave"], (0xaa, 4));
+        assert_eq!(t["/say"], (1, 0xc3));
+        assert_eq!(rows[1].1, 0x9f);
+        rows[0].1 = id::HEAL;
+        assert_eq!(dispatch_table(&rows)["/yes"], (0x9f, 2));
+    }
+
+    #[test]
     fn quoted_tokens() {
         assert_eq!(tokens("/ma \"Cure II\" <t>", false), ["/ma", "Cure II", "<t>"]);
         assert_eq!(tokens("/ma Cure II <t>", false), ["/ma", "Cure", "II", "<t>"]);
@@ -3308,6 +3350,7 @@ mod tests {
     #[test]
     fn table_from_ffximain() {
         let Ok(dll) = std::fs::read(crate::dat::ffximain(&crate::config::Config::load().ffxi_dir())) else { return };
+        assert!(supports_basic_commands(&dll));
         let t = parse_table(&dll).unwrap();
         assert_eq!((t.len(), t["/ver"].0, t["/say"].0), (277, 0x1ae, 1));
         assert_eq!(t["/ma"], (id::MAGIC, 0x0101));
