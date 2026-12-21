@@ -5,7 +5,7 @@
 This build includes the native `vana-touch-pad` crate. It starts with the US PS2 layout in the table below. Keep
 **Gamepad** on. In Classic and Modern the controls work over the login form, character selection and game.
 Use the D-pad or left stick for menus, Cross to confirm and Circle to cancel. Cross can submit the login form.
-Tap an editable field or its centre keyboard button to open Android's keyboard. Login has no dictation.
+Tap an editable field or the keyboard button with a field focused to open Android's keyboard. Login has no dictation.
 Tap the small arrow near the lower left edge to reveal **Pad on/off** and **Edit**. Tap it again to fold them
 away. Drag the tab or either button to a screen edge and release. The tab folds against the nearer edge and
 remembers its height and side. Moving the tab leaves the controller layout alone.
@@ -30,7 +30,9 @@ Settings are stored in the app data directory in `touch-pad.json`, separately fr
 
 ### Keyboard and dictation on Android
 
-Tap the round keyboard icon between Select and Start in game. It opens Vana's existing keyboard over the
+The round keyboard button starts between Select and Start. In **Edit**, drag it or resize it independently, then
+tap **Save**. **Reset** puts it back between the original Select and Start positions.
+Tap it in game to open Vana's existing keyboard over the
 active field, or opens chat if no field is active. This shortcut works even with Software Keyboard off.
 Tap the microphone marked **Speak**, speak once, then review or edit the draft. Only Enter sends it.
 **Close** hides the keyboard and keeps your chat draft.

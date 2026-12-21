@@ -20,7 +20,9 @@ const DEFAULTS: [(f32, f32); 12] = [
     (351., 295.),
     (449., 295.),
 ];
-const GROUPS: [&str; 12] = ["D-pad", "Face", "Move", "Camera", "L2", "L1", "R2", "R1", "L3", "R3", "Select", "Start"];
+const KEYBOARD: usize = DEFAULTS.len();
+const GROUPS: [&str; 13] =
+    ["D-pad", "Face", "Move", "Camera", "L2", "L1", "R2", "R1", "L3", "R3", "Select", "Start", "Keyboard"];
 const BUTTONS: [u8; 8] = [9, 8, 12, 11, 10, 13, 15, 14];
 const LABELS: [&str; 16] = [
     "Circle", "Square", "Triangle", "Cross", "Right", "Left", "Up", "Down", "L1", "L2", "L3", "R1", "R2", "R3",
@@ -61,6 +63,8 @@ pub struct Settings {
     pub opacity: u8,
     pub bindings: [u8; 16],
     places: [Place; 12],
+    // Keep the original fixed-length array readable in saved layouts.
+    keyboard: Place,
     tools_right: bool,
     tools_y: f32,
 }
@@ -75,11 +79,20 @@ impl Default for Settings {
             tools_right: false,
             tools_y: 0.82,
             places: DEFAULTS.map(|(x, y)| Place { x: x / 800., y: y / 400., size: 100 }),
+            keyboard: Place { x: 0.5, y: 295. / 400., size: 100 },
         }
     }
 }
 
 impl Settings {
+    fn place(&self, i: usize) -> &Place {
+        if i == KEYBOARD { &self.keyboard } else { &self.places[i] }
+    }
+
+    fn place_mut(&mut self, i: usize) -> &mut Place {
+        if i == KEYBOARD { &mut self.keyboard } else { &mut self.places[i] }
+    }
+
     pub fn load(path: &Path) -> Self {
         std::fs::read(path).ok().and_then(|bytes| serde_json::from_slice(&bytes).ok()).unwrap_or_default()
     }
@@ -138,6 +151,7 @@ struct Bar {
 #[derive(Clone, Copy)]
 enum Touch {
     Bar(Action),
+    Keyboard,
     Tools { action: Action, start: Pos2, at: Option<Pos2> },
     Play(usize, Option<u8>),
     Drag { group: usize, offset: Vec2, start: Pos2, moved: bool },
@@ -178,7 +192,7 @@ impl Overlay {
                 *b = i as u8;
             }
         }
-        for p in &mut settings.places {
+        for p in settings.places.iter_mut().chain([&mut settings.keyboard]) {
             p.x = p.x.clamp(0., 1.);
             p.y = p.y.clamp(0., 1.);
             p.size = p.size.clamp(60, 160);
@@ -262,15 +276,20 @@ impl Overlay {
         self.contacts.clear();
     }
 
+    fn groups(&self) -> std::ops::Range<usize> {
+        0..if self.world || self.lobby_field || self.draft.is_some() { GROUPS.len() } else { KEYBOARD }
+    }
+
     fn scale(&self, i: usize) -> f32 {
-        self.layout().places[i].size as f32 / 100.
+        self.layout().place(i).size as f32 / 100.
     }
 
     fn centre(&self, i: usize) -> Pos2 {
-        let p = self.layout().places[i];
+        let p = self.layout().place(i);
         let margin = match i {
             0 | 1 => vec2(68., 68.),
             2 | 3 => vec2(56., 56.),
+            KEYBOARD => Vec2::splat(17.),
             _ => vec2(39., 21.),
         } * self.scale(i)
             + Vec2::splat(5.);
@@ -280,7 +299,7 @@ impl Overlay {
     }
 
     fn hit(&self, point: Pos2) -> Option<(usize, Option<u8>)> {
-        for i in (0..12).rev() {
+        for i in self.groups().rev() {
             let v = (point - self.centre(i)) / self.scale(i);
             match i {
                 0 if v.length() <= 69. => return Some((0, direction(v))),
@@ -295,6 +314,11 @@ impl Overlay {
                     }
                 }
                 2 | 3 if v.length() <= 57. => return Some((i, None)),
+                KEYBOARD => {
+                    if v.x.abs() <= 16. && v.y.abs() <= 17. {
+                        return Some((i, None));
+                    }
+                }
                 4.. if v.x.abs() <= 39. && v.y.abs() <= 22. => return Some((i, Some(BUTTONS[i - 4]))),
                 _ => {}
             }
@@ -399,10 +423,6 @@ impl Overlay {
                 }
             }
         }
-        if (self.world || self.lobby_field) && self.visible() && self.draft.is_none() {
-            let at = self.centre(10).lerp(self.centre(11), 0.5);
-            bars.push(Bar { area: Rect::from_center_size(at, vec2(32., 34.)), action: Keyboard, label: "" });
-        }
         bars
     }
 
@@ -445,7 +465,7 @@ impl Overlay {
             }
             other => {
                 if let Some(d) = &mut self.draft {
-                    let size = &mut d.places[self.selected].size;
+                    let size = &mut d.place_mut(self.selected).size;
                     match other {
                         Macro => d.hold = !d.hold,
                         Smaller => *size = (*size - 10).max(60),
@@ -503,6 +523,8 @@ impl Overlay {
                     self.button = b;
                     self.picking = false;
                     Touch::Drag { group: i, offset: point - self.centre(i), start: point, moved: false }
+                } else if i == KEYBOARD {
+                    Touch::Keyboard
                 } else if matches!(i, 0 | 2 | 3)
                     && self.contacts.values().any(|v| matches!(v, Touch::Play(n, _) if *n == i))
                 {
@@ -561,8 +583,9 @@ impl Overlay {
                     self.contacts.insert(id, Touch::Drag { group: i, offset, start, moved: true });
                     if let Some(d) = &mut self.draft {
                         let at = point - offset;
-                        d.places[i].x = (at.x / self.screen.x).clamp(0., 1.);
-                        d.places[i].y = (at.y / self.screen.y).clamp(0., 1.);
+                        let place = d.place_mut(i);
+                        place.x = (at.x / self.screen.x).clamp(0., 1.);
+                        place.y = (at.y / self.screen.y).clamp(0., 1.);
                     }
                 }
                 _ => {}
@@ -573,6 +596,11 @@ impl Overlay {
             self.fingers.end(id, phase == Phase::Cancel);
             if click && let Touch::Bar(a) = target {
                 self.action(a);
+            } else if matches!(target, Touch::Keyboard)
+                && phase == Phase::Up
+                && matches!(self.hit(point), Some((KEYBOARD, _)))
+            {
+                self.action(Action::Keyboard);
             } else if let Touch::Drag { group, start, moved: false, .. } = target
                 && phase == Phase::Up
                 && point.distance(start) < 4.

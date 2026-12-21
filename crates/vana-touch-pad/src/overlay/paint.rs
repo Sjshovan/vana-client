@@ -30,7 +30,7 @@ impl Overlay {
         p.set_opacity(self.layout().opacity as f32 / 100.);
         let active = |n: u8| self.contacts.values().any(|v| matches!(v, Touch::Play(_, Some(b)) if *b == n));
         if self.visible() {
-            for i in 0..12 {
+            for i in self.groups() {
                 let at = centre(i);
                 let s = u * self.scale(i);
                 let edge = |c| Stroke::new(1.35 * s, c);
@@ -38,6 +38,7 @@ impl Overlay {
                     let size = match i {
                         0 | 1 => vec2(144., 144.),
                         2 | 3 => vec2(120., 120.),
+                        KEYBOARD => Vec2::splat(40.),
                         _ => vec2(84., 47.),
                     };
                     ui.rect_stroke(
@@ -135,6 +136,22 @@ impl Overlay {
                             }
                         }
                     }
+                    KEYBOARD => {
+                        let lit = self.contacts.values().any(|v| matches!(v, Touch::Keyboard));
+                        p.circle(at, 15.5 * s, if lit { DOWN } else { INK }, Stroke::new(s, ICE));
+                        p.rect_stroke(
+                            Rect::from_center_size(at, vec2(20., 13.) * s),
+                            2. * s,
+                            Stroke::new(1.3 * s, WHITE),
+                            StrokeKind::Inside,
+                        );
+                        for row in [-3., 0.] {
+                            for col in -2..=2 {
+                                p.circle_filled(at + vec2(col as f32 * 3., row) * s, 0.85 * s, WHITE);
+                            }
+                        }
+                        p.rect_filled(Rect::from_center_size(at + vec2(0., 3.) * s, vec2(9., 1.6) * s), s, WHITE);
+                    }
                     _ => {
                         let b = BUTTONS[i - 4];
                         let pressed = active(b);
@@ -161,19 +178,6 @@ impl Overlay {
         }
         for b in self.bars() {
             let r = Rect::from_min_max(b.area.min * u, b.area.max * u);
-            if b.action == Action::Keyboard && self.keyboard.is_none() {
-                let a = r.center();
-                let lit = self.contacts.values().any(|v| matches!(v, Touch::Bar(Action::Keyboard)));
-                p.circle(a, 15.5 * u, if lit { DOWN } else { INK }, Stroke::new(u, ICE));
-                p.rect_stroke(box_at(a, 20., 13.), 2. * u, Stroke::new(1.3 * u, WHITE), StrokeKind::Inside);
-                for row in [-3., 0.] {
-                    for col in -2..=2 {
-                        p.circle_filled(a + vec2(col as f32 * 3., row) * u, 0.85 * u, WHITE);
-                    }
-                }
-                p.rect_filled(box_at(a + vec2(0., 3.) * u, 9., 1.6), u, WHITE);
-                continue;
-            }
             if b.action == Action::Speak {
                 let a = r.center() - vec2(22. * u, 0.);
                 ui.rect_filled(r, 9. * u, DOWN);
@@ -229,7 +233,7 @@ impl Overlay {
                 &format!(
                     "{}   {}%     Opacity {}%     L2/R2 {}",
                     GROUPS[self.selected],
-                    d.places[self.selected].size,
+                    d.place(self.selected).size,
                     d.opacity,
                     if d.hold { "Hold" } else { "Tap" }
                 ),

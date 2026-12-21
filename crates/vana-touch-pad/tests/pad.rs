@@ -264,6 +264,73 @@ fn saved_layout_survives_reopening_and_rejects_bad_bindings() {
 }
 
 #[test]
+fn keyboard_moves_and_resizes_independently_and_reset_centres_it_again() {
+    use vana_touch_pad::Request;
+    let mut pad = screen();
+    tap(&mut pad, 20., 328.);
+    tap(&mut pad, 82., 349.);
+    assert!(pad.touch(1, Down, [400., 295.]));
+    pad.touch(1, Move, [540., 185.]);
+    pad.touch(1, Up, [540., 185.]);
+    tap(&mut pad, 295., 23.); // Larger
+    tap(&mut pad, 295., 23.);
+    assert_eq!(pad.request(), None);
+    tap(&mut pad, 595., 23.); // Save
+    let saved = serde_json::to_string(pad.settings()).unwrap();
+    let mut pad = Overlay::new(serde_json::from_str(&saved).unwrap());
+    pad.viewport([800, 400], true);
+    tap(&mut pad, 558., 185.); // Inside the enlarged key only
+    assert_eq!(pad.request(), Some(Request::Keyboard));
+    assert_eq!(pad.poll().buttons, 0);
+    assert!(!pad.touch(1, Down, [400., 295.]));
+    tap(&mut pad, 351., 295.);
+    assert_eq!(pad.poll().buttons, 1 << 15);
+    tap(&mut pad, 449., 295.);
+    assert_eq!(pad.poll().buttons, 1 << 14);
+
+    tap(&mut pad, 20., 328.);
+    tap(&mut pad, 82., 349.);
+    tap(&mut pad, 533., 23.); // Reset
+    tap(&mut pad, 595., 23.);
+    assert_eq!(*pad.settings(), Default::default());
+    tap(&mut pad, 400., 295.);
+    assert_eq!(pad.request(), Some(Request::Keyboard));
+    assert!(!pad.touch(1, Down, [540., 185.]));
+}
+
+#[test]
+fn keyboard_stays_put_when_start_moves_and_is_editable_in_the_lobby() {
+    let mut old = serde_json::to_value(vana_touch_pad::Settings::default()).unwrap();
+    old.as_object_mut().unwrap().remove("keyboard");
+    old["opacity"] = 55.into();
+    let mut pad = Overlay::new(serde_json::from_value(old).unwrap());
+    pad.viewport([800, 400], false);
+    assert!(!pad.touch(1, Down, [400., 295.])); // No field focused
+    tap(&mut pad, 20., 328.);
+    tap(&mut pad, 82., 349.);
+    pad.touch(1, Down, [449., 295.]);
+    pad.touch(1, Move, [500., 180.]);
+    pad.touch(1, Up, [500., 180.]);
+    tap(&mut pad, 595., 23.);
+    assert_eq!(pad.settings().opacity, 55);
+    assert!(!pad.lobby_ime(true, false));
+    tap(&mut pad, 400., 295.);
+    assert!(pad.lobby_ime(true, false));
+    pad.lobby_ime(false, false);
+    tap(&mut pad, 20., 328.);
+    tap(&mut pad, 82., 349.);
+    pad.touch(1, Down, [400., 295.]);
+    pad.touch(1, Move, [330., 200.]);
+    pad.touch(1, Up, [330., 200.]);
+    tap(&mut pad, 595., 23.);
+    assert!(!pad.touch(1, Down, [330., 200.]));
+    assert!(!pad.lobby_ime(true, false));
+    tap(&mut pad, 330., 200.);
+    assert!(pad.lobby_ime(true, false));
+    assert_eq!(pad.request(), None);
+}
+
+#[test]
 fn keyboard_and_speech_buttons_are_separate_from_pad_and_never_type_at_login() {
     use vana_touch_pad::Request;
     let mut pad = screen();
