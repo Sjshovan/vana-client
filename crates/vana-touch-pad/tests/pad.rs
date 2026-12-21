@@ -36,7 +36,7 @@ fn editor_saves_button_binding_position_scale_opacity_and_trigger_mode() {
         pad.touch(9, Up, [x, y]);
     };
     tap(20., 328.); // Side tab
-    tap(400., 22.); // Edit
+    tap(82., 349.); // Edit
     tap(710., 250.); // Cross
     tap(351., 115.); // Choose Cancel
     tap(295., 22.); // Larger
@@ -89,7 +89,7 @@ fn lobby_pad_drives_menus_without_blocking_the_form_or_carrying_presses_into_the
 fn cancelling_changes_and_disabling_do_not_leave_stuck_keys() {
     let mut pad = screen();
     tap(&mut pad, 20., 328.);
-    tap(&mut pad, 400., 23.);
+    tap(&mut pad, 82., 349.);
     tap(&mut pad, 710., 250.);
     tap(&mut pad, 351., 115.);
     tap(&mut pad, 210., 23.);
@@ -98,14 +98,14 @@ fn cancelling_changes_and_disabling_do_not_leave_stuck_keys() {
     pad.touch(1, Down, [90., 51.]);
     assert_eq!(pad.poll().buttons, 1 << 9);
     tap(&mut pad, 20., 328.);
-    tap(&mut pad, 328., 23.);
+    tap(&mut pad, 82., 307.);
     assert!(pad.take_changed());
     assert!(!pad.settings().enabled);
     assert_eq!(pad.poll().buttons, 0);
     assert!(!pad.touch(2, Down, [710., 250.]));
     assert!(pad.touch(1, Up, [90., 51.]));
     tap(&mut pad, 20., 328.);
-    tap(&mut pad, 400., 23.);
+    tap(&mut pad, 82., 307.);
     assert!(pad.settings().enabled);
     assert_eq!(pad.poll().buttons, 0);
 }
@@ -123,12 +123,58 @@ fn toolbar_starts_folded_and_does_not_take_a_held_stick() {
 }
 
 #[test]
+fn a_cancelled_tab_drag_preserves_the_pad_and_old_layout_files() {
+    let old = r#"{"enabled":true,"opacity":55,"hold":true}"#;
+    let saved: vana_touch_pad::Settings = serde_json::from_str(old).unwrap();
+    let mut pad = Overlay::new(saved.clone());
+    pad.viewport([800, 400], true);
+    assert!(pad.touch(1, Down, [242., 310.]));
+    assert!(pad.touch(2, Down, [19., 328.]));
+    pad.touch(2, Move, [780., 80.]);
+    pad.touch(2, Cancel, [780., 80.]);
+    assert_eq!(pad.settings(), &saved);
+    assert!(!pad.take_changed());
+    tap(&mut pad, 19., 328.);
+    assert!(pad.poll().sticks[0][0] > 0.99);
+    assert!(!pad.touch(3, Down, [400., 23.]));
+}
+
+#[test]
+fn dragging_the_tool_buttons_docks_only_the_tab_and_remembers_the_edge() {
+    let mut pad = screen();
+    tap(&mut pad, 19., 328.);
+    // Grab Edit, move across the screen, and dock it on the right without opening the editor.
+    assert!(pad.touch(7, Down, [82., 349.]));
+    pad.touch(7, Move, [785., 175.]);
+    pad.touch(7, Up, [785., 175.]);
+    assert!(pad.take_changed());
+    assert!(pad.settings().enabled);
+    let saved = serde_json::to_string(pad.settings()).unwrap();
+    let mut pad = Overlay::new(serde_json::from_str(&saved).unwrap());
+    pad.viewport([800, 400], false);
+    assert!(!pad.touch(7, Down, [19., 328.]));
+    tap(&mut pad, 710., 250.);
+    assert_eq!(pad.poll().buttons, 1 << 3);
+    tap(&mut pad, 781., 154.);
+    assert!(pad.touch(7, Down, [718., 133.])); // Drag the power button without toggling it.
+    pad.touch(7, Move, [5., 62.]);
+    pad.touch(7, Up, [5., 62.]);
+    assert!(pad.settings().enabled && pad.take_changed());
+    tap(&mut pad, 19., 83.);
+    tap(&mut pad, 82., 104.);
+    tap(&mut pad, 710., 250.);
+    assert_eq!(pad.poll().buttons, 0);
+    tap(&mut pad, 210., 23.);
+    assert!(!pad.take_changed());
+}
+
+#[test]
 fn picker_offers_every_action_in_one_tap_without_changing_other_buttons() {
     let actions = [3, 0, 1, 2, 6, 7, 5, 4, 8, 11, 9, 12, 10, 13, 15, 14];
     for (i, action) in actions.into_iter().enumerate() {
         let mut pad = screen();
         tap(&mut pad, 20., 328.);
-        tap(&mut pad, 400., 23.);
+        tap(&mut pad, 82., 349.);
         tap(&mut pad, 668., 208.); // Square
         tap(&mut pad, 253. + (i % 4) as f32 * 98., 115. + (i / 4) as f32 * 41.);
         assert_eq!(pad.poll().buttons, 0);
@@ -146,7 +192,7 @@ fn picker_offers_every_action_in_one_tap_without_changing_other_buttons() {
 fn dragging_a_button_and_dismissing_a_picker_keep_the_binding() {
     let mut pad = screen();
     tap(&mut pad, 20., 328.);
-    tap(&mut pad, 400., 23.);
+    tap(&mut pad, 82., 349.);
     tap(&mut pad, 710., 250.);
     tap(&mut pad, 250., 69.); // Close the picker
     tap(&mut pad, 351., 115.); // Previous Cancel location
@@ -170,7 +216,7 @@ fn restore_only_cross_after_a_saved_directional_assignment() {
     tap(&mut pad, 710., 250.);
     assert_eq!(pad.poll().buttons, 1 << 4);
     tap(&mut pad, 20., 328.);
-    tap(&mut pad, 400., 23.);
+    tap(&mut pad, 82., 349.);
     tap(&mut pad, 710., 250.);
     tap(&mut pad, 570., 69.); // Restore this button only
     tap(&mut pad, 400., 69.); // Reading the label must not cycle the action

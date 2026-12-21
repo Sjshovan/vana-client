@@ -6,12 +6,14 @@ This build includes the native `vana-touch-pad` crate. It starts with the US PS2
 **Gamepad** on. In Classic and Modern the controls work over the login form, character selection and game.
 Use the D-pad or left stick for menus, Cross to confirm and Circle to cancel. Cross can submit the login form.
 Tap an editable field or its centre keyboard button to open Android's keyboard. Login has no dictation.
-In game, tap the small arrow near the lower left edge to show or hide the toolbar. It starts folded away.
+Tap the small arrow near the lower left edge to reveal **Pad on/off** and **Edit**. Tap it again to fold them
+away. Drag the tab or either button to a screen edge and release. The tab folds against the nearer edge and
+remembers its height and side. Moving the tab leaves the controller layout alone.
 
 - Drag the left stick to move and the right one to look around. L3 and R3 have separate buttons so you can press
   them with the sticks moving. Use the D-pad for selection. Cross confirms and Circle cancels.
-- Tap L2 for Ctrl macros or R2 for Alt macros. Tap the same trigger again to close the palette. Change **L2/R2 Tap**
-  to **L2/R2 Hold** to close it on release. The D-pad selects a macro and Cross runs it. In a menu the triggers
+- Tap L2 for Ctrl macros or R2 for Alt macros. Tap the same trigger again to close the palette. In **Edit**, change
+  **Toggle** to **Hold** and save to close it on release. The D-pad selects a macro and Cross runs it. In a menu the triggers
   still work as page modifiers.
 - Tap **Edit**. Drag a control to move it and use **–** or **+** to resize it from 60% to 160%. The four face
   buttons move and scale as a group, as do the D-pad directions. Each stick and shoulder button adjusts separately.

@@ -54,7 +54,8 @@ When the title screen loads, set **Server Type** to **Private** (or **PlayOnline
 ## 5. Choose touch controls
 
 This build enables the [native PS2 layout](gamepad.md#android-touch-controller) from the login screen onwards.
-Use the D-pad or left stick to navigate. Tap the arrow on the lower left edge and choose **Edit** to customise it.
+Use the D-pad or left stick to navigate. Tap the side tab and choose **Edit** to customise the layout.
+Drag the tab or either tool button to dock it on the left or right.
 You can skip to the next section if you use it.
 
 ### Optional legacy Touch Controls

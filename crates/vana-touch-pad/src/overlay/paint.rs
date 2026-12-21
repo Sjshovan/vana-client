@@ -186,10 +186,11 @@ impl Overlay {
                 continue;
             }
             if b.action == Action::Drawer {
-                let tab = Rect::from_center_size(r.center() - vec2(4. * u, 0.), vec2(33. * u, 39. * u));
+                let side = if self.settings.tools_right { -1. } else { 1. };
+                let tab = Rect::from_center_size(r.center() - vec2(side * 4. * u, 0.), vec2(33. * u, 39. * u));
                 ui.rect_filled(tab, 10. * u, C::from_rgba_unmultiplied(14, 20, 31, 175));
-                let a = tab.center() + vec2(1.5 * u, 0.);
-                let dx = if self.expanded { -3. } else { 3. } * u;
+                let a = tab.center() + vec2(side * 1.5 * u, 0.);
+                let dx = if self.expanded { -3. } else { 3. } * u * side;
                 ui.line_segment([a + vec2(-dx, -6. * u), a + vec2(dx, 0.)], Stroke::new(2. * u, ICE));
                 ui.line_segment([a + vec2(-dx, 6. * u), a + vec2(dx, 0.)], Stroke::new(2. * u, ICE));
                 continue;

@@ -61,6 +61,8 @@ pub struct Settings {
     pub opacity: u8,
     pub bindings: [u8; 16],
     places: [Place; 12],
+    tools_right: bool,
+    tools_y: f32,
 }
 
 impl Default for Settings {
@@ -70,6 +72,8 @@ impl Default for Settings {
             hold: false,
             opacity: 75,
             bindings: std::array::from_fn(|i| i as u8),
+            tools_right: false,
+            tools_y: 0.82,
             places: DEFAULTS.map(|(x, y)| Place { x: x / 800., y: y / 400., size: 100 }),
         }
     }
@@ -134,6 +138,7 @@ struct Bar {
 #[derive(Clone, Copy)]
 enum Touch {
     Bar(Action),
+    Tools { action: Action, start: Pos2, at: Option<Pos2> },
     Play(usize, Option<u8>),
     Drag { group: usize, offset: Vec2, start: Pos2, moved: bool },
     Blocked,
@@ -309,6 +314,11 @@ impl Overlay {
         })
     }
 
+    fn tool_anchor(&self) -> Pos2 {
+        let x = if self.settings.tools_right { self.screen.x - 19. } else { 19. };
+        pos2(x, (self.settings.tools_y * self.screen.y).clamp(44., self.screen.y - 44.))
+    }
+
     fn bars(&self) -> Vec<Bar> {
         use Action::*;
         let mut bars = Vec::new();
@@ -366,21 +376,28 @@ impl Overlay {
                     }
                 }
             }
-        } else if !self.expanded {
-            // The tab alone stays on screen during play.
-        } else if self.visible() {
-            add(-72., 23., 72., Power, if self.settings.enabled { "Pad on" } else { "Pad off" });
-            add(0., 23., 62., Edit, "Edit");
-            add(87., 23., 102., Macro, if self.settings.hold { "L2/R2 Hold" } else { "L2/R2 Tap" });
         } else {
-            add(0., 23., 72., Power, "Pad off");
-        }
-        if self.draft.is_none() {
-            bars.push(Bar {
-                area: Rect::from_center_size(pos2(19., self.screen.y * 0.82), vec2(38., 50.)),
-                action: Drawer,
-                label: "",
-            });
+            let anchor = self
+                .contacts
+                .values()
+                .find_map(|touch| match touch {
+                    Touch::Tools { at, .. } => *at,
+                    _ => None,
+                })
+                .unwrap_or_else(|| self.tool_anchor());
+            bars.push(Bar { area: Rect::from_center_size(anchor, vec2(38., 50.)), action: Drawer, label: "" });
+            if self.expanded {
+                let x = anchor.x + if self.settings.tools_right { -63. } else { 63. };
+                let button = |dy, action, label| Bar {
+                    area: Rect::from_center_size(pos2(x, anchor.y + dy), vec2(78., 38.)),
+                    action,
+                    label,
+                };
+                bars.push(button(-21., Power, if self.settings.enabled { "Pad on" } else { "Pad off" }));
+                if self.settings.enabled {
+                    bars.push(button(21., Edit, "Edit"));
+                }
+            }
         }
         if (self.world || self.lobby_field) && self.visible() && self.draft.is_none() {
             let at = self.centre(10).lerp(self.centre(11), 0.5);
@@ -395,7 +412,7 @@ impl Overlay {
             self.expanded = !self.expanded;
             return;
         }
-        if matches!(action, Power | Edit | Macro) {
+        if matches!(action, Power | Edit) {
             self.expanded = false;
         }
         self.picking = false;
@@ -426,18 +443,11 @@ impl Overlay {
                     self.dirty = true;
                 }
             }
-            Macro => {
-                if let Some(d) = &mut self.draft {
-                    d.hold = !d.hold;
-                } else {
-                    self.settings.hold = !self.settings.hold;
-                    self.dirty = true;
-                }
-            }
             other => {
                 if let Some(d) = &mut self.draft {
                     let size = &mut d.places[self.selected].size;
                     match other {
+                        Macro => d.hold = !d.hold,
                         Smaller => *size = (*size - 10).max(60),
                         Larger => *size = (*size + 10).min(160),
                         Dim => d.opacity = (d.opacity - 5).max(20),
@@ -452,7 +462,14 @@ impl Overlay {
                                 d.bindings[b as usize] = b;
                             }
                         }
-                        Reset => *d = Settings { enabled: d.enabled, ..Settings::default() },
+                        Reset => {
+                            *d = Settings {
+                                enabled: d.enabled,
+                                tools_right: d.tools_right,
+                                tools_y: d.tools_y,
+                                ..Settings::default()
+                            }
+                        }
                         _ => {}
                     }
                 }
@@ -469,7 +486,15 @@ impl Overlay {
         let bar = || self.bars().iter().find(|b| b.area.contains(point)).map(|b| b.action);
         if phase == Phase::Down {
             let target = if let Some(action) = bar() {
-                Touch::Bar(action)
+                if matches!(action, Action::Drawer | Action::Power | Action::Edit) {
+                    if self.contacts.values().any(|t| matches!(t, Touch::Tools { .. })) {
+                        Touch::Blocked
+                    } else {
+                        Touch::Tools { action, start: point, at: None }
+                    }
+                } else {
+                    Touch::Bar(action)
+                }
             } else if self.visible()
                 && let Some((i, b)) = self.hit(point)
             {
@@ -499,6 +524,28 @@ impl Overlay {
         let Some(&target) = self.contacts.get(&id) else {
             return false;
         };
+        if let Touch::Tools { action, start, at } = target {
+            let clicked = phase == Phase::Up && bar() == Some(action);
+            // A drag moves only the tool tab. Do not activate the button the drag began on.
+            let moved = at.is_some() || point.distance(start) >= 5.;
+            let mut anchor = self.tool_anchor() + (point - start);
+            anchor.y = anchor.y.clamp(44., self.screen.y - 44.);
+            anchor.x = anchor.x.clamp(19., self.screen.x - 19.);
+            if phase == Phase::Move {
+                self.contacts.insert(id, Touch::Tools { action, start, at: moved.then_some(anchor) });
+            } else {
+                self.contacts.remove(&id);
+                if phase == Phase::Up && moved {
+                    self.settings.tools_right = point.x >= self.screen.x / 2.;
+                    self.settings.tools_y = anchor.y / self.screen.y;
+                    self.expanded = false;
+                    self.dirty = true;
+                } else if clicked {
+                    self.action(action);
+                }
+            }
+            return true;
+        }
         if phase == Phase::Move {
             match target {
                 Touch::Play(i, b) => {
