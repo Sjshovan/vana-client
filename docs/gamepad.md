@@ -1,5 +1,29 @@
 # Gamepad
 
+## Android touch controller
+
+This build includes the native `vana-touch-pad` crate. It starts with the US PS2 layout in the table below. Keep
+**Gamepad** on. In either Classic or Modern, the controls appear when you enter the world. To try them safely
+before logging in, tap **PS2 Pad** at the top of the title screen. That preview never sends game input.
+
+- Drag the left stick to move and the right one to look around. L3 and R3 have separate buttons so you can press
+  them with the sticks moving. Use the D-pad for selection. Cross confirms and Circle cancels.
+- Tap L2 for Ctrl macros or R2 for Alt macros. Tap the same trigger again to close the palette. Change **L2/R2 Tap**
+  to **L2/R2 Hold** to close it on release. The D-pad selects a macro and Cross runs it. In a menu the triggers
+  still work as page modifiers.
+- Tap **Edit**. Drag a control to move it and use **–** or **+** to resize it from 60% to 160%. The four face
+  buttons move and scale as a group, as do the D-pad directions. Each stick and shoulder button adjusts separately.
+  **Dim** and **Bright** change opacity. Tap a button, then use the arrows to change its assignment. The action
+  labels assume Vana's default controller map. A custom map in Settings > Controller also applies to touch input.
+- **Save** keeps the layout for this device across logins and server changes. **Back** discards edits.
+  **Reset** followed by **Save** restores the default positions, sizes, opacity, bindings and tap mode.
+- Tap **Pad on** to turn the overlay off. Vana resumes the original Touch Controls mod if enabled in Mods.
+  Tap **Pad off** to bring the native controls back. No mod download or permission grant is needed for the native pad.
+
+Settings are stored in the app data directory in `touch-pad.json`, separately from the game files and login settings.
+
+## Controller assignments
+
 Controllers work through the game's pad path: the buttons set the pad bits the game's key functions test, and
 the sticks fill its stick bytes. The button settings are retail's: at start the client reads what the retail Gamepad
 Config tool (FFXiPadConfig.exe, which retail's Config > Gamepad starts) saved, `padsin000`, `padexsin000` and

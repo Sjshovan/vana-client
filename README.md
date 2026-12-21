@@ -44,7 +44,7 @@ trading and the auction house, music, gamepads and Lua mods. The full list is in
 - [Building](docs/building.md): requirements, build, release builds ([Windows with MSVC](docs/building-windows.md))
 - [Game data](docs/game-data.md): installing and updating the game files
 - [Playing and configuration](docs/configuration.md): starting the client, accounts, `config.json`
-- [Gamepad](docs/gamepad.md): buttons, the Controller window, pad settings
+- [Gamepad](docs/gamepad.md) covers the Android PS2 overlay, button assignments and controller settings.
 - [Server certificates](docs/certificates.md): how server keys are pinned, `trust-server`
 - [Writing mods](docs/modding/README.md)
 - [For developers](docs/developers.md): MODLOG, tests, offscreen tools

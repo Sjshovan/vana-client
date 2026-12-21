@@ -295,6 +295,8 @@ impl Looks<'_> {
 #[derive(Default)]
 pub struct Host {
     vms: Vec<Vm>,
+    #[cfg(target_os = "android")]
+    native_pad: bool,
     started: bool,
     /// `/lua hide`: every mod's HUD, windows and world drawing hidden (they keep running); shared with a parked stand-in.
     all_hidden: std::rc::Rc<std::cell::Cell<bool>>,
@@ -845,6 +847,10 @@ impl Host {
         dir: PathBuf,
         src: vm::Source,
     ) -> Result<(), String> {
+        #[cfg(target_os = "android")]
+        if self.native_pad && m.id == "touch-controls" {
+            return Err("Turn off the PS2 pad before loading Touch Controls.".into());
+        }
         if let Some(n) = m.commands.keys().find(|n| super::textcmd::is_game_command(&n.to_ascii_lowercase())) {
             return Err(format!("{}: [commands.{n}]: /{n} is a game command; give yours another name", m.id));
         }
@@ -977,6 +983,10 @@ impl Host {
         let (character, job) = (super::uiconf::character(&w.world_name, &w.name), super::uiconf::job_of(w));
         self.dir.borrow_mut().at = Some((character.clone(), job.map(str::to_string)));
         for r in cfg.mods.iter().filter(|r| r.active(Some(&character), job) == Some(true)) {
+            #[cfg(target_os = "android")]
+            if self.native_pad && r.name == "touch-controls" {
+                continue;
+            }
             let dir = root.join(&r.name);
             if !dir.join("mod.toml").is_file() || self.vms.iter().any(|v| v.dir == dir) {
                 continue;
@@ -1451,6 +1461,24 @@ fn fire_pending_when_done(w: &mut World) {
         });
     }
     w.lua.pending_waiters = leftover;
+}
+
+#[cfg(target_os = "android")]
+pub(super) fn native_pad(w: &mut World, enabled: bool, mods: &[crate::config::ModRef]) {
+    // Only one overlay at a time. Keep the user's installed files and per-character switches intact.
+    if w.lua.native_pad == enabled {
+        return;
+    }
+    let mut host = Host::park(&mut w.lua);
+    host.native_pad = enabled;
+    if enabled {
+        if let Some(k) = host.named("touch-controls") {
+            host.unload(Some(w), k);
+        }
+    } else {
+        host.follow_scope(w, mods, &["touch-controls".to_owned()]);
+    }
+    w.lua = host;
 }
 
 pub(super) fn frame(w: &mut World, gu: Option<&super::game_ui::GameUi>) {
@@ -4596,6 +4624,10 @@ impl Host {
         let (character, job) = (super::uiconf::character(&w.world_name, &w.name), super::uiconf::job_of(w));
         self.dir.borrow_mut().at = Some((character.clone(), job.map(str::to_string)));
         for r in mods.iter().filter(|r| r.per_character || r.per_job || changed.contains(&r.name)) {
+            #[cfg(target_os = "android")]
+            if self.native_pad && r.name == "touch-controls" {
+                continue;
+            }
             let dir = mods_dir().join(&r.name);
             let Some(want) = r.active(Some(&character), job).filter(|_| dir.join("mod.toml").is_file()) else {
                 continue;

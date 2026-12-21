@@ -9315,6 +9315,8 @@ pub struct App {
     /// Retail key functions (DAT_103619f0 and FUN_1011ff30).
     input: input::Input,
     gamepad: gamepad::Gamepad,
+    #[cfg(target_os = "android")]
+    touch_pad: vana_touch_pad::Overlay,
     keep_awake: keepawake::KeepAwake,
     /// Keys Lua mods pressed this frame, as egui events.
     synth_events: Vec<egui::Event>,
@@ -9730,6 +9732,10 @@ impl App {
             voice_key: false,
             input: input::Input::default(),
             gamepad: gamepad::Gamepad::default(),
+            #[cfg(target_os = "android")]
+            touch_pad: vana_touch_pad::Overlay::new(vana_touch_pad::Settings::load(
+                &crate::config::data_dir().join("touch-pad.json"),
+            )),
             keep_awake: keepawake::KeepAwake::default(),
             synth_events: Vec::new(),
             lobby_mods: Default::default(),
@@ -15813,9 +15819,28 @@ impl App {
             (self.input.test(0x8a, input::mode::PRESS), self.input.test(0x8a, input::mode::HELD)),
         );
         let pal = &mut world.palette;
+        #[cfg(target_os = "android")]
+        let touch_trigger = gate
+            && self.gamepad.palettes.step(
+                &self.gamepad.touch,
+                &mut pal.0,
+                &mut world.pad_palette,
+                if lt.0 {
+                    1
+                } else if rt.0 {
+                    2
+                } else {
+                    0
+                },
+                [lt.1, rt.1],
+            );
+        #[cfg(not(target_os = "android"))]
+        let touch_trigger = false;
         if !gate {
             // (inf: a window, event or prompt that closes the gate closes the palettes)
             (pal.0, pal.1, pal.2, world.pad_palette) = (0, 0, 0, false);
+        } else if touch_trigger {
+            world.pad_hold = 0;
         } else if lt.0 || rt.0 {
             let n = if lt.0 { 1 } else { 2 };
             (pal.0, world.pad_palette) = if pal.0 == n { (0, false) } else { (n, true) };
@@ -19359,6 +19384,8 @@ impl App {
             if let Some(n) = crate::net::tls::take_notice() {
                 w.chat.push_colour(n, lua::ERROR);
             }
+            #[cfg(target_os = "android")]
+            lua::native_pad(w, self.touch_pad.settings().enabled, &self.cfg.mods);
             lua::frame(w, self.game_ui.as_ref());
             // Keys the mods pressed: the key functions now, egui with this frame's input.
             for k in std::mem::take(&mut w.lua.synth) {
@@ -19466,6 +19493,11 @@ impl App {
         // The Controller window waiting for a button: the pad goes to it.
         let capture = matches!(&self.phase, Phase::World(w) if w.padcfg.open && w.padcfg.listening.is_some());
         let ctx = gamepad::Ctx { menu, palette, tabs, field, keyboard, party_cursor, capture };
+        #[cfg(target_os = "android")]
+        {
+            self.touch_pad.viewport([gfx.config.width, gfx.config.height], field);
+            self.gamepad.touch = self.touch_pad.poll();
+        }
         let phase = &mut self.phase;
         let mut to_mods = |b: &[u8], a: [f32; 6], on: bool| match phase {
             Phase::World(w) => lua::input::pad_filter(w, b, a, on),
@@ -19731,7 +19763,18 @@ impl App {
         let ctx = gfx.egui_ctx.clone();
         self.update_netwait(dt);
         let before = self.ui_snap();
-        let mut output = perf::timed(|| "egui".into(), || ctx.run_ui(raw, |ui| self.ui(ui.ctx(), size)));
+        let mut output = perf::timed(
+            || "egui".into(),
+            || {
+                ctx.run_ui(raw, |ui| {
+                    self.ui(ui.ctx(), size);
+                    #[cfg(target_os = "android")]
+                    if self.first_run.is_none() && self.opening.is_none() {
+                        self.touch_pad.paint(ui.ctx());
+                    }
+                })
+            },
+        );
         // Presses no key event took (no world this frame, or a window's text field had the keys).
         self.numpad_presses.clear();
         self.egui_deltas.append(std::mem::take(&mut output.textures_delta));
@@ -19827,7 +19870,7 @@ impl App {
             });
         }
         #[cfg(target_os = "android")]
-        if matches!(&self.phase, Phase::World(_)) {
+        if matches!(&self.phase, Phase::World(_)) || self.touch_pad.previewing() {
             platform.ime = None;
         }
         // The open chat line takes an IME (ours): its caret places the candidate window; closed, the IME is off.
@@ -22446,6 +22489,8 @@ impl ApplicationHandler for App {
 
     fn suspended(&mut self, _: &ActiveEventLoop) {
         #[cfg(target_os = "android")]
+        self.touch_pad.release();
+        #[cfg(target_os = "android")]
         self.android_drop_surface();
     }
 
@@ -22635,6 +22680,27 @@ impl ApplicationHandler for App {
         #[cfg(target_os = "android")]
         if self.android_system_back(&event) {
             return;
+        }
+        #[cfg(target_os = "android")]
+        match &event {
+            WindowEvent::Focused(false) | WindowEvent::Resized(_) => self.touch_pad.release(),
+            WindowEvent::Touch(t) if self.opening.is_none() && self.first_run.is_none() => {
+                use vana_touch_pad::Phase as Finger;
+                let phase = match t.phase {
+                    TouchPhase::Started => Finger::Down,
+                    TouchPhase::Moved => Finger::Move,
+                    TouchPhase::Ended => Finger::Up,
+                    TouchPhase::Cancelled => Finger::Cancel,
+                };
+                if self.touch_pad.touch(t.id, phase, [t.location.x as f32, t.location.y as f32]) {
+                    if self.touch_pad.take_changed() {
+                        let path = crate::config::data_dir().join("touch-pad.json");
+                        self.touch_pad.save_failed = self.touch_pad.settings().save(&path).is_err();
+                    }
+                    return;
+                }
+            }
+            _ => {}
         }
         // Lua mods see keys and the mouse first, and may take them; a press over a window (a mod's pop-up, a panel) is
         // the window's, never a HUD element's under it.

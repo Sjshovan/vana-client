@@ -51,7 +51,14 @@ When the title screen loads, set **Server Type** to **Private** (or **PlayOnline
 - Tap **Update** on the title screen if your game files need retail patches or if a newer `vana-client` APK release is available.
 - If a private server uses a self-signed TLS certificate and its key changes later, see [Server certificates](certificates.md).
 
-## 5. Update Touch Controls and grant permissions
+## 5. Choose touch controls
+
+This build enables the [native PS2 layout](gamepad.md#android-touch-controller) automatically in game.
+Tap **PS2 Pad** at login to test it, or **Edit** to customise it. You can skip to the next section if you use it.
+
+### Optional legacy Touch Controls
+
+Tap **Pad on** to switch off the native overlay before using the original mod.
 
 The APK bundles **Touch Controls** for on-screen movement, camera, and menu buttons. When you first enter the game, check the chat log for a mod update notice (`Updates are available for 1 mod (Settings > Mods).`).
 
