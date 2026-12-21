@@ -113,22 +113,25 @@ impl TwoFa {
             return;
         }
         self.picking = true;
-        let start = PathBuf::from(self.folder.as_deref().unwrap_or(&self.default_folder));
-        let out = self.picked.clone();
         #[cfg(not(target_os = "android"))]
-        std::thread::spawn(move || {
-            let mut dialog = rfd::FileDialog::new().set_title("This server's FINAL FANTASY XI folder");
-            if let Some(dir) = start.ancestors().find(|d| d.is_dir()) {
-                dialog = dialog.set_directory(dir);
-            }
-            *out.lock().unwrap() = Some(dialog.pick_folder());
-        });
-        #[cfg(target_os = "android")]
         {
-            self.picking = false;
-            let _ = start;
-            let _ = out;
+            let start = PathBuf::from(self.folder.as_deref().unwrap_or(&self.default_folder));
+            let out = self.picked.clone();
+            std::thread::spawn(move || {
+                let mut dialog = rfd::FileDialog::new().set_title("This server's FINAL FANTASY XI folder");
+                if let Some(dir) = start.ancestors().find(|d| d.is_dir()) {
+                    dialog = dialog.set_directory(dir);
+                }
+                *out.lock().unwrap() = Some(dialog.pick_folder());
+            });
         }
+    }
+
+    /// The Android game data browser returns through the desktop validation and save path.
+    #[cfg(target_os = "android")]
+    pub fn finish_pick(&mut self, path: Option<PathBuf>) {
+        self.picking = false;
+        *self.picked.lock().unwrap() = Some(path);
     }
 
     /// The folder picked once the dialog closed (none: cancelled, or still open).

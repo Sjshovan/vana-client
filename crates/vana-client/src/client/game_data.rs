@@ -29,6 +29,7 @@ pub enum Action {
 }
 
 pub struct Editor {
+    server: Option<String>,
     game_dir: PathBuf,
     path_input: String,
     /// Set while the in-app folder list is open.
@@ -38,7 +39,17 @@ pub struct Editor {
 
 impl Editor {
     pub fn new(game_dir: PathBuf) -> Self {
-        Self { path_input: game_dir.display().to_string(), game_dir, browser_at: None, note: String::new() }
+        Self {
+            server: None,
+            path_input: game_dir.display().to_string(),
+            game_dir,
+            browser_at: None,
+            note: String::new(),
+        }
+    }
+
+    pub fn for_server(dir: PathBuf, server: String) -> Self {
+        Self { server: Some(server), ..Self::new(dir) }
     }
 
     pub fn ui(&mut self, ctx: &egui::Context) -> Action {
@@ -60,9 +71,13 @@ impl Editor {
                 .show(ui, |ui| {
                     ui.set_max_width((screen.width() - 28.0).max(320.0));
                     ui.label(
-                        egui::RichText::new("Game files location")
-                            .size(20.0)
-                            .color(egui::Color32::from_rgb(0xe8, 0xc8, 0x80)),
+                        egui::RichText::new(
+                            self.server
+                                .as_ref()
+                                .map_or_else(|| "Default game files".to_string(), |s| format!("Game files for {s}")),
+                        )
+                        .size(20.0)
+                        .color(egui::Color32::from_rgb(0xe8, 0xc8, 0x80)),
                     );
                     ui.add_space(6.0);
                     ui.label(
@@ -125,7 +140,13 @@ impl Editor {
                             let hint = if typed.as_os_str().is_empty() { self.game_dir.clone() } else { typed.clone() };
                             self.browser_at = Some(folder_pick::start_dir(&hint));
                         }
-                        if ui.add_enabled(!listing, egui::Button::new("Start")).clicked() {
+                        if ui
+                            .add_enabled(
+                                !listing,
+                                egui::Button::new(if self.server.is_some() { "Use for server" } else { "Set default" }),
+                            )
+                            .clicked()
+                        {
                             self.note.clear();
                             if typed.as_os_str().is_empty() {
                                 self.note = "Choose a folder first.".into();

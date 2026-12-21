@@ -16515,12 +16515,28 @@ impl App {
             return;
         }
         #[cfg(target_os = "android")]
+        if self.game_data.is_none()
+            && let Some(t) = self.twofa.as_ref().filter(|t| t.picking)
+        {
+            let dir = t.folder.as_deref().unwrap_or(&t.default_folder);
+            self.game_data = Some(game_data::Editor::for_server(dir.into(), self.cfg.server.clone()));
+        }
+        #[cfg(target_os = "android")]
         if let Some(editor) = self.game_data.as_mut() {
             match editor.ui(ctx) {
-                game_data::Action::Close => self.game_data = None,
+                game_data::Action::Close => {
+                    if let Some(t) = self.twofa.as_mut().filter(|t| t.picking) {
+                        t.finish_pick(None);
+                    }
+                    self.game_data = None;
+                }
                 game_data::Action::Apply(dir) => {
                     self.game_data = None;
-                    self.android_use_game_dir(dir);
+                    if let Some(t) = self.twofa.as_mut().filter(|t| t.picking) {
+                        t.finish_pick(Some(dir));
+                    } else {
+                        self.android_use_game_dir(dir);
+                    }
                 }
                 game_data::Action::None => {}
             }
@@ -16579,6 +16595,13 @@ impl App {
                     // (config `logins`).
                     let servers: Vec<String> = self.cfg.servers().into_iter().filter(|s| !is_playonline(s)).collect();
                     let accounts = self.cfg.accounts(&self.cfg.server);
+                    #[cfg(target_os = "android")]
+                    let folder_help = (!playonline && *focus == 1 && !self.cfg.server.trim().is_empty()).then(|| {
+                        let own = self.cfg.server_game_dir(&self.cfg.server);
+                        let dir = own.unwrap_or(&self.cfg.game_dir);
+                        let label = if own.is_some() { "Server files" } else { "Default files" };
+                        format!("{label}  {}   (Account > Game files)", dir.display())
+                    });
                     let account_field = if playonline { 3 } else { 2 };
                     let mut server_type = SERVER_TYPES[!playonline as usize].to_string();
                     let used = |list: &[String], plain: &'static str, combo: &'static str| {
@@ -16693,6 +16716,8 @@ impl App {
                         .as_deref()
                         .or_else(|| self.login_catalogue.as_ref().map(|c| c.help()))
                         .or_else(|| self.twofa.as_ref().map(|t| t.help()));
+                    #[cfg(target_os = "android")]
+                    let help_over = help_over.or(folder_help.as_deref());
                     // Not retail: Update while something is out of date.
                     let update = self.updates.as_ref().is_some_and(|s| s.lock().unwrap().any());
                     #[cfg(target_os = "android")]
