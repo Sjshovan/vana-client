@@ -2,7 +2,7 @@
 
 use std::collections::BTreeMap;
 mod overlay;
-pub use overlay::{Overlay, Phase, Settings};
+pub use overlay::{Overlay, Phase, Request, Settings};
 
 /// Button indices in Vana's XInput layout.
 pub const BUTTONS: [&str; 16] =

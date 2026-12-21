@@ -98,8 +98,16 @@ pub enum Phase {
     Cancel,
 }
 
+#[derive(Clone, Copy, PartialEq, Debug)]
+pub enum Request {
+    Keyboard,
+    Speak,
+}
+
 #[derive(Clone, Copy, PartialEq)]
 enum Action {
+    Keyboard,
+    Speak,
     Panel,
     Drawer,
     Restore,
@@ -147,6 +155,8 @@ pub struct Overlay {
     fingers: Fingers,
     dirty: bool,
     pub save_failed: bool,
+    keyboard: Option<[f32; 4]>,
+    request: Option<Request>,
 }
 
 impl Default for Overlay {
@@ -183,6 +193,8 @@ impl Overlay {
             fingers: Fingers::default(),
             dirty: false,
             save_failed: false,
+            keyboard: None,
+            request: None,
         }
     }
 
@@ -199,8 +211,25 @@ impl Overlay {
         self.preview
     }
 
+    pub fn request(&mut self) -> Option<Request> {
+        self.request.take()
+    }
+
+    /// Attach the mic and dismiss keys to the existing Classic or Modern software keyboard.
+    pub fn keyboard(&mut self, bounds: Option<[f32; 4]>) {
+        if bounds.is_some() != self.keyboard.is_some() {
+            self.release();
+            self.draft = None;
+            self.expanded = false;
+            self.button = None;
+            self.picking = false;
+        }
+        self.keyboard = bounds;
+    }
+
     fn visible(&self) -> bool {
-        self.draft.is_some() || if self.world { self.settings.enabled } else { self.preview }
+        self.keyboard.is_none()
+            && (self.draft.is_some() || if self.world { self.settings.enabled } else { self.preview })
     }
 
     pub fn viewport(&mut self, pixels: [u32; 2], world: bool) {
@@ -278,6 +307,28 @@ impl Overlay {
     fn bars(&self) -> Vec<Bar> {
         use Action::*;
         let mut bars = Vec::new();
+        if let Some(bounds) = self.keyboard {
+            let [x, y, w, h] = bounds.map(|v| v / self.unit);
+            let right = (x + w).clamp(134., self.screen.x - 4.);
+            let cy = if y >= 44. {
+                y - 23.
+            } else if y + h + 44. <= self.screen.y {
+                y + h + 23.
+            } else {
+                23.
+            };
+            bars.push(Bar {
+                area: Rect::from_center_size(pos2(right - 84., cy), vec2(78., 36.)),
+                action: Speak,
+                label: "Speak",
+            });
+            bars.push(Bar {
+                area: Rect::from_center_size(pos2(right - 20., cy), vec2(39., 36.)),
+                action: Keyboard,
+                label: "Close",
+            });
+            return bars;
+        }
         let mut add = |x: f32, y: f32, w: f32, action, label| {
             bars.push(Bar {
                 area: Rect::from_center_size(pos2(self.screen.x * 0.5 + x, y), vec2(w, 36.)),
@@ -330,6 +381,10 @@ impl Overlay {
                 label: "",
             });
         }
+        if self.visible() && self.draft.is_none() {
+            let at = self.centre(10).lerp(self.centre(11), 0.5);
+            bars.push(Bar { area: Rect::from_center_size(at, vec2(32., 34.)), action: Keyboard, label: "" });
+        }
         bars
     }
 
@@ -348,6 +403,11 @@ impl Overlay {
             *target = Touch::Blocked;
         }
         match action {
+            Keyboard | Speak => {
+                if self.world {
+                    self.request = Some(if action == Keyboard { Request::Keyboard } else { Request::Speak });
+                }
+            }
             Panel => self.preview = !self.preview,
             Power => {
                 self.settings.enabled = !self.settings.enabled;

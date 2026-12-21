@@ -25,6 +25,32 @@ In game, tap the small arrow near the lower left edge to show or hide the toolba
 
 Settings are stored in the app data directory in `touch-pad.json`, separately from the game files and login settings.
 
+### Keyboard and dictation on Android
+
+Tap the round keyboard icon between Select and Start in game. It opens Vana's existing keyboard over the
+active field, or opens chat if no field is active. This shortcut works even with Software Keyboard off.
+Tap the microphone marked **Speak**, speak once, then review or edit the draft. Only Enter sends it.
+**Close** hides the keyboard and keeps your chat draft. The login preview only tests the buttons.
+
+In chat, try the following English cues.
+
+| Say | Result |
+| --- | --- |
+| “Forward slash wave”, “command wave” or “emote wave” | `/wave` |
+| “Command”, then tap **Speak** again and say “wave” | `/` followed by `wave` |
+| “Emote bow” | `/bow` |
+| “Command party ready to go” | `/party ready to go` |
+| “Auto translate hello” | The game's **Hello!** phrase, if available |
+| “Auto translate” | Open the dictionary. Tap **Speak** again to supply a phrase. |
+
+The active game's command table and Auto-Translate dictionary supply the matches. If a phrase is missing,
+Vana keeps the words and asks the usual completion list for suggestions. Saying “wave” alone types ordinary
+text. Other fields always receive plain text.
+
+Android's installed speech service handles the recording and may process audio online. Vana receives the
+transcript. Cancel recognition to keep your draft unchanged.
+
+
 ## Controller assignments
 
 Controllers work through the game's pad path: the buttons set the pad bits the game's key functions test, and

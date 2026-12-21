@@ -54,6 +54,8 @@ mod clock;
 mod configui;
 mod configui2;
 mod desktop;
+#[cfg(any(target_os = "android", test))]
+mod dictation;
 mod doors;
 mod event;
 mod favs;
@@ -19496,6 +19498,17 @@ impl App {
         #[cfg(target_os = "android")]
         {
             self.touch_pad.viewport([gfx.config.width, gfx.config.height], field);
+            let bounds = if let Phase::World(w) = &mut self.phase {
+                dictation::update(w, gfx.egui_ctx.memory(|m| m.focused()));
+                w.swkbd.as_ref().map(|k| {
+                    let [x, y, width, height] = k.speech.bounds.get().unwrap_or([0., 0., 0., 0.]);
+                    let (sx, sy) = if w.modern { (1., 1.) } else { self.ui_k };
+                    [x / sx, y / sy, width / sx, height / sy]
+                })
+            } else {
+                None
+            };
+            self.touch_pad.keyboard(bounds);
             self.gamepad.touch = self.touch_pad.poll();
         }
         let phase = &mut self.phase;
@@ -22693,6 +22706,12 @@ impl ApplicationHandler for App {
                     TouchPhase::Cancelled => Finger::Cancel,
                 };
                 if self.touch_pad.touch(t.id, phase, [t.location.x as f32, t.location.y as f32]) {
+                    if let Some(request) = self.touch_pad.request()
+                        && let Phase::World(w) = &mut self.phase
+                    {
+                        let focus = self.gfx.as_ref().and_then(|g| g.egui_ctx.memory(|m| m.focused()));
+                        dictation::request(w, request, focus);
+                    }
                     if self.touch_pad.take_changed() {
                         let path = crate::config::data_dir().join("touch-pad.json");
                         self.touch_pad.save_failed = self.touch_pad.settings().save(&path).is_err();

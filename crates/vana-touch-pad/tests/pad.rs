@@ -214,3 +214,24 @@ fn saved_layout_survives_reopening_and_rejects_bad_bindings() {
     assert_eq!(Settings::load(&path), Settings::default());
     std::fs::remove_file(&path).unwrap();
 }
+
+#[test]
+fn keyboard_and_speech_buttons_are_separate_from_pad_and_never_type_at_login() {
+    use vana_touch_pad::Request;
+    let mut pad = screen();
+    tap(&mut pad, 400., 295.);
+    assert_eq!(pad.request(), Some(Request::Keyboard));
+    assert_eq!(pad.poll().buttons, 0);
+    assert_eq!(pad.request(), None);
+    pad.keyboard(Some([200., 180., 400., 150.]));
+    assert!(!pad.touch(1, Down, [351., 295.])); // The live keyboard owns this area now.
+    tap(&mut pad, 523., 157.);
+    assert_eq!(pad.request(), Some(Request::Speak));
+    tap(&mut pad, 580., 157.);
+    assert_eq!(pad.request(), Some(Request::Keyboard));
+    pad.keyboard(None);
+    pad.viewport([800, 400], false);
+    tap(&mut pad, 400., 23.);
+    tap(&mut pad, 400., 295.);
+    assert_eq!(pad.request(), None);
+}

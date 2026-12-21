@@ -8,6 +8,8 @@ import android.os.Build;
 import android.os.Bundle;
 import android.os.Environment;
 import android.provider.Settings;
+import android.speech.RecognizerIntent;
+import java.util.ArrayList;
 import java.io.File;
 import androidx.core.content.FileProvider;
 import android.util.Log;
@@ -30,6 +32,43 @@ public class VanaClientNativeActivity extends NativeActivity {
     }
 
     private static native void nativeAfterUiActivity();
+
+    // The system recogniser owns audio capture. Only the final transcript crosses JNI.
+    private static final int SPEECH_REQUEST = 702;
+    private long speechId;
+    private static native void nativeDictation(long id, String words, boolean unavailable);
+
+    public void dictate(long id) {
+        runOnUiThread(() -> {
+            if (isFinishing() || isDestroyed() || speechId != 0) {
+                nativeDictation(id, "", true);
+                return;
+            }
+            Intent intent = new Intent(RecognizerIntent.ACTION_RECOGNIZE_SPEECH);
+            intent.putExtra(RecognizerIntent.EXTRA_LANGUAGE_MODEL, RecognizerIntent.LANGUAGE_MODEL_FREE_FORM);
+            intent.putExtra(RecognizerIntent.EXTRA_MAX_RESULTS, 1);
+            intent.putExtra(RecognizerIntent.EXTRA_PROMPT, "Dictate text to review in Vana");
+            speechId = id;
+            try {
+                startActivityForResult(intent, SPEECH_REQUEST);
+            } catch (android.content.ActivityNotFoundException | SecurityException e) {
+                speechId = 0;
+                nativeDictation(id, "", true);
+            }
+        });
+    }
+
+    @Override
+    protected void onActivityResult(int request, int result, Intent data) {
+        super.onActivityResult(request, result, data);
+        if (request != SPEECH_REQUEST || speechId == 0) return;
+        long id = speechId;
+        speechId = 0;
+        ArrayList<String> words = result == RESULT_OK && data != null
+                ? data.getStringArrayListExtra(RecognizerIntent.EXTRA_RESULTS) : null;
+        String text = words == null || words.isEmpty() ? null : words.get(0);
+        nativeDictation(id, text == null ? "" : text, result != RESULT_OK && result != RESULT_CANCELED);
+    }
 
     @Override
     protected void onCreate(Bundle savedInstanceState) {

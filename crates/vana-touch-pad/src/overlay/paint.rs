@@ -163,6 +163,30 @@ impl Overlay {
         }
         for b in self.bars() {
             let r = Rect::from_min_max(b.area.min * u, b.area.max * u);
+            if b.action == Action::Keyboard && self.keyboard.is_none() {
+                let a = r.center();
+                let lit = self.contacts.values().any(|v| matches!(v, Touch::Bar(Action::Keyboard)));
+                p.circle(a, 15.5 * u, if lit { DOWN } else { INK }, Stroke::new(u, ICE));
+                p.rect_stroke(box_at(a, 20., 13.), 2. * u, Stroke::new(1.3 * u, WHITE), StrokeKind::Inside);
+                for row in [-3., 0.] {
+                    for col in -2..=2 {
+                        p.circle_filled(a + vec2(col as f32 * 3., row) * u, 0.85 * u, WHITE);
+                    }
+                }
+                p.rect_filled(box_at(a + vec2(0., 3.) * u, 9., 1.6), u, WHITE);
+                continue;
+            }
+            if b.action == Action::Speak {
+                let a = r.center() - vec2(22. * u, 0.);
+                ui.rect_filled(r, 9. * u, DOWN);
+                ui.rect_stroke(r, 9. * u, Stroke::new(u, ICE), StrokeKind::Inside);
+                ui.rect_filled(box_at(a - vec2(0., 3.) * u, 7., 12.), 4. * u, WHITE);
+                let arc = (0..=12).map(|i| a + Vec2::angled(i as f32 * std::f32::consts::PI / 12.) * 6. * u).collect();
+                ui.add(Shape::line(arc, Stroke::new(1.5 * u, WHITE)));
+                ui.line_segment([a + vec2(0., 6.) * u, a + vec2(0., 10.) * u], Stroke::new(2. * u, WHITE));
+                label(r.center() + vec2(9., 0.) * u, "Speak", 12., WHITE);
+                continue;
+            }
             if b.action == Action::Drawer {
                 let tab = Rect::from_center_size(r.center() - vec2(4. * u, 0.), vec2(33. * u, 39. * u));
                 ui.rect_filled(tab, 10. * u, C::from_rgba_unmultiplied(14, 20, 31, 175));
@@ -223,6 +247,9 @@ impl Overlay {
         } else if self.preview {
             label(pos2(x, 86. * u), "Controller test", 19., WHITE);
             let mut pressed = Vec::new();
+            if self.contacts.values().any(|t| matches!(t, Touch::Bar(Action::Keyboard))) {
+                pressed.push("Keyboard".to_owned());
+            }
             for target in self.contacts.values() {
                 if let Touch::Play(i, button) = *target {
                     if let Some(n) = button {

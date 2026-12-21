@@ -25,6 +25,10 @@ pub fn draw(p: &mut Panels, w: &mut World) {
         })
     });
     let at = pos2(x, y);
+    #[cfg(target_os = "android")]
+    if let Some(live) = w.swkbd.as_ref() {
+        live.speech.bounds.set(Some([x, y, width, height].map(|a| a * p.ctx.pixels_per_point())));
+    }
     let (mut hovered, mut clicked) = (None, None);
     let font = FontId::proportional(m.theme.ui * 1.25);
     let small = FontId::proportional(m.theme.small);
