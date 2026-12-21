@@ -101,6 +101,8 @@ pub enum Phase {
 #[derive(Clone, Copy, PartialEq)]
 enum Action {
     Panel,
+    Drawer,
+    Restore,
     Power,
     Edit,
     Smaller,
@@ -138,6 +140,7 @@ pub struct Overlay {
     screen: Vec2,
     world: bool,
     preview: bool,
+    expanded: bool,
     contacts: BTreeMap<u64, Touch>,
     fingers: Fingers,
     dirty: bool,
@@ -172,6 +175,7 @@ impl Overlay {
             screen: Vec2::ZERO,
             world: false,
             preview: false,
+            expanded: false,
             contacts: BTreeMap::new(),
             fingers: Fingers::default(),
             dirty: false,
@@ -204,6 +208,7 @@ impl Overlay {
             self.release();
             if self.world != world {
                 self.preview = false;
+                self.expanded = false;
                 self.draft = None;
             }
             (self.screen, self.unit, self.world) = (screen, unit, world);
@@ -288,9 +293,11 @@ impl Overlay {
             add(195., 23., 58., Save, "Save");
             if self.button.is_some() {
                 add(-110., 69., 37., Bind(-1), "<");
-                add(0., 69., 175., Bind(1), "");
                 add(110., 69., 37., Bind(1), ">");
+                add(168., 69., 68., Restore, "Default");
             }
+        } else if self.world && !self.expanded {
+            // The tab alone stays on screen during play.
         } else if self.visible() {
             add(-72., 23., 72., Power, if self.settings.enabled { "Pad on" } else { "Pad off" });
             add(0., 23., 62., Edit, "Edit");
@@ -302,11 +309,25 @@ impl Overlay {
         } else {
             add(0., 23., 72., if self.world { Power } else { Panel }, if self.world { "Pad off" } else { "PS2 Pad" });
         }
+        if self.world && self.draft.is_none() {
+            bars.push(Bar {
+                area: Rect::from_center_size(pos2(19., self.screen.y * 0.82), vec2(38., 50.)),
+                action: Drawer,
+                label: "",
+            });
+        }
         bars
     }
 
     fn action(&mut self, action: Action) {
         use Action::*;
+        if action == Drawer {
+            self.expanded = !self.expanded;
+            return;
+        }
+        if matches!(action, Power | Edit | Macro) {
+            self.expanded = false;
+        }
         self.fingers = Fingers::default();
         for target in self.contacts.values_mut() {
             *target = Touch::Blocked;
@@ -348,6 +369,11 @@ impl Overlay {
                             if let Some(b) = self.button {
                                 let n = &mut d.bindings[b as usize];
                                 *n = (*n as i8 + step).rem_euclid(16) as u8;
+                            }
+                        }
+                        Restore => {
+                            if let Some(b) = self.button {
+                                d.bindings[b as usize] = b;
                             }
                         }
                         Reset => *d = Settings { enabled: d.enabled, ..Settings::default() },

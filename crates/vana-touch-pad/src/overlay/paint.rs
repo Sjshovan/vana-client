@@ -157,6 +157,15 @@ impl Overlay {
         }
         for b in self.bars() {
             let r = Rect::from_min_max(b.area.min * u, b.area.max * u);
+            if b.action == Action::Drawer {
+                let tab = Rect::from_center_size(r.center() - vec2(4. * u, 0.), vec2(33. * u, 39. * u));
+                ui.rect_filled(tab, 10. * u, C::from_rgba_unmultiplied(14, 20, 31, 175));
+                let a = tab.center() + vec2(1.5 * u, 0.);
+                let dx = if self.expanded { -3. } else { 3. } * u;
+                ui.line_segment([a + vec2(-dx, -6. * u), a + vec2(dx, 0.)], Stroke::new(2. * u, ICE));
+                ui.line_segment([a + vec2(-dx, 6. * u), a + vec2(dx, 0.)], Stroke::new(2. * u, ICE));
+                continue;
+            }
             let highlight =
                 matches!(b.action, Action::Save | Action::Panel) || b.action == Action::Power && self.settings.enabled;
             ui.rect_filled(r, 8. * u, if highlight { DOWN } else { INK });
@@ -167,6 +176,7 @@ impl Overlay {
         if let Some(d) = self.draft.as_ref() {
             if let Some(n) = self.button {
                 let to = d.bindings[n as usize] as usize;
+                ui.rect_filled(box_at(pos2(x, 69. * u), 175., 36.), 8. * u, INK);
                 label(pos2(x, 69. * u), &format!("{}  /  {}", LABELS[n as usize], ACTIONS[to]), 12., ICE);
             }
             let at = pos2(x, 105. * u);
@@ -183,7 +193,11 @@ impl Overlay {
                 11.5,
                 WHITE,
             );
-            label(pos2(x, 132. * u), "Drag to move   /   Tap a button to reassign", 12., WHITE);
+            if !d.bindings.contains(&3) {
+                label(pos2(x, 132. * u), "No Confirm button. Select Cross and tap Default.", 12., FACES[0]);
+            } else {
+                label(pos2(x, 132. * u), "Drag to move   /   Tap a button to reassign", 12., WHITE);
+            }
         } else if self.preview {
             label(pos2(x, 86. * u), "Controller test", 19., WHITE);
             let mut pressed = Vec::new();

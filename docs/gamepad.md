@@ -5,6 +5,7 @@
 This build includes the native `vana-touch-pad` crate. It starts with the US PS2 layout in the table below. Keep
 **Gamepad** on. In either Classic or Modern, the controls appear when you enter the world. To try them safely
 before logging in, tap **PS2 Pad** at the top of the title screen. That preview never sends game input.
+In game, tap the small arrow near the lower left edge to show or hide the toolbar. It starts folded away.
 
 - Drag the left stick to move and the right one to look around. L3 and R3 have separate buttons so you can press
   them with the sticks moving. Use the D-pad for selection. Cross confirms and Circle cancels.
@@ -13,7 +14,8 @@ before logging in, tap **PS2 Pad** at the top of the title screen. That preview 
   still work as page modifiers.
 - Tap **Edit**. Drag a control to move it and use **–** or **+** to resize it from 60% to 160%. The four face
   buttons move and scale as a group, as do the D-pad directions. Each stick and shoulder button adjusts separately.
-  **Dim** and **Bright** change opacity. Tap a button, then use the arrows to change its assignment. The action
+  **Dim** and **Bright** change opacity. Tap a button, then use the arrows to change its assignment. Tap **Default**
+  to restore only the selected button. If Cross moves the cursor, select Cross, tap **Default**, then **Save**. The action
   labels assume Vana's default controller map. A custom map in Settings > Controller also applies to touch input.
 - **Save** keeps the layout for this device across logins and server changes. **Back** discards edits.
   **Reset** followed by **Save** restores the default positions, sizes, opacity, bindings and tap mode.

@@ -35,9 +35,10 @@ fn editor_saves_button_binding_position_scale_opacity_and_trigger_mode() {
         assert!(pad.touch(9, Down, [x, y]));
         pad.touch(9, Up, [x, y]);
     };
+    tap(20., 328.); // Side tab
     tap(400., 22.); // Edit
     tap(710., 250.); // Cross
-    tap(400., 67.); // Change assignment
+    tap(510., 67.); // Change assignment
     tap(295., 22.); // Larger
     tap(341., 22.); // Less opaque
     tap(480., 22.); // Hold
@@ -85,23 +86,59 @@ fn preview_never_acts_on_login_or_carries_touches_into_the_world() {
 #[test]
 fn cancelling_changes_and_disabling_do_not_leave_stuck_keys() {
     let mut pad = screen();
+    tap(&mut pad, 20., 328.);
     tap(&mut pad, 400., 23.);
     tap(&mut pad, 710., 250.);
-    tap(&mut pad, 400., 69.);
+    tap(&mut pad, 510., 69.);
     tap(&mut pad, 210., 23.);
     assert!(!pad.take_changed());
     assert_eq!(*pad.settings(), Default::default());
     pad.touch(1, Down, [90., 51.]);
     assert_eq!(pad.poll().buttons, 1 << 9);
+    tap(&mut pad, 20., 328.);
     tap(&mut pad, 328., 23.);
     assert!(pad.take_changed());
     assert!(!pad.settings().enabled);
     assert_eq!(pad.poll().buttons, 0);
     assert!(!pad.touch(2, Down, [710., 250.]));
     assert!(pad.touch(1, Up, [90., 51.]));
+    tap(&mut pad, 20., 328.);
     tap(&mut pad, 400., 23.);
     assert!(pad.settings().enabled);
     assert_eq!(pad.poll().buttons, 0);
+}
+
+#[test]
+fn toolbar_starts_folded_and_does_not_take_a_held_stick() {
+    let mut pad = screen();
+    assert!(!pad.touch(8, Down, [400., 23.]));
+    pad.touch(7, Down, [242., 310.]);
+    tap(&mut pad, 20., 328.);
+    assert!(pad.poll().sticks[0][0] > 0.99);
+    tap(&mut pad, 20., 328.);
+    assert!(!pad.touch(8, Down, [400., 23.]));
+    assert!(pad.poll().sticks[0][0] > 0.99);
+}
+
+#[test]
+fn restore_only_cross_after_a_saved_directional_assignment() {
+    let mut saved = vana_touch_pad::Settings::default();
+    saved.hold = true;
+    saved.bindings[3] = 4;
+    let mut pad = Overlay::new(saved.clone());
+    pad.viewport([800, 400], true);
+    tap(&mut pad, 710., 250.);
+    assert_eq!(pad.poll().buttons, 1 << 4);
+    tap(&mut pad, 20., 328.);
+    tap(&mut pad, 400., 23.);
+    tap(&mut pad, 710., 250.);
+    tap(&mut pad, 570., 69.); // Restore this button only
+    tap(&mut pad, 400., 69.); // Reading the label must not cycle the action
+    tap(&mut pad, 595., 23.);
+    saved.bindings[3] = 3;
+    assert_eq!(*pad.settings(), saved);
+    tap(&mut pad, 710., 250.);
+    assert_eq!(pad.poll().buttons, 1 << 3);
 }
 
 #[test]
