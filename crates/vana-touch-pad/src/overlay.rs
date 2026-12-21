@@ -113,7 +113,8 @@ enum Action {
     Save,
     Cancel,
     Reset,
-    Bind(i8),
+    Bind(u8),
+    Dismiss,
 }
 
 #[derive(Clone, Copy)]
@@ -127,7 +128,7 @@ struct Bar {
 enum Touch {
     Bar(Action),
     Play(usize, Option<u8>),
-    Drag(usize, Vec2),
+    Drag { group: usize, offset: Vec2, start: Pos2, moved: bool },
     Blocked,
 }
 
@@ -136,6 +137,7 @@ pub struct Overlay {
     draft: Option<Settings>,
     selected: usize,
     button: Option<u8>,
+    picking: bool,
     unit: f32,
     screen: Vec2,
     world: bool,
@@ -171,6 +173,7 @@ impl Overlay {
             draft: None,
             selected: 0,
             button: None,
+            picking: false,
             unit: 1.,
             screen: Vec2::ZERO,
             world: false,
@@ -292,9 +295,20 @@ impl Overlay {
             add(133., 23., 58., Reset, "Reset");
             add(195., 23., 58., Save, "Save");
             if self.button.is_some() {
-                add(-110., 69., 37., Bind(-1), "<");
-                add(110., 69., 37., Bind(1), ">");
                 add(168., 69., 68., Restore, "Default");
+                if self.picking {
+                    add(-150., 69., 78., Dismiss, "Close");
+                    let order = [3, 0, 1, 2, 6, 7, 5, 4, 8, 11, 9, 12, 10, 13, 15, 14];
+                    for (i, n) in order.into_iter().enumerate() {
+                        add(
+                            -147. + (i % 4) as f32 * 98.,
+                            115. + (i / 4) as f32 * 41.,
+                            93.,
+                            Bind(n),
+                            ACTIONS[n as usize],
+                        );
+                    }
+                }
             }
         } else if self.world && !self.expanded {
             // The tab alone stays on screen during play.
@@ -328,6 +342,7 @@ impl Overlay {
         if matches!(action, Power | Edit | Macro) {
             self.expanded = false;
         }
+        self.picking = false;
         self.fingers = Fingers::default();
         for target in self.contacts.values_mut() {
             *target = Touch::Blocked;
@@ -365,10 +380,9 @@ impl Overlay {
                         Larger => *size = (*size + 10).min(160),
                         Dim => d.opacity = (d.opacity - 5).max(20),
                         Bright => d.opacity = (d.opacity + 5).min(100),
-                        Bind(step) => {
+                        Bind(value) => {
                             if let Some(b) = self.button {
-                                let n = &mut d.bindings[b as usize];
-                                *n = (*n as i8 + step).rem_euclid(16) as u8;
+                                d.bindings[b as usize] = value;
                             }
                         }
                         Restore => {
@@ -400,7 +414,8 @@ impl Overlay {
                 if self.draft.is_some() {
                     self.selected = i;
                     self.button = b;
-                    Touch::Drag(i, point - self.centre(i))
+                    self.picking = false;
+                    Touch::Drag { group: i, offset: point - self.centre(i), start: point, moved: false }
                 } else if matches!(i, 0 | 2 | 3)
                     && self.contacts.values().any(|v| matches!(v, Touch::Play(n, _) if *n == i))
                 {
@@ -410,6 +425,7 @@ impl Overlay {
                     Touch::Play(i, b)
                 }
             } else if self.draft.is_some() || self.preview {
+                self.picking = false;
                 Touch::Blocked
             } else {
                 return false;
@@ -428,7 +444,11 @@ impl Overlay {
                         self.contacts.insert(id, Touch::Play(i, direction((point - self.centre(i)) / self.scale(i))));
                     }
                 }
-                Touch::Drag(i, offset) => {
+                Touch::Drag { group: i, offset, start, moved } => {
+                    if !moved && point.distance(start) < 4. {
+                        return true;
+                    }
+                    self.contacts.insert(id, Touch::Drag { group: i, offset, start, moved: true });
                     if let Some(d) = &mut self.draft {
                         let at = point - offset;
                         d.places[i].x = (at.x / self.screen.x).clamp(0., 1.);
@@ -443,6 +463,12 @@ impl Overlay {
             self.fingers.end(id, phase == Phase::Cancel);
             if click && let Touch::Bar(a) = target {
                 self.action(a);
+            } else if let Touch::Drag { group, start, moved: false, .. } = target
+                && phase == Phase::Up
+                && point.distance(start) < 4.
+                && group == self.selected
+            {
+                self.picking = self.button.is_some();
             }
         }
         true

@@ -14,7 +14,8 @@ In game, tap the small arrow near the lower left edge to show or hide the toolba
   still work as page modifiers.
 - Tap **Edit**. Drag a control to move it and use **–** or **+** to resize it from 60% to 160%. The four face
   buttons move and scale as a group, as do the D-pad directions. Each stick and shoulder button adjusts separately.
-  **Dim** and **Bright** change opacity. Tap a button, then use the arrows to change its assignment. Tap **Default**
+  **Dim** and **Bright** change opacity. Tap a button to see all 16 actions. Its current action is highlighted.
+  Tap another action to assign it, or **Close** to leave it unchanged. Tap **Default**
   to restore only the selected button. If Cross moves the cursor, select Cross, tap **Default**, then **Save**. The action
   labels assume Vana's default controller map. A custom map in Settings > Controller also applies to touch input.
 - **Save** keeps the layout for this device across logins and server changes. **Back** discards edits.

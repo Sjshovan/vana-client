@@ -155,6 +155,12 @@ impl Overlay {
                 }
             }
         }
+        let x = self.screen.x * 0.5 * u;
+        if self.picking && self.draft.is_some() {
+            let frame = box_at(pos2(x, 156. * u), 411., 218.);
+            ui.rect_filled(frame, 12. * u, INK);
+            ui.rect_stroke(frame, 12. * u, Stroke::new(u, KEY), StrokeKind::Inside);
+        }
         for b in self.bars() {
             let r = Rect::from_min_max(b.area.min * u, b.area.max * u);
             if b.action == Action::Drawer {
@@ -166,18 +172,34 @@ impl Overlay {
                 ui.line_segment([a + vec2(-dx, 6. * u), a + vec2(dx, 0.)], Stroke::new(2. * u, ICE));
                 continue;
             }
-            let highlight =
-                matches!(b.action, Action::Save | Action::Panel) || b.action == Action::Power && self.settings.enabled;
-            ui.rect_filled(r, 8. * u, if highlight { DOWN } else { INK });
-            ui.rect_stroke(r, 8. * u, Stroke::new(u, if highlight { ICE } else { RIM }), StrokeKind::Inside);
-            label(r.center(), b.label, 12., WHITE);
+            let choice = matches!(b.action, Action::Bind(_));
+            let selected = matches!(b.action, Action::Bind(n) if self.button.is_some_and(|i| self.layout().bindings[i as usize]==n));
+            let highlight = selected
+                || matches!(b.action, Action::Save | Action::Panel)
+                || b.action == Action::Power && self.settings.enabled;
+            let fill = if selected {
+                ICE
+            } else if highlight {
+                DOWN
+            } else if choice {
+                KEY
+            } else {
+                INK
+            };
+            ui.rect_filled(r, 8. * u, fill);
+            if !choice {
+                ui.rect_stroke(r, 8. * u, Stroke::new(u, if highlight { ICE } else { RIM }), StrokeKind::Inside);
+            }
+            label(r.center(), b.label, if choice { 11.5 } else { 12. }, if selected { INK } else { WHITE });
         }
-        let x = self.screen.x * 0.5 * u;
         if let Some(d) = self.draft.as_ref() {
             if let Some(n) = self.button {
                 let to = d.bindings[n as usize] as usize;
                 ui.rect_filled(box_at(pos2(x, 69. * u), 175., 36.), 8. * u, INK);
                 label(pos2(x, 69. * u), &format!("{}  /  {}", LABELS[n as usize], ACTIONS[to]), 12., ICE);
+            }
+            if self.picking {
+                return;
             }
             let at = pos2(x, 105. * u);
             ui.rect_filled(box_at(at, 275., 23.), 6. * u, INK);

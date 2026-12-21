@@ -38,7 +38,7 @@ fn editor_saves_button_binding_position_scale_opacity_and_trigger_mode() {
     tap(20., 328.); // Side tab
     tap(400., 22.); // Edit
     tap(710., 250.); // Cross
-    tap(510., 67.); // Change assignment
+    tap(351., 115.); // Choose Cancel
     tap(295., 22.); // Larger
     tap(341., 22.); // Less opaque
     tap(480., 22.); // Hold
@@ -50,7 +50,7 @@ fn editor_saves_button_binding_position_scale_opacity_and_trigger_mode() {
     pad.touch(1, Up, [595., 22.]);
     let saved = pad.settings().clone();
     assert!(saved.hold);
-    assert_ne!(saved.bindings[3], 3);
+    assert_eq!(saved.bindings[3], 0);
     assert!(saved.opacity < 75);
     let encoded = serde_json::to_string(&saved).unwrap();
     let mut again = Overlay::new(serde_json::from_str(&encoded).unwrap());
@@ -89,7 +89,7 @@ fn cancelling_changes_and_disabling_do_not_leave_stuck_keys() {
     tap(&mut pad, 20., 328.);
     tap(&mut pad, 400., 23.);
     tap(&mut pad, 710., 250.);
-    tap(&mut pad, 510., 69.);
+    tap(&mut pad, 351., 115.);
     tap(&mut pad, 210., 23.);
     assert!(!pad.take_changed());
     assert_eq!(*pad.settings(), Default::default());
@@ -118,6 +118,44 @@ fn toolbar_starts_folded_and_does_not_take_a_held_stick() {
     tap(&mut pad, 20., 328.);
     assert!(!pad.touch(8, Down, [400., 23.]));
     assert!(pad.poll().sticks[0][0] > 0.99);
+}
+
+#[test]
+fn picker_offers_every_action_in_one_tap_without_changing_other_buttons() {
+    let actions = [3, 0, 1, 2, 6, 7, 5, 4, 8, 11, 9, 12, 10, 13, 15, 14];
+    for (i, action) in actions.into_iter().enumerate() {
+        let mut pad = screen();
+        tap(&mut pad, 20., 328.);
+        tap(&mut pad, 400., 23.);
+        tap(&mut pad, 668., 208.); // Square
+        tap(&mut pad, 253. + (i % 4) as f32 * 98., 115. + (i / 4) as f32 * 41.);
+        assert_eq!(pad.poll().buttons, 0);
+        assert!(!pad.take_changed());
+        tap(&mut pad, 595., 23.);
+        let mut expected = vana_touch_pad::Settings::default();
+        expected.bindings[1] = action;
+        assert_eq!(*pad.settings(), expected);
+        tap(&mut pad, 668., 208.);
+        assert_eq!(pad.poll().buttons, 1 << action);
+    }
+}
+
+#[test]
+fn dragging_a_button_and_dismissing_a_picker_keep_the_binding() {
+    let mut pad = screen();
+    tap(&mut pad, 20., 328.);
+    tap(&mut pad, 400., 23.);
+    tap(&mut pad, 710., 250.);
+    tap(&mut pad, 250., 69.); // Close the picker
+    tap(&mut pad, 351., 115.); // Previous Cancel location
+    pad.touch(1, Down, [710., 250.]);
+    pad.touch(1, Move, [667., 220.]);
+    pad.touch(1, Up, [667., 220.]);
+    tap(&mut pad, 351., 115.);
+    tap(&mut pad, 595., 23.);
+    assert_eq!(pad.settings().bindings[3], 3);
+    tap(&mut pad, 667., 220.);
+    assert_eq!(pad.poll().buttons, 1 << 3);
 }
 
 #[test]
