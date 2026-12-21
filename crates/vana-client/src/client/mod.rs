@@ -9477,6 +9477,8 @@ pub struct App {
     notes_fetch: Option<notes::Fetch>,
     /// UI layout size / window size (Config-tool 0037 / 0038).
     ui_k: (f32, f32),
+    /// One snapshot for scene projection, Classic layout, pointer picking and the top cursor layer.
+    display: cfgapply::Display,
     /// The offscreen scene target and its scaling pass (background resolution other than the window's).
     scene_scale: Option<crate::render::scale::SceneScale>,
     /// The temporal upscaler's frame state (config `upscaler`, render/upscale), and whether the device can run it.
@@ -9841,6 +9843,7 @@ impl App {
             notes_ui: None,
             notes_fetch,
             ui_k: (1.0, 1.0),
+            display: cfgapply::Display { projection: 1.0, layout: [1, 1] },
             // FFXI_DEBUG_OVERLAY=1 starts with the F12 lines on (test shots).
             debug_overlay: std::env::var_os("FFXI_DEBUG_OVERLAY").is_some(),
             perf: Default::default(),
@@ -16073,7 +16076,7 @@ impl App {
         // FUN_10126270: the hit cursor only while no window has the focus (a sub-target prompt picks anyway).
         let window = world_window_open(world) && world.prompt.is_none();
         if let Some(p) = at.filter(|_| !window && self.mouse.visible) {
-            let aspect = cfgapply::aspect(size, self.cfg.retail_aspect, world.game.get(0x43));
+            let aspect = self.display.projection;
             let (picked, rect) = Self::under_pointer(world, p, size, aspect);
             world.pick_rect = rect;
             if picked.is_some() {
@@ -16192,13 +16195,12 @@ impl App {
             Some((b, looked || dx * dx + dy * dy >= 65.0 || t.elapsed().as_secs_f32() * 60.0 >= 25.0))
         };
         let size = self.window_size;
-        let (k, retail_aspect) = (self.ui_k, self.cfg.retail_aspect);
+        let (k, aspect) = (self.ui_k, self.display.projection);
         let hud = &self.hud_blockers;
         let last_pick = &mut self.last_pick;
         let mut world_click = |phase: &mut Phase, b: (f64, f64), left: bool, drag: bool| -> bool {
             let on_hud = hud.iter().any(|r| inside(r, (b.0 as f32 * k.0, b.1 as f32 * k.1)));
             let Phase::World(world) = phase else { return false };
-            let aspect = cfgapply::aspect(size, retail_aspect, world.game.get(0x43));
             let picked = if left { Self::under_pointer(world, b, size, aspect).0 } else { None };
             // Ours (the modern UI's mouse contract): a second plain left click on the same actor within the
             // double-click time runs the safe default (talk to an NPC, check anyone else). It gets past the action menu
@@ -16439,8 +16441,12 @@ impl App {
                 m.lobby_ime.set(None);
             }
         }
-        // Config-tool 0037 / 0038: the UI is laid out at its size and stretched to the window.
-        let size = self.cfg.ui_size(window);
+        let ratio = match &self.phase {
+            Phase::World(w) => w.game.get(0x43),
+            _ => self.cfg.game.global.get(0xab),
+        };
+        self.display = cfgapply::display(&self.cfg, window, ratio);
+        let size = self.display.layout;
         self.ui_k = (size[0] as f32 / window[0].max(1) as f32, size[1] as f32 / window[1].max(1) as f32);
         let k = self.ui_k;
         if let Phase::World(w) = &self.phase {
@@ -18324,7 +18330,7 @@ impl App {
                 }
             }
             Phase::World(world) => {
-                let aspect = cfgapply::aspect(window, self.cfg.retail_aspect, world.game.get(0x43));
+                let aspect = self.display.projection;
                 let view_proj = Self::camera(world).view_proj(aspect);
                 // Debug lines (F12); retail has none. Lines never wrap: an Area alone sizes to almost nothing.
                 if self.debug_overlay {
@@ -18653,6 +18659,9 @@ impl App {
                     self.cfg.regime_out = world.regime.out;
                     save = true;
                 }
+                if cfgapply::select_ratio(&mut self.cfg, ratio, world.game.get(0x43), cfg!(target_os = "android")) {
+                    world.game_save = true;
+                }
                 if std::mem::take(&mut world.game_save) || apply {
                     self.cfg.game.store(Some(&world.name), &world.game);
                     save = true;
@@ -18670,6 +18679,8 @@ impl App {
             a.title_music(self.lobby_values.get(0xaf), self.music_installed);
         }
         if lobby_apply.volume {
+            save |=
+                cfgapply::select_ratio(&mut self.cfg, ratio, self.lobby_values.get(0xab), cfg!(target_os = "android"));
             self.cfg.game.store(None, &self.lobby_values);
             apply = true;
         }
@@ -19949,11 +19960,7 @@ impl App {
         // Background resolution: the scene draws offscreen at its size and is scaled to the window once;
         // the projection keeps the window's aspect.
         let bg = self.cfg.background(size);
-        let ratio = match &self.phase {
-            Phase::World(w) => w.game.get(0x43),
-            _ => self.cfg.game.global.get(0xab),
-        };
-        let aspect = cfgapply::aspect(size, self.cfg.retail_aspect, ratio);
+        let aspect = self.display.projection;
         // 3D LCD Mode (config 0030): retail draws the 3D world twice through the projection shifted -/+0.006 in NDC x
         // (FUN_1000c360), a constant offset, so one picture 0.6 % wider holds both eyes; the scaling pass puts them side
         // by side, and every other frame (counter 0..3, odd) adds the strip (FUN_1000ca70 / FUN_1000afd0).
@@ -20378,7 +20385,7 @@ impl App {
                         gfx.config.format,
                         encoder,
                         &view,
-                        self.cfg.ui_size(size),
+                        self.display.layout,
                         size,
                         g.drew_world,
                         ui_level,
@@ -20448,7 +20455,7 @@ impl App {
         if self.ui_drawn
             && let Some(lu) = &mut self.game_ui
         {
-            lu.render_top(encoder, &view, self.cfg.ui_size(size), size);
+            lu.render_top(encoder, &view, self.display.layout, size);
         }
         for id in &textures.free {
             gfx.egui_renderer.free_texture(id);

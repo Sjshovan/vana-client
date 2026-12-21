@@ -529,7 +529,11 @@ fn rows(kind: Kind, tab: usize, in_game: bool, modern: bool) -> &'static [SRow] 
         ),
         row(
             "3D Aspect",
-            "Window keeps the 3D world in proportion to the window. Config uses the shape set in the game's config tool, as retail does.",
+            if cfg!(target_os = "android") {
+                "Window follows the screen. Config uses the game aspect ratio. In Classic, changing the aspect slider selects Config for the scene, menus and text."
+            } else {
+                "Window keeps the 3D world in proportion to the window. Config uses the shape set in the game's config tool, as retail does."
+            },
             RetailAspect,
             &[(0, "Window"), (1, "Config")],
             Now,

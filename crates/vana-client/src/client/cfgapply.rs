@@ -145,19 +145,117 @@ fn utc_offset() -> i64 {
     })
 }
 
+/// Moving the Classic slider is an explicit choice to use Config. Reading an unchanged value must
+/// leave the player's Window override alone.
+pub(super) fn select_ratio(cfg: &mut crate::config::Config, old: u32, new: u32, android: bool) -> bool {
+    if android && !cfg.modern_ui && old != new && !cfg.retail_aspect {
+        cfg.retail_aspect = true;
+        return true;
+    }
+    false
+}
+
+/// The Classic Android display keeps the extra horizontal view beyond the widest game setting.
+/// Use one scale for the camera, HUD and hit tests. Keep the user's vertical menu size.
+#[derive(Clone, Copy)]
+pub(super) struct Display {
+    pub projection: f32,
+    pub layout: [u32; 2],
+}
+
+pub(super) fn display(cfg: &crate::config::Config, window: [u32; 2], ratio: u32) -> Display {
+    display_for(cfg, window, ratio, cfg!(target_os = "android"))
+}
+
+fn display_for(cfg: &crate::config::Config, window: [u32; 2], ratio: u32, android: bool) -> Display {
+    let mut layout = cfg.ui_size(window);
+    let mut projection = aspect(window, cfg.retail_aspect, ratio);
+    if android && !cfg.modern_ui && !window.contains(&0) {
+        let screen = window[0] as f32 / window[1] as f32;
+        let shape = if cfg.retail_aspect {
+            // The game stops at 16:9. On wider phones extend the horizontal view by the excess
+            // instead of enlarging models and glyphs horizontally to fill the panel.
+            let extra = (screen / (16.0 / 9.0)).max(1.0);
+            projection *= extra;
+            selected_ratio(ratio) * extra
+        } else {
+            screen
+        };
+        layout[0] = (layout[1] as f32 * shape).round().max(1.) as u32;
+    }
+    Display { projection, layout }
+}
+
+fn selected_ratio(ratio: u32) -> f32 {
+    super::configui::ASPECTS.get(ratio as usize).map_or(4.0 / 3.0, |a| a.1)
+}
+
 /// The projection aspect: the window's, or with `retail` the chosen ratio (0x43 in game, 0xab in the lobby)
 /// as FUN_100147a0 builds it: 1 / ((h / (0.75 w)) * 0.791).
 pub fn aspect(window: [u32; 2], retail: bool, ratio: u32) -> f32 {
     if !retail {
         return window[0] as f32 / window[1].max(1) as f32;
     }
-    let r = super::configui::ASPECTS.get(ratio as usize).map_or(4.0 / 3.0, |a| a.1);
-    0.75 * r / 0.791
+    0.75 * selected_ratio(ratio) / 0.791
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn classic_phone_keeps_widescreen_model_and_text_proportions() {
+        let phone = [2340, 1080];
+        let mut cfg = crate::config::Config::default();
+        cfg.modern_ui = false;
+        cfg.retail_aspect = true;
+        cfg.set_tool("0037", 832);
+        cfg.set_tool("0038", 520);
+        let mut game = Values::default();
+        game.set(0x43, 3);
+        let ratio = game.get(0x43);
+        let reference = aspect([1920, 1080], true, ratio);
+        let Display { projection, layout: [w, h] } = display_for(&cfg, phone, ratio, true);
+        // The projected width of a model at a given distance must match the 16:9 display at the same height.
+        assert!((2340. / projection - 1920. / reference).abs() < 0.01);
+        assert_eq!(h, 520);
+        assert!((2340. / w as f32 - 1080. / h as f32).abs() < 0.002);
+        assert_eq!(w, 1127);
+        assert_eq!(display_for(&cfg, [1920, 1080], ratio, true).projection, reference);
+        let narrow = display_for(&cfg, phone, 0, true);
+        assert!(narrow.projection < projection && narrow.layout[0] < w);
+        assert_eq!(display_for(&cfg, phone, ratio, false).layout, [832, 520]);
+        cfg.modern_ui = true;
+        assert_eq!(display_for(&cfg, phone, ratio, true).layout, [832, 520]);
+        cfg.modern_ui = false;
+        cfg.retail_aspect = false;
+        let auto = display_for(&cfg, phone, 0, true);
+        assert_eq!(auto.projection, 2340. / 1080.);
+        assert_eq!(auto.layout, [1127, 520]);
+    }
+
+    #[test]
+    fn classic_ratio_edit_selects_config_and_survives_reopening() {
+        let mut cfg = crate::config::Config::default();
+        cfg.modern_ui = false;
+        let mut game = cfg.game.for_character(Some("Example"));
+        let previous = game.get(0x43);
+        assert!(!select_ratio(&mut cfg, previous, previous, true));
+        game.set(0x43, 3);
+        assert!(!select_ratio(&mut cfg, previous, game.get(0x43), false));
+        assert!(!cfg.retail_aspect);
+        assert!(select_ratio(&mut cfg, previous, game.get(0x43), true));
+        cfg.game.store(Some("Example"), &game);
+        let saved: crate::config::Config = serde_json::from_slice(&serde_json::to_vec(&cfg).unwrap()).unwrap();
+        assert!(saved.retail_aspect);
+        let value = saved.game.for_character(Some("Example")).get(0x43);
+        assert_eq!(value, 3);
+        assert_eq!(display_for(&saved, [2340, 1080], value, true).layout, [2340, 1080]);
+        cfg.modern_ui = true;
+        cfg.retail_aspect = false;
+        assert!(!select_ratio(&mut cfg, 0, 3, true));
+        assert!(!cfg.retail_aspect);
+    }
 
     #[test]
     fn defaults_and_aspect() {

@@ -51,6 +51,16 @@ When the title screen loads, set **Server Type** to **Private** (or **PlayOnline
 - Tap **Update** on the title screen if your game files need retail patches or if a newer `vana-client` APK release is available.
 - If a private server uses a self-signed TLS certificate and its key changes later, see [Server certificates](certificates.md).
 
+### Classic display on wide phones
+
+Choose **Menu > System > Config > Misc. 2 > Aspect Ratio** in game. On phones wider than 16:9,
+choose **16:9** to keep the same model and text proportions as a 16:9 display with more scenery at the sides.
+Changing this slider selects **Config** under **Settings > Screen > 3D Aspect**.
+
+If 16:9 was already saved, check **3D Aspect** once. **Window** follows the screen directly and **Config**
+uses your selected ratio. **Menu Size** sets the height used to draw the Classic menus. The width adjusts
+to match. These settings leave the touch controller in place.
+
 ## 5. Choose touch controls
 
 This build enables the [native PS2 layout](gamepad.md#android-touch-controller) from the login screen onwards.
