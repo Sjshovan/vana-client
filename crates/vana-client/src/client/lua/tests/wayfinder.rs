@@ -6,6 +6,38 @@ use mlua::Table;
 use std::path::Path;
 
 #[test]
+fn android_adds_wayfinder_on_upgrade_and_keeps_player_choices() {
+    use super::super::{android_defaults_at, ensure_touch_controls, manifest, read_json};
+    use std::fs;
+    let root = std::env::temp_dir().join(format!("vana-gps-{}-{}", std::process::id(), getrandom::u64().unwrap()));
+    let mods = root.join("mods");
+    let data = root.join("mod-data");
+    let mut cfg = crate::config::Config::default();
+    assert!(ensure_touch_controls(&mods, &data, &mut cfg));
+    let grants = data.join("grants.json");
+    let prior = read_json(&grants);
+    assert!(android_defaults_at(&mods, &data, &mut cfg));
+    let dir = mods.join("wayfinder");
+    let m = manifest::read(&dir).unwrap();
+    assert_eq!(m.name, "Wayfinder");
+    assert_eq!(m.permissions, ["input.capture"]);
+    assert!(cfg.mods.iter().any(|r| r.name == m.id && r.enabled));
+    let mut granted = read_json(&grants);
+    assert_eq!(granted["touch-controls"], prior["touch-controls"]);
+    assert_eq!(granted["wayfinder"], serde_json::json!(["input.capture"]));
+    let vm = repo_mod_vm(&dir);
+    vm.lua.load(std::fs::read(dir.join("init.lua")).unwrap()).exec().unwrap();
+    assert!(!dir.join("tests").exists());
+    cfg.mods.iter_mut().find(|r| r.name == m.id).unwrap().enabled = false;
+    granted["wayfinder"] = serde_json::json!([]);
+    fs::write(&grants, serde_json::to_vec(&granted).unwrap()).unwrap();
+    assert!(!android_defaults_at(&mods, &data, &mut cfg));
+    assert!(!cfg.mods.iter().any(|r| r.name == m.id && r.enabled));
+    assert_eq!(read_json(&grants), granted);
+    fs::remove_dir_all(&root).unwrap();
+}
+
+#[test]
 fn zone_links_match_the_clients_walking_exits() {
     let vm = repo_mod_vm(&Path::new(env!("CARGO_MANIFEST_DIR")).join("assets/wayfinder"));
     let links = vm.lua.load("return require('links')").eval::<Table>().unwrap();

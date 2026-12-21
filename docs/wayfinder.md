@@ -1,16 +1,25 @@
 # Wayfinder
 
 Wayfinder is an optional Lua mod for this Vana Client build. It gives walking directions on a phone or desktop.
-It never moves the player or sends game commands. The server may have its own addon policy. Check it before
-connecting. This mod does not have [HorizonXI addon approval](https://horizonxi.com/addons).
+It never moves the player or sends game commands. Check your server's addon rules before connecting.
+[HorizonXI publishes its own list](https://horizonxi.com/addons).
 
-## Install for testing
+## Android
 
-Use **Settings → Mods → Install from File** in Classic or **Get mods → Install from File** in Modern.
-Choose `wayfinder-0.1.0.zip`, enable Wayfinder and grant `input.capture` in its permissions. On Android the
-mod uses that permission to claim fingers starting on its own controls. Mouse users can click them directly.
+This APK includes Wayfinder. On first launch it installs the mod and turns it on. Tap **GPS** in the field.
+Use **Settings → Mods → Wayfinder** to turn it off or on. The only permission it receives on first install is
+`input.capture`, which lets it claim touches starting on its own controls. The mod does not need network access.
+
+APK updates refresh an unchanged bundled copy and keep your preferences and saved pins. A manual installation
+or a folder with local edits keeps its own files and switches. If you previously installed the ZIP yourself,
+check that **Wayfinder** and its touch permission are enabled in **Mods**.
+
 The PS2 pad receives touches first. If a control covers the map, fold out the side tab and switch the pad off
 while placing the pin. Switch it back on afterwards.
+
+On clients without the bundled copy, use **Settings → Mods → Install from File** in Classic or
+**Get mods → Install from File** in Modern. Choose the Wayfinder ZIP and enable it. Mouse users can click
+the controls directly.
 
 ## Directions
 

@@ -66,7 +66,13 @@ to match. These settings leave the touch controller in place.
 This build enables the [native PS2 layout](gamepad.md#android-touch-controller) from the login screen onwards.
 Use the D-pad or left stick to navigate. Tap the side tab and choose **Edit** to customise the layout.
 Drag the tab or either tool button to dock it on the left or right.
-You can skip to the next section if you use it.
+The round keyboard button starts between Select and Start. Move or resize it separately in **Edit**.
+
+### Built-in GPS
+
+Tap **GPS** in the field to open [Wayfinder](wayfinder.md). Tap a point on your map and choose **Go**,
+or select **Zones** for a route to another area. You control movement. The APK installs Wayfinder with
+touch access on first launch. You can switch it off in **Settings → Mods → Wayfinder**.
 
 ### Optional legacy Touch Controls
 

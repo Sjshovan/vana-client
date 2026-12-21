@@ -1,0 +1,146 @@
+//! The APK supplies the Lua files. The mod manager still owns the switch, grants and per-character data.
+use crate::config::{Config, ModRef};
+use crate::modpack;
+use anyhow::Result;
+use std::{collections::BTreeMap, fs, path::Path};
+
+const ID: &str = "wayfinder";
+const RECEIPT: &str = ".vana-bundle";
+const FILES: &[(&str, &str)] = &[
+    ("mod.toml", include_str!("../../../assets/wayfinder/mod.toml")),
+    ("init.lua", include_str!("../../../assets/wayfinder/init.lua")),
+    ("guide.lua", include_str!("../../../assets/wayfinder/guide.lua")),
+    ("links.lua", include_str!("../../../assets/wayfinder/links.lua")),
+    ("panel.lua", include_str!("../../../assets/wayfinder/panel.lua")),
+    ("pointer.lua", include_str!("../../../assets/wayfinder/pointer.lua")),
+    ("routes.lua", include_str!("../../../assets/wayfinder/routes.lua")),
+    ("walk.lua", include_str!("../../../assets/wayfinder/walk.lua")),
+];
+
+pub(super) fn ensure(mods: &Path, data: &Path, cfg: &mut Config) -> Result<bool> {
+    install(mods, data, cfg, FILES)
+}
+
+fn checksum(bytes: &[u8]) -> String {
+    hex::encode(ring::digest::digest(&ring::digest::SHA256, bytes))
+}
+
+// Compare the actual directory before replacing it. A manual install, local edit or additional
+// file makes this the player's copy. Never promote a changed script to trusted code on startup.
+fn unchanged(dir: &Path, receipt: &[u8]) -> Result<bool> {
+    let mut found = BTreeMap::new();
+    for entry in fs::read_dir(dir)? {
+        let entry = entry?;
+        if !entry.file_type()?.is_file() {
+            return Ok(false);
+        }
+        let Some(name) = entry.file_name().to_str().map(str::to_owned) else { return Ok(false) };
+        if name != RECEIPT {
+            found.insert(name, checksum(&fs::read(entry.path())?));
+        }
+    }
+    Ok(serde_json::to_vec(&found)? == receipt)
+}
+
+fn install(mods: &Path, data: &Path, cfg: &mut Config, files: &[(&str, &str)]) -> Result<bool> {
+    let dest = mods.join(ID);
+    let configured = cfg.mods.iter().any(|m| m.name == ID);
+    let hashes: BTreeMap<_, _> = files.iter().map(|(name, text)| (*name, checksum(text.as_bytes()))).collect();
+    let receipt = serde_json::to_vec(&hashes)?;
+    let current = if dest.try_exists()? {
+        if dest.is_symlink() || !dest.join(RECEIPT).is_file() {
+            return Ok(false);
+        }
+        let previous = fs::read(dest.join(RECEIPT))?;
+        if configured && previous == receipt {
+            return Ok(false);
+        }
+        if !unchanged(&dest, &previous)? {
+            return Ok(false);
+        }
+        previous == receipt
+    } else {
+        if super::folder_of(mods, ID) != dest {
+            return Ok(false);
+        }
+        false
+    };
+    if !current {
+        let work = modpack::work_dir(mods, ID)?;
+        for (name, text) in files {
+            fs::write(work.join(name), text)?;
+        }
+        fs::write(work.join(RECEIPT), receipt)?;
+        modpack::place(&work, &dest)?;
+    }
+    if configured {
+        return Ok(false);
+    }
+    // Only initialise a new installation. An empty grant list is an explicit revocation.
+    let path = data.join("grants.json");
+    let mut grants: serde_json::Map<String, serde_json::Value> = match fs::read(&path) {
+        Ok(bytes) => serde_json::from_slice(&bytes)?,
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => Default::default(),
+        Err(e) => return Err(e.into()),
+    };
+    if !grants.contains_key(ID) {
+        grants.insert(ID.to_owned(), serde_json::json!(["input.capture"]));
+        fs::create_dir_all(data)?;
+        let tmp = data.join("grants.wayfinder.tmp");
+        fs::write(&tmp, serde_json::to_vec_pretty(&grants)?)?;
+        fs::rename(tmp, path)?;
+    }
+    cfg.mods.push(ModRef::new(ID, true));
+    Ok(true)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn update_only_the_untouched_built_in_copy() -> Result<()> {
+        let root = std::env::temp_dir().join(format!("vana-gps-update-{}", getrandom::u64().unwrap()));
+        let mods = root.join("mods");
+        let data = root.join("mod-data");
+        let dir = mods.join(ID);
+        let mut cfg = Config::default();
+        let old = [("mod.toml", "name = 'Wayfinder'"), ("init.lua", "-- original")];
+        assert!(install(&mods, &data, &mut cfg, &old)?);
+        cfg.mods[0].enabled = false;
+        fs::write(data.join("grants.json"), r#"{"wayfinder":[]}"#)?;
+        assert!(!ensure(&mods, &data, &mut cfg)?);
+        assert!(dir.join("routes.lua").is_file());
+        assert!(!cfg.mods[0].enabled);
+        assert_eq!(fs::read_to_string(data.join("grants.json"))?, r#"{"wayfinder":[]}"#);
+        fs::write(dir.join("init.lua"), "-- edited")?;
+        assert!(!install(&mods, &data, &mut cfg, &old)?);
+        assert_eq!(fs::read_to_string(dir.join("init.lua"))?, "-- edited");
+        fs::remove_dir_all(root)?;
+        Ok(())
+    }
+
+    #[test]
+    fn installation_retries_after_a_grants_failure_and_leaves_manual_mods_alone() -> Result<()> {
+        let root = std::env::temp_dir().join(format!("vana-gps-retry-{}", getrandom::u64().unwrap()));
+        let mods = root.join("mods");
+        let data = root.join("mod-data");
+        let mut cfg = Config::default();
+        fs::create_dir_all(&data)?;
+        let grants = data.join("grants.json");
+        fs::write(&grants, "{")?;
+        assert!(ensure(&mods, &data, &mut cfg).is_err());
+        assert_eq!(fs::read_to_string(&grants)?, "{");
+        fs::write(&grants, "{}")?;
+        assert!(ensure(&mods, &data, &mut cfg)?);
+        let manual = root.join("manual");
+        fs::create_dir_all(manual.join(ID))?;
+        fs::write(manual.join(ID).join("mod.toml"), "name='Custom'")?;
+        let mut other = Config::default();
+        assert!(!ensure(&manual, &data, &mut other)?);
+        assert!(!manual.join(ID).join("init.lua").exists());
+        assert!(other.mods.iter().all(|m| m.name != ID));
+        fs::remove_dir_all(root)?;
+        Ok(())
+    }
+}

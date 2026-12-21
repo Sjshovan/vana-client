@@ -3,6 +3,8 @@
 //! wake-ups; what the mods asked for is applied after it.
 
 mod actions;
+#[cfg(any(target_os = "android", test))]
+mod android_wayfinder;
 mod api;
 pub(super) mod audio;
 mod devices;
@@ -696,9 +698,19 @@ fn ensure_touch_controls(mods_root: &Path, data_root: &Path, cfg: &mut crate::co
     false
 }
 
+#[cfg(any(target_os = "android", test))]
+fn android_defaults_at(mods: &Path, data: &Path, cfg: &mut crate::config::Config) -> bool {
+    let touch = ensure_touch_controls(mods, data, cfg);
+    let gps = android_wayfinder::ensure(mods, data, cfg).unwrap_or_else(|e| {
+        log::warn!("Wayfinder: installing the bundled mod: {e:#}");
+        false
+    });
+    touch || gps
+}
+
 #[cfg(target_os = "android")]
 pub(in crate::client) fn ensure_android_defaults(cfg: &mut crate::config::Config) {
-    if ensure_touch_controls(&mods_dir(), &data_dir(), cfg) {
+    if android_defaults_at(&mods_dir(), &data_dir(), cfg) {
         let _ = cfg.save();
     }
 }
