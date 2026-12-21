@@ -19866,25 +19866,25 @@ impl App {
             self.mouse.invalidate();
         }
         #[cfg(target_os = "android")]
-        if platform.ime.is_none()
-            && !matches!(&self.phase, Phase::World(_))
-            && let Some(ime) = self.lobby_ime.take()
-        {
-            let (ppp, k) = (ctx.pixels_per_point(), self.ui_k);
-            let rect = egui::Rect::from_min_size(
-                egui::pos2(ime.rect[0] / k.0 / ppp, ime.rect[1] / k.1 / ppp),
-                egui::vec2(ime.rect[2] / k.0 / ppp, ime.rect[3] / k.1 / ppp),
-            );
-            platform.ime = Some(egui::output::IMEOutput {
-                purpose: if ime.password { egui::IMEPurpose::Password } else { egui::IMEPurpose::Normal },
-                rect,
-                cursor_rect: rect,
-                should_interrupt_composition: ime.retap,
-            });
-        }
-        #[cfg(target_os = "android")]
-        if matches!(&self.phase, Phase::World(_)) || self.touch_pad.previewing() {
+        if matches!(&self.phase, Phase::World(_)) {
             platform.ime = None;
+        } else if platform.ime.is_none() {
+            let field = self.lobby_ime.take();
+            if self.touch_pad.lobby_ime(field.is_some(), field.as_ref().is_some_and(|i| i.retap))
+                && let Some(ime) = field
+            {
+                let (ppp, k) = (ctx.pixels_per_point(), self.ui_k);
+                let rect = egui::Rect::from_min_size(
+                    egui::pos2(ime.rect[0] / k.0 / ppp, ime.rect[1] / k.1 / ppp),
+                    egui::vec2(ime.rect[2] / k.0 / ppp, ime.rect[3] / k.1 / ppp),
+                );
+                platform.ime = Some(egui::output::IMEOutput {
+                    purpose: if ime.password { egui::IMEPurpose::Password } else { egui::IMEPurpose::Normal },
+                    rect,
+                    cursor_rect: rect,
+                    should_interrupt_composition: ime.retap,
+                });
+            }
         }
         // The open chat line takes an IME (ours): its caret places the candidate window; closed, the IME is off.
         #[cfg(not(target_os = "android"))]

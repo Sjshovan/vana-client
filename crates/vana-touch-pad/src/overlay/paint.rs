@@ -24,9 +24,7 @@ impl Overlay {
         let label = |at, text: &str, size: f32, col| {
             ui.text(at, Align2::CENTER_CENTER, text, FontId::proportional(size * u), col);
         };
-        if self.preview {
-            ui.rect_filled(Rect::from_min_size(Pos2::ZERO, self.screen * u), 0., C::from_rgb(9, 14, 24));
-        } else if self.draft.is_some() {
+        if self.draft.is_some() {
             ui.rect_filled(Rect::from_min_size(Pos2::ZERO, self.screen * u), 0., C::from_black_alpha(174));
         }
         p.set_opacity(self.layout().opacity as f32 / 100.);
@@ -198,9 +196,7 @@ impl Overlay {
             }
             let choice = matches!(b.action, Action::Bind(_));
             let selected = matches!(b.action, Action::Bind(n) if self.button.is_some_and(|i| self.layout().bindings[i as usize]==n));
-            let highlight = selected
-                || matches!(b.action, Action::Save | Action::Panel)
-                || b.action == Action::Power && self.settings.enabled;
+            let highlight = selected || b.action == Action::Save || b.action == Action::Power && self.settings.enabled;
             let fill = if selected {
                 ICE
             } else if highlight {
@@ -243,29 +239,6 @@ impl Overlay {
                 label(pos2(x, 132. * u), "No Confirm button. Select Cross and tap Default.", 12., FACES[0]);
             } else {
                 label(pos2(x, 132. * u), "Drag to move   /   Tap a button to reassign", 12., WHITE);
-            }
-        } else if self.preview {
-            label(pos2(x, 86. * u), "Controller test", 19., WHITE);
-            let mut pressed = Vec::new();
-            if self.contacts.values().any(|t| matches!(t, Touch::Bar(Action::Keyboard))) {
-                pressed.push("Keyboard".to_owned());
-            }
-            for target in self.contacts.values() {
-                if let Touch::Play(i, button) = *target {
-                    if let Some(n) = button {
-                        let to = self.settings.bindings[n as usize] as usize;
-                        pressed.push(format!("{} / {}", LABELS[n as usize], ACTIONS[to]));
-                    } else if i == 2 || i == 3 {
-                        pressed.push(GROUPS[i].to_owned());
-                    }
-                }
-            }
-            if pressed.is_empty() {
-                label(pos2(x, 110. * u), "Try the controls here. They go live in game.", 12., WHITE);
-            } else {
-                for (i, entry) in pressed.iter().take(5).enumerate() {
-                    label(pos2(x, (115. + i as f32 * 22.) * u), entry, 14., ICE);
-                }
             }
         }
         if self.save_failed {

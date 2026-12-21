@@ -65,21 +65,23 @@ fn tap(pad: &mut Overlay, x: f32, y: f32) {
 }
 
 #[test]
-fn preview_never_acts_on_login_or_carries_touches_into_the_world() {
+fn lobby_pad_drives_menus_without_blocking_the_form_or_carrying_presses_into_the_world() {
     let mut pad = Overlay::default();
-    pad.viewport([2340, 1080], false);
-    assert!(!pad.previewing());
-    tap(&mut pad, 1170., 62.);
-    assert!(pad.previewing());
-    tap(&mut pad, 1375., 62.);
-    assert!(!pad.previewing());
-    tap(&mut pad, 1170., 62.);
-    assert!(pad.touch(1, Down, [2077., 675.]));
+    pad.viewport([800, 400], false);
+    assert!(!pad.touch(2, Down, [400., 200.]));
+    assert!(!pad.touch(2, Down, [400., 23.]));
+    pad.touch(3, Down, [210., 280.]);
+    assert_eq!(pad.poll().buttons, 1 << 6);
+    pad.touch(3, Up, [210., 280.]);
+    tap(&mut pad, 90., 250.);
+    assert_eq!(pad.poll().buttons, 1 << 7);
+    tap(&mut pad, 752., 208.);
+    assert_eq!(pad.poll().buttons, 1);
+    assert!(pad.touch(1, Down, [710., 250.]));
+    assert_eq!(pad.poll().buttons, 1 << 3);
+    pad.viewport([800, 400], true);
     assert_eq!(pad.poll().buttons, 0);
-    pad.viewport([2340, 1080], true);
-    assert!(!pad.previewing());
-    assert_eq!(pad.poll().buttons, 0);
-    tap(&mut pad, 2077., 675.);
+    tap(&mut pad, 710., 250.);
     assert_eq!(pad.poll().buttons, 1 << 3);
 }
 
@@ -231,7 +233,13 @@ fn keyboard_and_speech_buttons_are_separate_from_pad_and_never_type_at_login() {
     assert_eq!(pad.request(), Some(Request::Keyboard));
     pad.keyboard(None);
     pad.viewport([800, 400], false);
-    tap(&mut pad, 400., 23.);
+    assert!(!pad.touch(1, Down, [400., 295.]));
+    assert!(!pad.lobby_ime(true, false));
     tap(&mut pad, 400., 295.);
+    assert!(pad.lobby_ime(true, false));
+    tap(&mut pad, 90., 250.);
+    assert!(!pad.lobby_ime(true, false));
+    assert!(pad.lobby_ime(true, true));
+    assert!(!pad.lobby_ime(false, false));
     assert_eq!(pad.request(), None);
 }

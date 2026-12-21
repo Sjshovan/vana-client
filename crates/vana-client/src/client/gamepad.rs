@@ -1271,6 +1271,21 @@ mod tests {
             assert!(pad.touch(1, Phase::Up, [x, y]));
             assert_eq!(read_touch(&mut pad).0, 0);
         }
+        // Login and character selection consume the same menu key events as a physical pad.
+        pad.viewport([800, 400], false);
+        for (x, y, key) in [
+            (710., 250., KeyCode::Enter),
+            (752., 208., KeyCode::Escape),
+            (90., 165., KeyCode::ArrowUp),
+            (210., 340., KeyCode::ArrowDown),
+            (710., 103., KeyCode::Tab),
+        ] {
+            assert!(pad.touch(1, Phase::Down, [x, y]));
+            assert_eq!(keys_of(read_touch(&mut pad).0, true, false, true).0, [key]);
+            assert!(pad.touch(1, Phase::Up, [x, y]));
+            assert_eq!(read_touch(&mut pad).0, 0);
+        }
+        pad.viewport([800, 400], true);
         pad.touch(1, Phase::Down, [226., 310.]);
         pad.touch(2, Phase::Down, [590., 278.]);
         let (_, [camera_x, camera_y, move_x, move_y]) = read_touch(&mut pad);

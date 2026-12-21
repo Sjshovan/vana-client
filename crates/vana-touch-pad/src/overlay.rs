@@ -108,7 +108,6 @@ pub enum Request {
 enum Action {
     Keyboard,
     Speak,
-    Panel,
     Drawer,
     Restore,
     Power,
@@ -149,7 +148,8 @@ pub struct Overlay {
     unit: f32,
     screen: Vec2,
     world: bool,
-    preview: bool,
+    lobby_field: bool,
+    lobby_keyboard: bool,
     expanded: bool,
     contacts: BTreeMap<u64, Touch>,
     fingers: Fingers,
@@ -187,7 +187,8 @@ impl Overlay {
             unit: 1.,
             screen: Vec2::ZERO,
             world: false,
-            preview: false,
+            lobby_field: false,
+            lobby_keyboard: false,
             expanded: false,
             contacts: BTreeMap::new(),
             fingers: Fingers::default(),
@@ -207,8 +208,12 @@ impl Overlay {
     fn layout(&self) -> &Settings {
         self.draft.as_ref().unwrap_or(&self.settings)
     }
-    pub fn previewing(&self) -> bool {
-        self.preview
+    /// Moving between lobby fields with the controller must not cover the buttons with Android's IME.
+    /// Tapping the text field or keyboard icon still lets the platform edit the focused field.
+    pub fn lobby_ime(&mut self, focused: bool, tapped: bool) -> bool {
+        self.lobby_field = focused && !self.world && self.draft.is_none();
+        self.lobby_keyboard = self.lobby_field && (tapped || self.lobby_keyboard || !self.settings.enabled);
+        self.lobby_keyboard
     }
 
     pub fn request(&mut self) -> Option<Request> {
@@ -228,8 +233,7 @@ impl Overlay {
     }
 
     fn visible(&self) -> bool {
-        self.keyboard.is_none()
-            && (self.draft.is_some() || if self.world { self.settings.enabled } else { self.preview })
+        self.keyboard.is_none() && (self.draft.is_some() || self.settings.enabled)
     }
 
     pub fn viewport(&mut self, pixels: [u32; 2], world: bool) {
@@ -239,7 +243,8 @@ impl Overlay {
         if self.screen != screen || self.unit != unit || self.world != world {
             self.release();
             if self.world != world {
-                self.preview = false;
+                self.lobby_field = false;
+                self.lobby_keyboard = false;
                 self.expanded = false;
                 self.draft = None;
             }
@@ -361,27 +366,23 @@ impl Overlay {
                     }
                 }
             }
-        } else if self.world && !self.expanded {
+        } else if !self.expanded {
             // The tab alone stays on screen during play.
         } else if self.visible() {
             add(-72., 23., 72., Power, if self.settings.enabled { "Pad on" } else { "Pad off" });
             add(0., 23., 62., Edit, "Edit");
-            if self.world {
-                add(87., 23., 102., Macro, if self.settings.hold { "L2/R2 Hold" } else { "L2/R2 Tap" });
-            } else {
-                add(76., 23., 78., Panel, "Close");
-            }
+            add(87., 23., 102., Macro, if self.settings.hold { "L2/R2 Hold" } else { "L2/R2 Tap" });
         } else {
-            add(0., 23., 72., if self.world { Power } else { Panel }, if self.world { "Pad off" } else { "PS2 Pad" });
+            add(0., 23., 72., Power, "Pad off");
         }
-        if self.world && self.draft.is_none() {
+        if self.draft.is_none() {
             bars.push(Bar {
                 area: Rect::from_center_size(pos2(19., self.screen.y * 0.82), vec2(38., 50.)),
                 action: Drawer,
                 label: "",
             });
         }
-        if self.visible() && self.draft.is_none() {
+        if (self.world || self.lobby_field) && self.visible() && self.draft.is_none() {
             let at = self.centre(10).lerp(self.centre(11), 0.5);
             bars.push(Bar { area: Rect::from_center_size(at, vec2(32., 34.)), action: Keyboard, label: "" });
         }
@@ -406,9 +407,10 @@ impl Overlay {
             Keyboard | Speak => {
                 if self.world {
                     self.request = Some(if action == Keyboard { Request::Keyboard } else { Request::Speak });
+                } else if action == Keyboard && self.lobby_field {
+                    self.lobby_keyboard = true;
                 }
             }
-            Panel => self.preview = !self.preview,
             Power => {
                 self.settings.enabled = !self.settings.enabled;
                 self.dirty = true;
@@ -484,12 +486,13 @@ impl Overlay {
                     self.fingers.start(id, self.control(i, b, point));
                     Touch::Play(i, b)
                 }
-            } else if self.draft.is_some() || self.preview {
+            } else if self.draft.is_some() {
                 self.picking = false;
                 Touch::Blocked
             } else {
                 return false;
             };
+            self.lobby_keyboard = false;
             self.contacts.insert(id, target);
             return true;
         }
@@ -537,7 +540,18 @@ impl Overlay {
     pub fn poll(&mut self) -> Sample {
         let mut sample = Sample::default();
         self.fingers.poll(&mut sample);
-        if self.world && self.settings.enabled && self.draft.is_none() { sample } else { Sample::default() }
+        if !self.visible() || self.draft.is_some() {
+            return Sample::default();
+        }
+        if !self.world {
+            // Lobby menus read direction keys, not movement axes.
+            let [x, y] = sample.sticks[0];
+            if let Some(n) = direction(vec2(x, -y) * 24.) {
+                sample.buttons |= 1 << self.settings.bindings[n as usize];
+            }
+            sample.sticks = [[0.; 2]; 2];
+        }
+        sample
     }
 }
 

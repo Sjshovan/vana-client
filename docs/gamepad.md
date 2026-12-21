@@ -3,8 +3,9 @@
 ## Android touch controller
 
 This build includes the native `vana-touch-pad` crate. It starts with the US PS2 layout in the table below. Keep
-**Gamepad** on. In either Classic or Modern, the controls appear when you enter the world. To try them safely
-before logging in, tap **PS2 Pad** at the top of the title screen. That preview never sends game input.
+**Gamepad** on. In Classic and Modern the controls work over the login form, character selection and game.
+Use the D-pad or left stick for menus, Cross to confirm and Circle to cancel. Cross can submit the login form.
+Tap an editable field or its centre keyboard button to open Android's keyboard. Login has no dictation.
 In game, tap the small arrow near the lower left edge to show or hide the toolbar. It starts folded away.
 
 - Drag the left stick to move and the right one to look around. L3 and R3 have separate buttons so you can press
@@ -30,7 +31,7 @@ Settings are stored in the app data directory in `touch-pad.json`, separately fr
 Tap the round keyboard icon between Select and Start in game. It opens Vana's existing keyboard over the
 active field, or opens chat if no field is active. This shortcut works even with Software Keyboard off.
 Tap the microphone marked **Speak**, speak once, then review or edit the draft. Only Enter sends it.
-**Close** hides the keyboard and keeps your chat draft. The login preview only tests the buttons.
+**Close** hides the keyboard and keeps your chat draft.
 
 In chat, try the following English cues.
 
