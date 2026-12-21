@@ -74,6 +74,8 @@ mod gamepad_dinput;
 mod gamepad_sdl;
 #[cfg(any(windows, test))]
 mod gamepad_xinput;
+#[cfg(any(target_os = "android", test))]
+pub(crate) mod horizon;
 mod hudtop;
 mod input;
 mod iteminfo;

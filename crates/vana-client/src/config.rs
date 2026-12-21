@@ -1176,6 +1176,10 @@ impl Config {
     /// on. Err: that folder has no game files left.
     pub fn enter_server_game_dir(&mut self) -> Result<(), String> {
         let dir = self.server_game_dir(&self.server).map(PathBuf::from);
+        #[cfg(target_os = "android")]
+        if crate::client::horizon::incomplete(&dir.as_ref().unwrap_or(&self.game_dir).join("FINAL FANTASY XI")) {
+            return Err("Finish the server update in Game files before logging in.".into());
+        }
         if let Some(d) = &dir
             && let Some(missing) = game_files_missing(&d.join("FINAL FANTASY XI"))
         {

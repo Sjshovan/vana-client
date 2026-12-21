@@ -152,6 +152,12 @@ pub fn start(root: PathBuf, playonline: bool) -> Shared {
     }
     let g = s.clone();
     std::thread::spawn(move || {
+        #[cfg(target_os = "android")]
+        if super::horizon::managed(&root) {
+            // A server-pinned folder is updated independently of the retail patch service.
+            g.lock().unwrap().game = Game::Current;
+            return;
+        }
         // The button shows as soon as the version says so; the file check sizes it afterwards.
         let game = match crate::patch::behind(&root) {
             Ok(Some(server)) => {

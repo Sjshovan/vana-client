@@ -2,6 +2,7 @@
 
 use super::firstrun::existing;
 use super::folder_pick;
+use super::horizon::{Choice, Installer};
 use std::path::PathBuf;
 
 /// All files access's state and a button to its Settings page. The game files are read as plain paths, so nothing
@@ -30,6 +31,7 @@ pub enum Action {
 
 pub struct Editor {
     server: Option<String>,
+    installer: Option<Installer>,
     game_dir: PathBuf,
     path_input: String,
     /// Set while the in-app folder list is open.
@@ -41,6 +43,7 @@ impl Editor {
     pub fn new(game_dir: PathBuf) -> Self {
         Self {
             server: None,
+            installer: None,
             path_input: game_dir.display().to_string(),
             game_dir,
             browser_at: None,
@@ -70,6 +73,22 @@ impl Editor {
                 .inner_margin(12.0)
                 .show(ui, |ui| {
                     ui.set_max_width((screen.width() - 28.0).max(320.0));
+                    if let Some(installer) = &mut self.installer {
+                        let response = egui::ScrollArea::vertical()
+                            .max_height(screen.height() - 48.)
+                            .show(ui, |ui| installer.show(ui))
+                            .inner;
+                        match response {
+                            Choice::Back => self.installer = None,
+                            Choice::Stay => {}
+                            Choice::Use(dir) => {
+                                self.path_input = dir.display().to_string();
+                                self.installer = None;
+                                self.note.clear();
+                            }
+                        }
+                        return;
+                    }
                     ui.label(
                         egui::RichText::new(
                             self.server
@@ -109,6 +128,16 @@ impl Editor {
                     };
                     ui.label(egui::RichText::new(install_line).size(14.0).color(install_color));
                     all_files_access_row(ui);
+                    if self.browser_at.is_none() && crate::android_fs::has_all_files_access() {
+                        ui.horizontal_wrapped(|ui| {
+                            for (title, custom) in [("HorizonXI install / update", false), ("Server profile…", true)]
+                            {
+                                if ui.button(title).clicked() {
+                                    self.installer = Some(Installer::new(custom, &typed));
+                                }
+                            }
+                        });
+                    }
                     if !self.note.is_empty() {
                         ui.label(
                             egui::RichText::new(&self.note).size(13.0).color(egui::Color32::from_rgb(0xe0, 0x80, 0x70)),

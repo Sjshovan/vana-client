@@ -85,6 +85,10 @@ pub fn interrupted_install(game_dir: &Path) -> bool {
 
 /// The install at `ffxi_dir` is missing game files or was stopped part-way.
 pub fn incomplete(ffxi_dir: &Path) -> bool {
+    #[cfg(target_os = "android")]
+    if super::horizon::incomplete(ffxi_dir) {
+        return true;
+    }
     if !ffxi_dir.join("VTABLE.DAT").is_file() {
         return true;
     }
@@ -226,6 +230,10 @@ pub fn existing(picked: &Path) -> Result<PathBuf> {
             picked.display()
         );
     };
+    #[cfg(target_os = "android")]
+    if super::horizon::incomplete(&game_dir.join("FINAL FANTASY XI")) {
+        anyhow::bail!("Server install unfinished. Resume it from the same installation source.");
+    }
     if incomplete(&game_dir.join("FINAL FANTASY XI")) {
         anyhow::bail!(
             "The install in {} did not finish: choose Download and install with that folder to resume it.",

@@ -2,6 +2,7 @@
 //! (with automatic cleanup) or pick an existing install on the device.
 
 use super::{Action, Stage, closing_note, existing, install_complete, install_incomplete_detail, needs_recovery, set};
+use crate::client::horizon::{Choice, Installer};
 use crate::install::Progress;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::Ordering;
@@ -79,6 +80,7 @@ pub struct FirstRun {
     /// The folder that will hold `FINAL FANTASY XI`, as typed.
     path_input: String,
     browse: Option<Browse>,
+    installer: Option<Installer>,
     /// Folder the in-app list is showing while `browse` is set.
     browser_at: PathBuf,
     note: String,
@@ -121,13 +123,19 @@ impl FirstRun {
         // Configs from before shared storage kept the game in app storage.
         let game_dir =
             if crate::config::in_app_storage(&game_dir) { crate::config::default_game_dir() } else { game_dir };
-        let stage = if needs_recovery(&game_dir) { Stage::Recovery } else { Stage::Ask };
+        let stage = if needs_recovery(&game_dir) && !crate::client::horizon::managed(&game_dir.join("FINAL FANTASY XI"))
+        {
+            Stage::Recovery
+        } else {
+            Stage::Ask
+        };
         Self {
             path_input: game_dir.display().to_string(),
             game_dir,
             stage: Arc::new(Mutex::new(stage)),
             progress: Arc::new(Progress::default()),
             browse: None,
+            installer: None,
             browser_at: crate::client::folder_pick::storage_root(),
             note: String::new(),
             wipe_confirm: None,
@@ -213,6 +221,10 @@ impl FirstRun {
                 "Install on shared storage (for example {}), not in the app's private data.",
                 default.display()
             );
+            return None;
+        }
+        if crate::client::horizon::managed(&parent.join("FINAL FANTASY XI")) {
+            self.note = "Choose the matching server installer to resume or update these files.".into();
             return None;
         }
         if let Err(e) = std::fs::create_dir_all(&parent) {
@@ -339,7 +351,7 @@ impl FirstRun {
         let mut action = Action::None;
         let viewport = firstrun_viewport(ctx);
         let ask = failed.is_none() && !working && !recovery;
-        let pin_start = ask && self.browse.is_none();
+        let pin_start = ask && self.browse.is_none() && self.installer.is_none();
         let pin_recovery_footer = recovery && !wiping;
         let pin_footer = failed.is_some() || pin_start || pin_recovery_footer;
         let footer_reserve = if pin_footer { FIRSTRUN_FOOTER_H } else { 0.0 };
@@ -524,6 +536,18 @@ impl FirstRun {
     }
 
     fn ask_ui_scroll(&mut self, ui: &mut egui::Ui, action: &mut Action) {
+        if let Some(installer) = &mut self.installer {
+            match installer.show(ui) {
+                Choice::Back => self.installer = None,
+                Choice::Stay => {}
+                Choice::Use(dir) => {
+                    self.path_input = dir.display().to_string();
+                    self.installer = None;
+                    self.try_start(action);
+                }
+            }
+            return;
+        }
         if self.folder_browser(ui) {
             return;
         }
@@ -545,14 +569,19 @@ impl FirstRun {
         ui.add_space(10.0);
         ui.label(step("Step 2"));
         ui.label(
-            egui::RichText::new("Download and install into the folder below, or select an existing install.")
+            egui::RichText::new("Select existing files or install a separate copy. Your first selection becomes the default. Use Account > Game files to choose files for a server.")
                 .size(13.0),
         );
         ui.add_space(6.0);
         ui.horizontal_wrapped(|ui| {
             let can_download = all_files && !self.wipe_running() && self.resolved_game_dir().is_none();
-            if ui.add_enabled(can_download, egui::Button::new("Download and install")).clicked() {
+            if ui.add_enabled(can_download, egui::Button::new("Download Square Enix files")).clicked() {
                 *action = self.begin_download();
+            }
+            for (title, custom) in [("HorizonXI install / update", false), ("Server profile…", true)] {
+                if ui.add_enabled(all_files && !self.wipe_running(), egui::Button::new(title)).clicked() {
+                    self.installer = Some(Installer::new(custom, &install_parent));
+                }
             }
             if ui.button("Existing install").clicked() {
                 self.note = "Choose the folder that contains FINAL FANTASY XI.".into();
@@ -567,7 +596,7 @@ impl FirstRun {
     }
 
     fn ask_ui_install_to(&mut self, ui: &mut egui::Ui, install_parent: &Path) {
-        ui.label(egui::RichText::new("Install to").size(14.0));
+        ui.label(egui::RichText::new("Square Enix install folder").size(14.0));
         ui.label(egui::RichText::new(short_path(install_parent)).size(13.0).font(egui::FontId::monospace(13.0)));
         if ui.button("Browse install folder").clicked() {
             self.note.clear();
@@ -577,6 +606,10 @@ impl FirstRun {
     }
 
     fn ask_ui_wipe_install(&mut self, ui: &mut egui::Ui, install_parent: &Path) {
+        if crate::client::horizon::managed(&install_parent.join("FINAL FANTASY XI")) {
+            ui.label("Server files are managed separately. Choose the matching installer above.");
+            return;
+        }
         if self.wipe_running() {
             ui.add_space(6.0);
             self.wipe_progress_ui(ui);
