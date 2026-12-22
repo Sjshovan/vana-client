@@ -62,6 +62,10 @@ function M.touch(e)
   return false
 end
 
+function M.touching()
+  return held~=nil
+end
+
 function M.run_tap()
   local action = pending
   pending = nil
@@ -206,7 +210,7 @@ function M.show(me,screen,u,state,app,arrive)
   end
 
   local preview,detail=state.mode=="preview",state.steps
-  local view=preview and state.view
+  local view=state.view
   local pin=state.pin or active
   local a=W-378
   local left=a+20
@@ -323,6 +327,10 @@ function M.show(me,screen,u,state,app,arrive)
     box("tint",0,0,a,H,{5,28,38,68},6)
     local tx,ty
     if route then
+      -- A proposed pin has no directions yet. Keep the current route subdued behind it.
+      local draft=state.mode=="draft" or state.mode=="move"
+      local colour=draft and {98,163,185,210} or {70,210,244,255}
+      local id=draft and "activeRoute" or "route"
       local ax,ay=project(view.path and me.pos or route[view.first])
       local n=0
       for i=view.first,#route do
@@ -335,19 +343,18 @@ function M.show(me,screen,u,state,app,arrive)
             and ((cx-bx)*dy-(cy-by)*dx)^2<0.01*(dx*dx+dy*dy)
           if not straight and (dx*dx+dy*dy>4 or i==#route) then
             local tail=n==0 and "" or tostring(n).."_"
-            local cyan={70,210,244,255}
             line("border"..tail,ax,ay,dx,dy,13,dark,7)
-            line("route"..tail,ax,ay,dx,dy,7,cyan,8)
+            line(id..tail,ax,ay,dx,dy,7,colour,8)
             if n>0 then
               dot("rim"..n,ax,ay,6.5,dark,nil,7)
-              dot("join"..n,ax,ay,3.5,cyan,nil,8)
+              dot("join"..n,ax,ay,3.5,colour,nil,8)
             end
             n=n+1
             ax,ay=bx,by
           end
         else ax,ay=bx,by end
       end
-      tx,ty=ax,ay
+      if preview then tx,ty=ax,ay end
     end
     if local_pin then tx,ty=project(pin) end
     local px,py=project(me.pos)

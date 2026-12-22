@@ -72,6 +72,7 @@ tap("start")
 for _=1,10 do frame() end
 assert(shapes.trail1 and not shapes.arrow1 and storage.character.guidance=="trail")
 tap("gps")
+assert(ui.route1 and not ui.start, "reopen the active route in trail mode without Directions")
 assert(ui.accent and ui.accent.path=="accent.png","use the cyan and violet accent on the map")
 tap("directions")
 tap("modeBoth")
@@ -95,6 +96,7 @@ assert(points_east(),"world arrow stays fixed when the camera turns")
 tap("gps")
 tap("selected")
 assert(ui.move and ui.rename and ui.remove)
+assert(ui.route1,"selecting the active pin retains the line")
 -- Moving has a distinct confirmation. Back keeps the original pin.
 tap("move")
 tap("map",mx+10,my)
@@ -205,6 +207,24 @@ tap("start")
 assert(searches==1 and storage.character.destination.zone==241)
 assert(shapes.arrow1 and not shapes.trail1)
 assert(ui.route and ui["end"] and ui.stops)
+local request=true
+nav.drawer=function(available)
+  local open=request
+  request=false
+  return open and available
+end
+frame()
+assert(ui.map and ui.route1 and not ui.start and not next(shapes),"drawer opens on the active leg even in arrow mode")
+local start_x=ui.route1.x
+me.pos.x=3
+frame()
+assert(ui.route1.x>start_x and math.abs(ui.route1.x-ui.location.x-ui.location.w/2)<0.01,"line follows movement on the open map")
+tap("compass")
+assert(ui.route1 and searches==1,"changing the map scale retains the leg")
+tap("close")
+nav.drawer=nil
+frame()
+assert(shapes.arrow1 and searches==1)
 for _,kind in ipairs({"menu_open","chat_open","event"}) do
   game.info=function() return {[kind]=true} end
   frame()
@@ -213,20 +233,28 @@ for _,kind in ipairs({"menu_open","chat_open","event"}) do
   frame()
   assert(shapes.arrow1 and searches==1,"hiding the HUD must not calculate a new leg")
 end
+handlers.gps()
+frame()
+assert(ui.route1 and searches==1,"reopening after a menu retains the leg")
+tap("close")
 tap("route")
 assert(ui.start and ui.steps and searches==1)
 tap("close")
 tap("gps")
 tap("map",mx,my)
 assert(ui.pinDot and ui.directions and not ui.route1)
+assert(ui.activeRoute1,"a draft keeps the existing route in the background")
 local tx,ty=ui.pinDot.x+ui.pinDot.w/2,ui.pinDot.y+ui.pinDot.h/2
 assert(touch(7,"start",tx,ty))
 assert(touch(7,"move",tx+31,ty+35))
+me.pos.x=5
+frame()
 assert(touch(7,"end",tx+31,ty+35))
 frame()
 assert(math.abs(ui.pinDot.x+ui.pinDot.w/2-tx-31)<0.01, "drop at the exact target")
 tap("cancel")
 assert(storage.character.destination.zone==241 and not ui.pinDot)
+assert(ui.route1 and not ui.activeRoute1 and searches==1)
 tap("close")
 assert(shapes.arrow1)
 tap("gps")
@@ -235,8 +263,21 @@ tap("directions")
 tap("close")
 assert(searches==2 and shapes.arrow1, "cancelling a new preview restores the original active leg")
 tap("gps")
+assert(ui.route1 and searches==2)
+me.zone,map.zone=116,116
+game.zone_lines=function()
+  return {{name="z380xxxx",centre={x=15,y=0,z=0},size={x=1,y=8,z=4},corners={}}}
+end
+handlers.zone_change()
+handlers.gps()
+frame()
+assert(ui.route1 and ui.here.text=="East Sarutabaruta" and searches==3,"the next zone gets its own leg")
 tap("stop")
 assert(not storage.character.destination and not next(shapes))
+
+tap("gps")
+assert(not ui.route1 and not ui.activeRoute1,"ending guidance clears the map")
+tap("close")
 
 -- A high-DPI screen must give Classic and Modern the same physical label sizes.
 screen={width=2340,height=1080,ui_scale=1.25,text_em=17.5}

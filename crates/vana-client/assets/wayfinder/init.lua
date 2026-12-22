@@ -206,6 +206,9 @@ events.on("frame",function(dt)
   if u<=0 then return end
   local pin=storage.character.destination
   local map=(state or pin and pin.map) and game.map()
+  if state and state.pin and state.pin.zone==me.zone and state.pin.map and map and map.number~=state.pin.map then
+    app.open("map")
+  end
   local preview=state and state.mode=="preview"
   if suspended and not preview then
     if same(suspended.pin,pin) then
@@ -215,17 +218,19 @@ events.on("frame",function(dt)
     suspended=nil
   end
   if guide and not same(guide.pin,preview and state.pin or pin) then finish_route() end
-  if preview then
+  -- The regular map follows the active guide too. Only Directions previews a different pin.
+  if state and state.tab=="map" and (preview or pin) and not panel.touching() then
+    guide=guide or Guide.new(preview and state.pin or pin)
     local pos=me.pos
     local last=state.from
     local retry=guide.retry or guide.retry_join
-    if not last or guide.search or (retry and os.clock()>=retry)
-        or walk.distance(pos,last)>1.5 or math.abs(pos.y-last.y)>1 then
+    local moved=not last or walk.distance(pos,last)>1.5 or math.abs(pos.y-last.y)>1
+    if moved or guide.search or (retry and os.clock()>=retry) then
       local old=state.view
       view=guide:update(me)
       state.view=view
       state.from={x=pos.x,y=pos.y,z=pos.z}
-      if not old or old.path~=view.path or old.status~=view.status or old.first~=view.first
+      if moved or not old or old.path~=view.path or old.leg~=view.leg or old.status~=view.status or old.first~=view.first
           or math.floor(old.distance or 0)~=math.floor(view.distance or 0) then
         screen_key=nil
       end
@@ -239,10 +244,6 @@ events.on("frame",function(dt)
   local key=table.concat({s.width,s.height,s.ui_scale,s.text_em or 0,me.zone,map and map.number or 0,
                          map and map.kind or "-",tostring(arrive)},":")
   if key~=screen_key then
-    if state and state.pin and state.pin.zone==me.zone and state.pin.map and map and map.number~=state.pin.map then
-      state.pin,state.mode,state.view=nil,nil,nil
-      finish_route()
-    end
     hud.clear()
     pointer.clear()
     panel.show(me,s,u,state,app,arrive)

@@ -34,6 +34,8 @@ the Lua files alone cannot add these features to an older client.
 - Choose **Arrow**, **Trail** or **Both**. The arrow follows the next few yalms of the checked path up to the next turn.
   The turn card shows how far it is to that turn. The game never moves for you.
 - **Start** replaces the single active destination. Tap **Route** to review the steps or change the display.
+  Reopen Navigator to see the remaining route on the map in any guidance mode. The line follows your progress
+  and dims while you place another pin. Each new zone gets its own route when the terrain loads.
   **End** stops guidance. The map compass switches between fitting the route and the full map page. **X** closes the map. `//gps clear` ends guidance.
 - Within four yalms on a reachable floor, choose **Remove** to finish or **Keep** to dismiss the prompt.
   Walking away keeps the pin. Saved locations remain available from **Saved pins**.
