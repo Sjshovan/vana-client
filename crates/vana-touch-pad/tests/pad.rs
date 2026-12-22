@@ -7,6 +7,33 @@ fn screen() -> Overlay {
 }
 
 #[test]
+fn classic_buttons_preview_save_and_cancel_keep_the_same_inputs() {
+    let mut pad = screen();
+    let original = pad.settings().clone();
+    tap(&mut pad, 20., 328.);
+    tap(&mut pad, 112., 307.);
+    tap(&mut pad, 272., 248.);
+    tap(&mut pad, 518., 248.);
+    assert!(pad.take_changed());
+    let mut again = Overlay::new(serde_json::from_str(&serde_json::to_string(pad.settings()).unwrap()).unwrap());
+    again.viewport([800, 400], true);
+    assert_ne!(again.settings(), &original);
+    assert_eq!(again.settings().bindings, original.bindings);
+    tap(&mut again, 710., 250.);
+    assert_eq!(again.poll().buttons, 1 << 3);
+    tap(&mut again, 20., 328.);
+    tap(&mut again, 112., 307.);
+    tap(&mut again, 351., 248.);
+    tap(&mut again, 409., 248.);
+    assert_eq!(again.settings(), pad.settings());
+    tap(&mut again, 20., 328.);
+    tap(&mut again, 112., 307.);
+    tap(&mut again, 351., 248.);
+    tap(&mut again, 518., 248.);
+    assert_eq!(again.settings(), &original);
+}
+
+#[test]
 fn shared_drawer_keeps_switches_independent_and_opens_only_a_live_map() {
     use vana_touch_pad::ToolRequest::*;
     let mut pad = screen();

@@ -84,6 +84,7 @@ fn control_key(group: usize, button: Option<u8>) -> usize {
 pub struct Settings {
     pub enabled: bool,
     pub hold: bool,
+    pub classic: bool,
     pub opacity: u8,
     size: u8,
     adjust: [Adjustment; 19],
@@ -102,6 +103,7 @@ impl Default for Settings {
         Self {
             enabled: true,
             hold: false,
+            classic: false,
             opacity: 75,
             size: 100,
             adjust: [Adjustment::default(); 19],
@@ -200,6 +202,7 @@ enum Action {
     MovePanel,
     Slide(Slider),
     Mode(bool),
+    Classic(bool),
     AskReset,
     Save,
     Cancel,
@@ -495,6 +498,8 @@ impl Overlay {
             }
             Page::Reset => unreachable!(),
         }
+        add(-128., 248., 78., 34., Classic(true), "Classic");
+        add(-46., 248., 78., 34., Classic(false), "Modern");
         add(9., 248., 100., 34., Cancel, "Cancel");
         add(118., 248., 100., 34., Save, "Save");
     }
@@ -623,6 +628,7 @@ impl Overlay {
                         }
                         AskReset => self.page = Page::Reset,
                         All(all) => self.all = all,
+                        Classic(on) => d.classic = on,
                         Mode(hold) => d.hold = hold,
                         Bind(value) => {
                             if let Some(b) = self.button {

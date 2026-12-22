@@ -114,6 +114,12 @@ impl Overlay {
         }
 
         let active = |n: u8| self.contacts.values().any(|v| matches!(v, Touch::Play(_, Some(b)) if *b == n));
+        let classic = self.layout().classic;
+        let (ink, key, rim) = if classic {
+            (C::from_rgb(14, 20, 31), C::from_rgb(32, 42, 59), C::from_rgb(139, 158, 182))
+        } else {
+            (INK, KEY, RIM)
+        };
         if self.visible() {
             for i in self.groups() {
                 let at = centre(i);
@@ -130,7 +136,13 @@ impl Overlay {
                     let (focus, extent) = if i < 2 {
                         let b = self.button.unwrap_or(3);
                         let dir = DIRS[(b % 4) as usize];
-                        let shift = if i == 0 { 34. } else { 42. };
+                        let shift = if i != 0 {
+                            42.
+                        } else if classic {
+                            31.
+                        } else {
+                            34.
+                        };
                         (at + dir * (shift * s), Vec2::splat(52. * self.button_scale(i, Some(b)) * u))
                     } else {
                         (at, size * s)
@@ -144,27 +156,55 @@ impl Overlay {
                 }
                 match i {
                     0 => {
+                        if classic {
+                            p.set_opacity(self.layout().opacity as f32 / 100.);
+                            p.circle(at, 62. * s, ink, edge(key));
+                        }
                         for (j, d) in DIRS.iter().copied().enumerate() {
                             let pressed = active(4 + j as u8);
                             let v = d.rot90();
                             let b = Some(4 + j as u8);
                             p.set_opacity(self.layout().opacity_for(i, b) as f32 / 100.);
                             let scale = self.button_scale(i, b) * u;
-                            let centre = at + d * (34. * s);
-                            let key = Rect::from_center_size(centre, Vec2::splat(33. * scale));
-                            p.rect(
-                                key,
-                                8. * scale,
-                                if pressed { DOWN } else { KEY },
-                                edge(if pressed { ICE } else { RIM }),
-                                StrokeKind::Middle,
-                            );
-                            let point = |x: f32, y: f32| centre + (d * x + v * y) * scale;
-                            p.add(Shape::convex_polygon(
-                                vec![point(6., 0.), point(-5., 7.5), point(-5., -7.5)],
-                                if pressed { ICE } else { WHITE },
-                                Stroke::NONE,
-                            ));
+                            if classic {
+                                let point =
+                                    |x: f32, y: f32| at + d * (31. * s + (x - 31.) * scale).max(2. * u) + v * y * scale;
+                                let path = [
+                                    (5., 0.),
+                                    (18., -15.),
+                                    (52., -15.),
+                                    (56., -11.),
+                                    (56., 11.),
+                                    (52., 15.),
+                                    (18., 15.),
+                                ];
+                                p.add(Shape::convex_polygon(
+                                    path.map(|(x, y)| point(x, y)).to_vec(),
+                                    if pressed { DOWN } else { key },
+                                    edge(if pressed { ICE } else { rim }),
+                                ));
+                                p.add(Shape::convex_polygon(
+                                    vec![point(45., 0.), point(33., 8.), point(33., -8.)],
+                                    if pressed { ICE } else { WHITE },
+                                    Stroke::NONE,
+                                ));
+                            } else {
+                                let centre = at + d * (34. * s);
+                                let tile = Rect::from_center_size(centre, Vec2::splat(33. * scale));
+                                p.rect(
+                                    tile,
+                                    8. * scale,
+                                    if pressed { DOWN } else { key },
+                                    edge(if pressed { ICE } else { rim }),
+                                    StrokeKind::Middle,
+                                );
+                                let point = |x: f32, y: f32| centre + (d * x + v * y) * scale;
+                                p.add(Shape::convex_polygon(
+                                    vec![point(6., 0.), point(-5., 7.5), point(-5., -7.5)],
+                                    if pressed { ICE } else { WHITE },
+                                    Stroke::NONE,
+                                ));
+                            }
                         }
                     }
                     1 => {
@@ -175,21 +215,24 @@ impl Overlay {
                             p.set_opacity(self.layout().opacity_for(i, b) as f32 / 100.);
                             let pressed = active(j as u8);
                             let col = FACES[j];
+                            if classic {
+                                p.circle_filled(a + vec2(0., 2. * s), 22. * s, ink);
+                            }
                             p.circle(
                                 a,
-                                19. * s,
-                                if pressed { DOWN } else { KEY },
-                                edge(if pressed { col } else { RIM }),
+                                if classic { 21. } else { 19. } * s,
+                                if pressed { DOWN } else { key },
+                                edge(if pressed { col } else { rim }),
                             );
-                            let line = Stroke::new(1.95 * s, col);
+                            let line = Stroke::new(if classic { 2.9 } else { 1.95 } * s, col);
                             let point = |x, y| a + vec2(x, y) * s;
                             match j {
                                 0 => {
-                                    p.circle_stroke(a, 9.5 * s, line);
+                                    p.circle_stroke(a, if classic { 11. } else { 9.5 } * s, line);
                                 }
                                 1 => {
                                     p.rect_stroke(
-                                        Rect::from_center_size(a, Vec2::splat(16. * s)),
+                                        Rect::from_center_size(a, Vec2::splat(if classic { 19. } else { 16. } * s)),
                                         s,
                                         line,
                                         StrokeKind::Middle,
@@ -197,7 +240,11 @@ impl Overlay {
                                 }
                                 2 => {
                                     p.add(Shape::closed_line(
-                                        vec![point(0., -10.), point(10., 8.), point(-10., 8.)],
+                                        if classic {
+                                            vec![point(0., -12.), point(12., 9.), point(-12., 9.)]
+                                        } else {
+                                            vec![point(0., -10.), point(10., 8.), point(-10., 8.)]
+                                        },
                                         line,
                                     ));
                                 }
@@ -220,21 +267,44 @@ impl Overlay {
                                 held = true;
                             }
                         }
-                        let ring = if held { ICE } else { RIM };
-                        p.circle(at, 50. * s, INK, edge(ring));
-                        p.circle_stroke(at, 41. * s, Stroke::new(s, ring.gamma_multiply(0.65)));
+                        let ring = if held { ICE } else { rim };
+                        if classic {
+                            p.circle(at, 53. * s, ink, edge(ring));
+                            p.circle_stroke(at, 43. * s, edge(key));
+                            for d in DIRS {
+                                p.line_segment([at + d * 44. * s, at + d * 49. * s], edge(ring));
+                            }
+                        } else {
+                            p.circle(at, 50. * s, ink, edge(ring));
+                            p.circle_stroke(at, 41. * s, Stroke::new(s, ring.gamma_multiply(0.65)));
+                        }
                         let a = at + offset;
-                        p.circle(a, 25. * s, if held { DOWN } else { C::from_rgb(35, 50, 70) }, Stroke::new(s, ring));
-                        p.circle_stroke(a, 18. * s, edge(INK));
+                        if classic {
+                            p.circle_filled(a + vec2(0., 3. * s), 27. * s, C::BLACK);
+                            p.circle(a, 26. * s, if held { DOWN } else { key }, edge(ring));
+                            p.circle_stroke(a, 20. * s, edge(ink));
+                        } else {
+                            p.circle(
+                                a,
+                                25. * s,
+                                if held { DOWN } else { C::from_rgb(35, 50, 70) },
+                                Stroke::new(s, ring),
+                            );
+                            p.circle_stroke(a, 18. * s, edge(ink));
+                        }
                         for x in -1..=1 {
                             for y in -1..=1 {
-                                p.circle_filled(a + vec2(x as f32, y as f32) * 6. * s, 1.6 * s, ring);
+                                p.circle_filled(
+                                    a + vec2(x as f32, y as f32) * 6. * s,
+                                    if classic { 1.2 } else { 1.6 } * s,
+                                    ring,
+                                );
                             }
                         }
                     }
                     KEYBOARD => {
                         let lit = self.contacts.values().any(|v| matches!(v, Touch::Keyboard));
-                        p.circle(at, 15.5 * s, if lit { DOWN } else { INK }, Stroke::new(s, ICE));
+                        p.circle(at, 15.5 * s, if lit { DOWN } else { ink }, Stroke::new(s, ICE));
                         p.rect_stroke(
                             Rect::from_center_size(at, vec2(20., 13.) * s),
                             2. * s,
@@ -252,9 +322,22 @@ impl Overlay {
                         let b = BUTTONS[i - 4];
                         let pressed = active(b);
                         let rect = Rect::from_center_size(at, if i <= 7 { vec2(76., 38.) } else { vec2(66., 33.) } * s);
-                        p.rect_filled(rect, 9. * s, if pressed { DOWN } else { KEY });
-                        p.rect_stroke(rect, 9. * s, edge(if pressed { ICE } else { RIM }), StrokeKind::Inside);
-                        p.text(at, Align2::CENTER_CENTER, GROUPS[i], FontId::new(14.5 * s, strong.clone()), WHITE);
+                        if classic {
+                            p.rect_filled(rect.translate(vec2(0., 2. * s)), 11. * s, ink);
+                            p.rect_filled(rect, 11. * s, if pressed { DOWN } else { key });
+                            p.rect_stroke(rect, 11. * s, edge(if pressed { ICE } else { rim }), StrokeKind::Inside);
+                            p.text(
+                                at,
+                                Align2::CENTER_CENTER,
+                                if i >= 10 { LABELS[b as usize].to_uppercase() } else { GROUPS[i].to_owned() },
+                                FontId::proportional(if i >= 10 { 11. } else { 16. } * s),
+                                WHITE,
+                            );
+                        } else {
+                            p.rect_filled(rect, 9. * s, if pressed { DOWN } else { key });
+                            p.rect_stroke(rect, 9. * s, edge(if pressed { ICE } else { rim }), StrokeKind::Inside);
+                            p.text(at, Align2::CENTER_CENTER, GROUPS[i], FontId::new(14.5 * s, strong.clone()), WHITE);
+                        }
                     }
                 }
             }
@@ -320,7 +403,7 @@ impl Overlay {
                 }
             }
             if !d.bindings.contains(&3) {
-                label(at(-102., 248.), "No Confirm button", 12., FACES[0]);
+                label(at(46., 29.), "No Confirm", 12., FACES[0]);
             }
         }
         let bars = self.bars();
@@ -402,6 +485,7 @@ impl Overlay {
                 Tab(page) => self.page == page,
                 Bind(n) => self.button.is_some_and(|i| self.layout().bindings[i as usize] == n),
                 All(value) => self.all == value,
+                Classic(on) => self.layout().classic == on,
                 Mode(hold) => self.layout().hold == hold,
                 Save | Edit | OpenMap => true,
                 _ => false,

@@ -15,6 +15,9 @@ its own switch. Hiding the drawer leaves active guidance running.
 
 - Drag the left stick to move and the right one to look around. L3 and R3 have separate buttons so you can press
   them with the sticks moving. Use the D-pad for selection. Cross confirms and Circle cancels.
+- In **Edit**, choose **Classic** for the original round D-pad and bolder buttons or **Modern** for the
+  lighter, separate keys. Preview either look before saving. Both use the same touch targets, assignments,
+  and layout. This choice is independent of the game's UI theme.
 - **Edit → Layout** opens a floating panel. Drag its title to reach controls underneath it. The editor
   shares the drawer's Neon colors in both Classic and Modern. Choose **All controls** to change size
   (60–160%) and opacity (20–100%) with sliders. Tap any control to adjust it alone. Whole-pad changes
