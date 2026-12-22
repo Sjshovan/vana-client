@@ -1038,7 +1038,7 @@ fn game_drawn(e: &Elem) -> bool {
 pub(in crate::client) fn modal(_w: &World) -> Option<&'static str> {
     #[cfg(target_os = "android")]
     if super::mobile_picker::open(_w) {
-        return Some("wayfinder");
+        return Some("navigator");
     }
     None
 }

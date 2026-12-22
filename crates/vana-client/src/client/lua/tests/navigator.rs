@@ -6,7 +6,7 @@ use mlua::Table;
 use std::path::Path;
 
 #[test]
-fn android_adds_wayfinder_disabled_and_keeps_player_choices() {
+fn android_adds_navigator_disabled_and_keeps_player_choices() {
     use super::super::{android_defaults_at, ensure_touch_controls, manifest, read_json};
     use std::fs;
     let root = std::env::temp_dir().join(format!("vana-gps-{}-{}", std::process::id(), getrandom::u64().unwrap()));
@@ -17,15 +17,15 @@ fn android_adds_wayfinder_disabled_and_keeps_player_choices() {
     let grants = data.join("grants.json");
     let prior = read_json(&grants);
     assert!(android_defaults_at(&mods, &data, &mut cfg));
-    let dir = mods.join("wayfinder");
+    let dir = mods.join("navigator");
     let m = manifest::read(&dir).unwrap();
     assert_eq!(m.name, "Navigator");
-    assert_eq!(m.id, "wayfinder");
+    assert_eq!(m.id, "navigator");
     assert_eq!(m.permissions, ["input.capture"]);
     assert!(cfg.mods.iter().any(|r| r.name == m.id && !r.enabled));
     let mut granted = read_json(&grants);
     assert_eq!(granted["touch-controls"], prior["touch-controls"]);
-    assert_eq!(granted["wayfinder"], serde_json::json!(["input.capture"]));
+    assert_eq!(granted["navigator"], serde_json::json!(["input.capture"]));
     let vm = repo_mod_vm(&dir);
     vm.lua.load(std::fs::read(dir.join("init.lua")).unwrap()).exec().unwrap();
     assert!(!dir.join("tests").exists());
@@ -33,7 +33,7 @@ fn android_adds_wayfinder_disabled_and_keeps_player_choices() {
     assert!(!android_defaults_at(&mods, &data, &mut cfg));
     assert!(cfg.mods.iter().any(|r| r.name == m.id && r.enabled));
     cfg.mods.iter_mut().find(|r| r.name == m.id).unwrap().enabled = false;
-    granted["wayfinder"] = serde_json::json!([]);
+    granted["navigator"] = serde_json::json!([]);
     fs::write(&grants, serde_json::to_vec(&granted).unwrap()).unwrap();
     assert!(!android_defaults_at(&mods, &data, &mut cfg));
     assert!(!cfg.mods.iter().any(|r| r.name == m.id && r.enabled));
@@ -43,7 +43,7 @@ fn android_adds_wayfinder_disabled_and_keeps_player_choices() {
 
 #[test]
 fn zone_links_match_the_clients_walking_exits() {
-    let vm = repo_mod_vm(&Path::new(env!("CARGO_MANIFEST_DIR")).join("assets/wayfinder"));
+    let vm = repo_mod_vm(&Path::new(env!("CARGO_MANIFEST_DIR")).join("assets/navigator"));
     let links = vm.lua.load("return require('links')").eval::<Table>().unwrap();
     let mut rows = Vec::new();
     for pair in links.pairs::<u16, Table>() {
@@ -114,7 +114,7 @@ fn check_crossing(from: u16, to: u16, token: &str, origin: Option<[f32; 2]>) {
     let scene = zone::load_scene(&keys, &index.read(zone::file_id(from.into())).unwrap()).unwrap();
     let ground = Ground::build(&scene);
     let exit = scene.regions.iter().find(|r| r.name.starts_with(token)).unwrap();
-    let vm = repo_mod_vm(&Path::new(env!("CARGO_MANIFEST_DIR")).join("assets/wayfinder"));
+    let vm = repo_mod_vm(&Path::new(env!("CARGO_MANIFEST_DIR")).join("assets/navigator"));
     let lua = &vm.lua;
     let game = lua.globals().get::<Table>("game").unwrap();
     let [x, y, z] = exit.pos;

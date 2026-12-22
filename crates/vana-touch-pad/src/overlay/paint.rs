@@ -468,9 +468,9 @@ impl Overlay {
             }
             let info = if !self.world {
                 Some(("In game", 116.))
-            } else if self.wayfinder.is_none() {
+            } else if self.navigator.is_none() {
                 Some(("Unavailable", 116.))
-            } else if self.wayfinder == Some(true) && !self.map_ready {
+            } else if self.navigator == Some(true) && !self.map_ready {
                 Some(("Not ready", 95.))
             } else {
                 None

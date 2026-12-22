@@ -4,7 +4,7 @@
 
 mod actions;
 #[cfg(any(target_os = "android", test))]
-mod android_wayfinder;
+mod android_navigator;
 mod api;
 pub(super) mod audio;
 #[cfg(any(target_os = "android", test))]
@@ -706,8 +706,8 @@ fn ensure_touch_controls(mods_root: &Path, data_root: &Path, cfg: &mut crate::co
 #[cfg(any(target_os = "android", test))]
 fn android_defaults_at(mods: &Path, data: &Path, cfg: &mut crate::config::Config) -> bool {
     let touch = ensure_touch_controls(mods, data, cfg);
-    let gps = android_wayfinder::ensure(mods, data, cfg).unwrap_or_else(|e| {
-        log::warn!("Wayfinder: installing the bundled mod: {e:#}");
+    let gps = android_navigator::ensure(mods, data, cfg).unwrap_or_else(|e| {
+        log::warn!("Navigator: installing the bundled mod: {e:#}");
         false
     });
     touch || gps
@@ -2507,7 +2507,7 @@ fn install_stubs(root: PathBuf) {
 #[cfg(test)]
 mod tests {
     use super::*;
-    mod wayfinder;
+    mod navigator;
 
     /// The catalogue mods and the separately packaged navigation mod.
     fn repo_mods() -> Vec<PathBuf> {
@@ -2518,7 +2518,7 @@ mod tests {
             .map(|e| e.path())
             .filter(|p| p.join("mod.toml").is_file())
             .collect();
-        dirs.push(root.with_file_name("wayfinder"));
+        dirs.push(root.with_file_name("navigator"));
         dirs.sort();
         dirs
     }

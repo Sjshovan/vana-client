@@ -118,7 +118,7 @@ Unset it for standard builds. Keep generated packs local. Data sources retain th
 
 ## Scope and tests
 
-The [zone graph](../crates/vana-client/assets/wayfinder/links.lua) contains the directed crossings from
+The [zone graph](../crates/vana-client/assets/navigator/links.lua) contains the directed crossings from
 [Vana's zone table](../crates/vana-client/data/zonelines.txt), excluding links back to the same zone.
 That table is based on LandSandBoat. A shortest list of zone transitions is provisional beyond the loaded
 zone. Server differences, unlock requirements, switches, ferries, lifts, teleportation and scripted transfers
@@ -151,19 +151,19 @@ to retry. A map tap uses the available floor near the player's height. Save a na
 the destination to record an exact floor.
 
 Other mods can set a verified objective with
-`mods.call("wayfinder", "destination", {zone=zone_id, x=x, z=z, y=y, map=page, label=step_name})`.
+`mods.call("navigator", "destination", {zone=zone_id, x=x, z=z, y=y, map=page, label=step_name})`.
 Use Vana entity coordinates, with Y increasing down. Only zone, X and Z are required. The call returns whether
 Navigator accepted the destination. It does not establish that the objective exists or that a path is available.
 This call immediately changes the destination. The built-in journal browser previews a target before starting guidance.
 
-The source lives in [assets/wayfinder](../crates/vana-client/assets/wayfinder). Package the folder as
-`wayfinder/` with `mod.toml`, its top-level Lua files, `panel.png`, `accent.png`, `map.png` and
+The source lives in [assets/navigator](../crates/vana-client/assets/navigator). Package the folder as
+`navigator/` with `mod.toml`, its top-level Lua files, `panel.png`, `accent.png`, `map.png` and
 `lucide-license.txt`. Keep `tests/` in the checkout. Clients without the shared drawer use the
 standalone map button.
-For regression checks set `VANA_MOD_TEST=wayfinder` and run
-`cargo test -p vana-client --lib -- mod_tests wayfinder repo_mods_load repo_commands_declared repo_commands_unique`.
+For regression checks set `VANA_MOD_TEST=navigator` and run
+`cargo test -p vana-client --lib -- mod_tests navigator repo_mods_load repo_commands_declared repo_commands_unique`.
 With a configured English installation, run
-`cargo test -p vana-client --release --lib -- --ignored wayfinder --test-threads=1 --nocapture`
+`cargo test -p vana-client --release --lib -- --ignored navigator --test-threads=1 --nocapture`
 for region matching and offline crossings. These include two separate legs from Tahrongi Canyon
 through East Sarutabaruta to Windurst Woods. The test replays the steps against walking collision
 and checks the arrow, the first trail segment and the exit trigger without connecting to a server.

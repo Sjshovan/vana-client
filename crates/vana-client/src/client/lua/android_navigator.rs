@@ -4,21 +4,21 @@ use crate::modpack;
 use anyhow::Result;
 use std::{collections::BTreeMap, fs, path::Path};
 
-const ID: &str = "wayfinder";
+const ID: &str = "navigator";
 const RECEIPT: &str = ".vana-bundle";
 const FILES: &[(&str, &[u8])] = &[
-    ("mod.toml", include_bytes!("../../../assets/wayfinder/mod.toml")),
-    ("init.lua", include_bytes!("../../../assets/wayfinder/init.lua")),
-    ("guide.lua", include_bytes!("../../../assets/wayfinder/guide.lua")),
-    ("links.lua", include_bytes!("../../../assets/wayfinder/links.lua")),
-    ("panel.lua", include_bytes!("../../../assets/wayfinder/panel.lua")),
-    ("pointer.lua", include_bytes!("../../../assets/wayfinder/pointer.lua")),
-    ("routes.lua", include_bytes!("../../../assets/wayfinder/routes.lua")),
-    ("walk.lua", include_bytes!("../../../assets/wayfinder/walk.lua")),
-    ("map.png", include_bytes!("../../../assets/wayfinder/map.png")),
-    ("accent.png", include_bytes!("../../../assets/wayfinder/accent.png")),
-    ("panel.png", include_bytes!("../../../assets/wayfinder/panel.png")),
-    ("lucide-license.txt", include_bytes!("../../../assets/wayfinder/lucide-license.txt")),
+    ("mod.toml", include_bytes!("../../../assets/navigator/mod.toml")),
+    ("init.lua", include_bytes!("../../../assets/navigator/init.lua")),
+    ("guide.lua", include_bytes!("../../../assets/navigator/guide.lua")),
+    ("links.lua", include_bytes!("../../../assets/navigator/links.lua")),
+    ("panel.lua", include_bytes!("../../../assets/navigator/panel.lua")),
+    ("pointer.lua", include_bytes!("../../../assets/navigator/pointer.lua")),
+    ("routes.lua", include_bytes!("../../../assets/navigator/routes.lua")),
+    ("walk.lua", include_bytes!("../../../assets/navigator/walk.lua")),
+    ("map.png", include_bytes!("../../../assets/navigator/map.png")),
+    ("accent.png", include_bytes!("../../../assets/navigator/accent.png")),
+    ("panel.png", include_bytes!("../../../assets/navigator/panel.png")),
+    ("lucide-license.txt", include_bytes!("../../../assets/navigator/lucide-license.txt")),
 ];
 
 /// Use Vana's scoped switch. A missing job must never change the account-wide default.
@@ -27,7 +27,73 @@ pub(super) fn switch(mods: &mut [ModRef], character: &str, job: Option<&str>, on
 }
 
 pub(super) fn ensure(mods: &Path, data: &Path, cfg: &mut Config) -> Result<bool> {
-    install(mods, data, cfg, FILES)
+    let migrated = migrate_bundle(mods, data, cfg)?;
+    Ok(install(mods, data, cfg, FILES)? || migrated)
+}
+
+// The Android bundle has always shipped the same crossing table. Identify the previous
+// package by its receipt so a renamed user mod or a local edit never gets overwritten.
+fn migrate_bundle(mods: &Path, data: &Path, cfg: &mut Config) -> Result<bool> {
+    if cfg.mods.iter().any(|m| m.name == ID) || mods.join(ID).try_exists()? {
+        return Ok(false);
+    }
+    let links = include_str!("../../../assets/navigator/links.lua").replace("\r\n", "\n");
+    let tables = [checksum(links.as_bytes()), checksum(links.replace('\n', "\r\n").as_bytes())];
+    for entry in &mut cfg.mods {
+        let old = &entry.name;
+        if Path::new(old).file_name().and_then(|p| p.to_str()) != Some(old.as_str()) {
+            continue;
+        }
+        let src = mods.join(old);
+        if src.is_symlink() || !src.join(RECEIPT).is_file() {
+            continue;
+        }
+        let receipt = fs::read(src.join(RECEIPT))?;
+        let Ok(files) = serde_json::from_slice::<BTreeMap<String, String>>(&receipt) else { continue };
+        if !files.get("links.lua").is_some_and(|hash| tables.contains(hash))
+            || !files.contains_key("pointer.lua")
+            || !files.contains_key("walk.lua")
+            || !unchanged(&src, &receipt)?
+        {
+            continue;
+        }
+
+        let saved = data.join(old);
+        let dest = data.join(ID);
+        anyhow::ensure!(!saved.is_symlink() && !dest.try_exists()?, "Navigator storage already exists or is linked");
+        let path = data.join("grants.json");
+        let mut grants: serde_json::Map<String, serde_json::Value> = match fs::read(&path) {
+            Ok(bytes) => serde_json::from_slice(&bytes)?,
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => Default::default(),
+            Err(e) => return Err(e.into()),
+        };
+        let prior = grants.remove(old).unwrap_or_else(|| serde_json::json!([]));
+        grants.entry(ID).or_insert(prior);
+        fs::create_dir_all(data)?;
+        let tmp = data.join("grants.navigator.tmp");
+        fs::write(&tmp, serde_json::to_vec_pretty(&grants)?)?;
+        let has_storage = saved.try_exists()?;
+        if has_storage {
+            fs::rename(&saved, &dest)?;
+        }
+        let renamed = mods.join(ID);
+        if let Err(e) = fs::rename(&src, &renamed) {
+            if has_storage {
+                fs::rename(&dest, &saved)?;
+            }
+            return Err(e.into());
+        }
+        if let Err(e) = fs::rename(&tmp, &path) {
+            fs::rename(&renamed, &src)?;
+            if has_storage {
+                fs::rename(&dest, &saved)?;
+            }
+            return Err(e.into());
+        }
+        entry.name = ID.into();
+        return Ok(true);
+    }
+    Ok(false)
 }
 
 fn checksum(bytes: &[u8]) -> String {
@@ -95,7 +161,7 @@ fn install(mods: &Path, data: &Path, cfg: &mut Config, files: &[(&str, &[u8])]) 
     if !grants.contains_key(ID) {
         grants.insert(ID.to_owned(), serde_json::json!(["input.capture"]));
         fs::create_dir_all(data)?;
-        let tmp = data.join("grants.wayfinder.tmp");
+        let tmp = data.join("grants.navigator.tmp");
         fs::write(&tmp, serde_json::to_vec_pretty(&grants)?)?;
         fs::rename(tmp, path)?;
     }
@@ -108,8 +174,35 @@ mod tests {
     use super::*;
 
     #[test]
+    fn upgrade_preserves_scoped_switch_pins_and_revocations() -> Result<()> {
+        let root = std::env::temp_dir().join(format!("vana-nav-upgrade-{}", getrandom::u64().unwrap()));
+        let mods = root.join("mods");
+        let data = root.join("mod-data");
+        let mut cfg = Config::default();
+        assert!(ensure(&mods, &data, &mut cfg)?);
+        let former = "previous-navigation";
+        fs::rename(mods.join(ID), mods.join(former))?;
+        fs::create_dir_all(data.join(former))?;
+        fs::write(data.join(former).join("A.json"), br#"{"pins":[{"zone":241}]}"#)?;
+        cfg.mods[0].name = former.into();
+        cfg.mods[0].set_scope(Some("A"), Some("WAR"), true, true);
+        assert!(cfg.mods[0].switch(Some("A"), Some("WAR"), true));
+        fs::write(data.join("grants.json"), br#"{"previous-navigation":[], "other":["input.capture"]}"#)?;
+        assert!(ensure(&mods, &data, &mut cfg)?);
+        assert_eq!(cfg.mods.len(), 1);
+        assert_eq!(cfg.mods[0].name, ID);
+        assert_eq!(cfg.mods[0].active(Some("A"), Some("WAR")), Some(true));
+        assert_eq!(fs::read(data.join(ID).join("A.json"))?, br#"{"pins":[{"zone":241}]}"#);
+        let grants: serde_json::Value = serde_json::from_slice(&fs::read(data.join("grants.json"))?)?;
+        assert_eq!(grants, serde_json::json!({"navigator":[], "other":["input.capture"]}));
+        assert!(!ensure(&mods, &data, &mut cfg)?);
+        fs::remove_dir_all(root)?;
+        Ok(())
+    }
+
+    #[test]
     fn drawer_switch_obeys_character_and_job_scope() {
-        let mut mods = [ModRef::new("wayfinder", false), ModRef::new("other", true)];
+        let mut mods = [ModRef::new("navigator", false), ModRef::new("other", true)];
         mods[0].set_scope(Some("A"), Some("WAR"), true, true);
         assert!(!switch(&mut mods, "A", None, true));
         assert!(switch(&mut mods, "A", Some("WAR"), true));
@@ -126,15 +219,15 @@ mod tests {
         let data = root.join("mod-data");
         let dir = mods.join(ID);
         let mut cfg = Config::default();
-        let old: [(&str, &[u8]); 2] = [("mod.toml", b"name = 'Wayfinder'"), ("init.lua", b"-- original")];
+        let old: [(&str, &[u8]); 2] = [("mod.toml", b"name = 'Navigator'"), ("init.lua", b"-- original")];
         assert!(install(&mods, &data, &mut cfg, &old)?);
         cfg.mods[0].enabled = false;
-        fs::write(data.join("grants.json"), r#"{"wayfinder":[]}"#)?;
+        fs::write(data.join("grants.json"), r#"{"navigator":[]}"#)?;
         assert!(!ensure(&mods, &data, &mut cfg)?);
         assert!(dir.join("routes.lua").is_file());
-        assert_eq!(fs::read(dir.join("map.png"))?, include_bytes!("../../../assets/wayfinder/map.png"));
+        assert_eq!(fs::read(dir.join("map.png"))?, include_bytes!("../../../assets/navigator/map.png"));
         assert!(!cfg.mods[0].enabled);
-        assert_eq!(fs::read_to_string(data.join("grants.json"))?, r#"{"wayfinder":[]}"#);
+        assert_eq!(fs::read_to_string(data.join("grants.json"))?, r#"{"navigator":[]}"#);
         fs::write(dir.join("init.lua"), "-- edited")?;
         assert!(!install(&mods, &data, &mut cfg, &old)?);
         assert_eq!(fs::read_to_string(dir.join("init.lua"))?, "-- edited");

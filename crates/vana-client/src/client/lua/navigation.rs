@@ -88,7 +88,7 @@ impl Pending {
         let cancel = Arc::new(AtomicBool::new(false));
         let stop = cancel.clone();
         std::thread::Builder::new()
-            .name("wayfinder".into())
+            .name("navigator".into())
             .spawn(move || {
                 let _ = send.send(plan(&ground, start, goals, rejoin, &stop));
             })

@@ -754,7 +754,7 @@ mod tests {
         assert_eq!(info.details(), "By Ada, Ben\n\nExample mod");
         let anonymous: LuaInfo = toml::from_str("description = 'Local mod'").unwrap();
         assert_eq!(anonymous.details(), "Local mod");
-        let nav: LuaInfo = toml::from_str(include_str!("../assets/wayfinder/mod.toml")).unwrap();
+        let nav: LuaInfo = toml::from_str(include_str!("../assets/navigator/mod.toml")).unwrap();
         assert!(nav.details().starts_with("By LoTekkie (Sjshovan)"));
         assert!(nav.details().contains("//gps"));
         assert_eq!(LuaInfo { bundled: true, ..nav }.byline().unwrap(), "By LoTekkie (Sjshovan) · Bundled");

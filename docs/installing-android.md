@@ -80,7 +80,7 @@ The round keyboard button starts between Select and Start. Move or resize it sep
 
 ### Built-in GPS
 
-[Wayfinder](wayfinder.md) is off by default. To use it, turn it on in **Settings → Mods → Wayfinder**
+[Navigator](navigator.md) is off by default. To use it, turn it on in **Settings → Mods → Navigator**
 and tap **GPS** in the field. Tap the map and choose **Set destination**, or use **Find a zone** to browse
 regions, type or speak. Follow the trail on foot.
 

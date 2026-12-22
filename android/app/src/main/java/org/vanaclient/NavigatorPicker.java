@@ -34,7 +34,7 @@ import java.util.Map;
 import java.util.TreeMap;
 
 /** Destination browser, shared by Classic and Modern. The game owns the area names and ranking. */
-final class WayfinderPicker extends Dialog {
+final class NavigatorPicker extends Dialog {
     private static final int INK = 0xff0c1824, FIELD = 0xff193040, AQUA = 0xff5ee3d0;
     private static final int TEXT = 0xffe6f2f8, MUTED = 0xffa0bbcb, GOLD = 0xffffcc70;
     private static final String LOCAL = "Nearby", ALL = "All zones";
@@ -87,7 +87,7 @@ final class WayfinderPicker extends Dialog {
         }
     }
 
-    WayfinderPicker(VanaClientNativeActivity activity, long request, String payload) throws JSONException {
+    NavigatorPicker(VanaClientNativeActivity activity, long request, String payload) throws JSONException {
         super(activity, android.R.style.Theme_Material_NoActionBar);
         owner = activity;
         id = request;

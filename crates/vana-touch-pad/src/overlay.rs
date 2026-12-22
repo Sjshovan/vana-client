@@ -257,7 +257,7 @@ pub struct Overlay {
     lobby_field: bool,
     lobby_keyboard: bool,
     expanded: bool,
-    wayfinder: Option<bool>,
+    navigator: Option<bool>,
     map_ready: bool,
     tool_request: Option<ToolRequest>,
     contacts: BTreeMap<u64, Touch>,
@@ -307,7 +307,7 @@ impl Overlay {
             lobby_field: false,
             lobby_keyboard: false,
             expanded: false,
-            wayfinder: None,
+            navigator: None,
             map_ready: false,
             tool_request: None,
             contacts: BTreeMap::new(),
@@ -372,7 +372,7 @@ impl Overlay {
                 self.mini_frame = None;
                 self.about = false;
                 self.tool_request = None;
-                self.wayfinder = None;
+                self.navigator = None;
                 self.map_ready = false;
                 self.lobby_field = false;
                 self.lobby_keyboard = false;
@@ -635,8 +635,8 @@ impl Overlay {
         match action {
             About => self.about = !self.about,
             Mini(a) => self.mini_action(a),
-            MapPower(on) => self.tool_request = Some(ToolRequest::WayfinderEnabled(on)),
-            OpenMap => self.tool_request = Some(ToolRequest::OpenWayfinder),
+            MapPower(on) => self.tool_request = Some(ToolRequest::NavigatorEnabled(on)),
+            OpenMap => self.tool_request = Some(ToolRequest::OpenNavigator),
             Clear => {
                 if self.world && self.chat {
                     self.request = Some(Request::Clear);

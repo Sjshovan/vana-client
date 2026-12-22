@@ -51,7 +51,7 @@ pub(in crate::client) fn panel(w: &World) -> Option<&Lua> {
         .vms
         .iter()
         .find(|vm| {
-            vm.manifest.id == "wayfinder"
+            vm.manifest.id == "navigator"
                 && vm.suspended.is_none()
                 && vm.st.borrow().granted.iter().any(|g| g == "input.capture")
         })
@@ -76,11 +76,11 @@ pub(in crate::client) fn tools(
     }
     let (name, job) = super::super::uiconf::at(w);
     let job = job.as_deref();
-    let state = mods.iter().find(|m| m.name == "wayfinder").and_then(|m| m.active(Some(&name), job));
+    let state = mods.iter().find(|m| m.name == "navigator").and_then(|m| m.active(Some(&name), job));
     let ready = panel(w).is_some_and(|lua| lua.app_data_ref::<Panel>().is_some_and(|p| p.available));
-    pad.wayfinder(state, ready);
+    pad.navigator(state, ready);
     match request? {
-        ToolRequest::OpenWayfinder => {
+        ToolRequest::OpenNavigator => {
             if state == Some(true)
                 && ready
                 && let Some(mut p) = panel(w)?.app_data_mut::<Panel>()
@@ -89,8 +89,8 @@ pub(in crate::client) fn tools(
             }
             None
         }
-        ToolRequest::WayfinderEnabled(on) => {
-            let switch = |list: &mut [crate::config::ModRef]| super::android_wayfinder::switch(list, &name, job, on);
+        ToolRequest::NavigatorEnabled(on) => {
+            let switch = |list: &mut [crate::config::ModRef]| super::android_navigator::switch(list, &name, job, on);
             if !switch(mods) {
                 return None;
             }
@@ -257,7 +257,7 @@ pub(super) fn install(lua: &Lua, nav: &Table) -> mlua::Result<()> {
                 let payload = env.new_string(request)?;
                 env.call_method(
                     activity,
-                    "showWayfinder",
+                    "showNavigator",
                     "(JLjava/lang/String;)V",
                     &[JValue::Long(id), JValue::Object(&payload)],
                 )?;
@@ -318,7 +318,7 @@ pub(super) fn install(lua: &Lua, nav: &Table) -> mlua::Result<()> {
 
 /// A zone file can contain monsters and event actors too. These matches never imply an exact position.
 #[unsafe(no_mangle)]
-pub extern "system" fn Java_org_vanaclient_WayfinderPicker_zoneNames(
+pub extern "system" fn Java_org_vanaclient_NavigatorPicker_zoneNames(
     mut env: jni::JNIEnv<'_>,
     _: JClass<'_>,
     id: i64,
@@ -348,7 +348,7 @@ pub extern "system" fn Java_org_vanaclient_WayfinderPicker_zoneNames(
 }
 
 #[unsafe(no_mangle)]
-pub extern "system" fn Java_org_vanaclient_WayfinderPicker_matches(
+pub extern "system" fn Java_org_vanaclient_NavigatorPicker_matches(
     mut env: jni::JNIEnv<'_>,
     _: JClass<'_>,
     id: i64,
@@ -367,7 +367,7 @@ pub extern "system" fn Java_org_vanaclient_WayfinderPicker_matches(
 }
 
 #[unsafe(no_mangle)]
-pub extern "system" fn Java_org_vanaclient_WayfinderPicker_complete(
+pub extern "system" fn Java_org_vanaclient_NavigatorPicker_complete(
     mut env: jni::JNIEnv<'_>,
     _: JClass<'_>,
     id: i64,

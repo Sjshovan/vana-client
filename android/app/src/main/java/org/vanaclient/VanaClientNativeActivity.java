@@ -46,31 +46,31 @@ public class VanaClientNativeActivity extends NativeActivity {
     // The system recogniser owns audio capture. Only the final transcript crosses JNI.
     private static final int SPEECH_REQUEST = 702;
     private static final int PLACE_REQUEST = 703;
-    private WayfinderPicker picker, speaking;
+    private NavigatorPicker picker, speaking;
 
-    public void showWayfinder(long id, String json) {
+    public void showNavigator(long id, String json) {
         runOnUiThread(() -> {
             if (isDestroyed() || isFinishing() || picker != null) {
-                WayfinderPicker.complete(id, -1, "");
+                NavigatorPicker.complete(id, -1, "");
                 return;
             }
             try {
-                picker = new WayfinderPicker(this, id, json);
+                picker = new NavigatorPicker(this, id, json);
                 picker.showOrPreview();
             } catch (org.json.JSONException | WindowManager.BadTokenException e) {
                 picker = null;
-                WayfinderPicker.complete(id, -1, "");
+                NavigatorPicker.complete(id, -1, "");
             }
         });
     }
 
-    void pickerClosed(WayfinderPicker dialog) {
+    void pickerClosed(NavigatorPicker dialog) {
         if (picker == dialog) picker = null;
         if (speaking == dialog) speaking = null;
         applyImmersiveUi();
     }
 
-    void speakDestination(WayfinderPicker dialog) {
+    void speakDestination(NavigatorPicker dialog) {
         if (speaking != null || speechId != 0 || dialog != picker) return;
         speaking = dialog;
         Intent intent = new Intent(RecognizerIntent.ACTION_RECOGNIZE_SPEECH);
@@ -111,7 +111,7 @@ public class VanaClientNativeActivity extends NativeActivity {
     protected void onActivityResult(int request, int result, Intent data) {
         super.onActivityResult(request, result, data);
         if (request == PLACE_REQUEST) {
-            WayfinderPicker target = speaking;
+            NavigatorPicker target = speaking;
             speaking = null;
             ArrayList<String> names = result == RESULT_OK && data != null
                     ? data.getStringArrayListExtra(RecognizerIntent.EXTRA_RESULTS) : null;

@@ -19,7 +19,7 @@ play on a phone without a controller or keyboard.
 
 | Speech-to-text | Navigator GPS · Experimental, off by default |
 |---|---|
-| [![In-game keyboard with the Speak button above the keys](docs/screenshots/android/speech-keyboard.png)](docs/screenshots/android/speech-keyboard.png) | [![Route to Tahrongi Canyon with a turquoise trail, direction arrow and 470 yalms remaining](docs/screenshots/android/wayfinder-route.png)](docs/screenshots/android/wayfinder-route.png) |
+| [![In-game keyboard with the Speak button above the keys](docs/screenshots/android/speech-keyboard.png)](docs/screenshots/android/speech-keyboard.png) | [![Route to Tahrongi Canyon with a turquoise trail, direction arrow and 470 yalms remaining](docs/screenshots/android/navigator-route.png)](docs/screenshots/android/navigator-route.png) |
 
 ## What this fork adds
 
@@ -31,7 +31,7 @@ play on a phone without a controller or keyboard.
 - **[Speech-to-text](docs/gamepad.md#keyboard-and-dictation-on-android)** turns “party hello” into
   `/party hello` and “emote wave” into `/wave`. Vana uses the game's commands and zone names to correct
   some recognition errors. Review the draft before pressing Enter to send it.
-- **[Navigator GPS](docs/wayfinder.md)** is experimental and **off by default**. It shows directions to a
+- **[Navigator GPS](docs/navigator.md)** is experimental and **off by default**. It shows directions to a
   pin or another zone while you control your character. Check your server's rules before enabling it
   in the drawer or under **Settings → Mods → Navigator**.
 

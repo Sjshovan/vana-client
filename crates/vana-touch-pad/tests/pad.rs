@@ -36,7 +36,7 @@ fn classic_buttons_preview_save_and_cancel_keep_the_same_inputs() {
 #[test]
 fn mini_map_edits_survive_reload_and_do_not_toggle_other_tools() {
     let mut pad = screen();
-    pad.wayfinder(Some(false), false);
+    pad.navigator(Some(false), false);
     tap(&mut pad, 20., 328.);
     tap(&mut pad, 328., 349.);
     assert!(pad.take_changed() && !pad.drawer_open());
@@ -118,12 +118,12 @@ fn old_settings_and_pad_reset_keep_map_independent() {
 fn shared_drawer_keeps_switches_independent_and_opens_only_a_live_map() {
     use vana_touch_pad::ToolRequest::*;
     let mut pad = screen();
-    pad.wayfinder(Some(false), false);
+    pad.navigator(Some(false), false);
     tap(&mut pad, 20., 328.);
     tap(&mut pad, 210., 328.);
-    assert_eq!(pad.take_tool_request(), Some(WayfinderEnabled(true)));
+    assert_eq!(pad.take_tool_request(), Some(NavigatorEnabled(true)));
     assert!(pad.settings().enabled && !pad.take_changed());
-    pad.wayfinder(Some(true), false);
+    pad.navigator(Some(true), false);
     tap(&mut pad, 20., 328.);
     tap(&mut pad, 210., 307.);
     assert!(pad.drawer_open());
@@ -132,17 +132,17 @@ fn shared_drawer_keeps_switches_independent_and_opens_only_a_live_map() {
     assert_eq!(sample.buttons, 0);
     assert_eq!(sample.sticks, [[0.; 2]; 2]);
     tap(&mut pad, 20., 328.);
-    pad.wayfinder(Some(true), true);
+    pad.navigator(Some(true), true);
     tap(&mut pad, 20., 328.);
     tap(&mut pad, 96., 349.);
     assert!(!pad.settings().enabled);
     tap(&mut pad, 20., 328.);
     tap(&mut pad, 210., 307.);
-    assert_eq!(pad.take_tool_request(), Some(OpenWayfinder));
+    assert_eq!(pad.take_tool_request(), Some(OpenNavigator));
     assert_eq!(pad.take_tool_request(), None);
     tap(&mut pad, 20., 328.);
     tap(&mut pad, 210., 349.);
-    assert_eq!(pad.take_tool_request(), Some(WayfinderEnabled(false)));
+    assert_eq!(pad.take_tool_request(), Some(NavigatorEnabled(false)));
     assert!(!pad.settings().enabled);
     pad.viewport([800, 400], false);
     tap(&mut pad, 20., 328.);

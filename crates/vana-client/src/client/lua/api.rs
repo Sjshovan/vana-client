@@ -250,7 +250,7 @@ pub(super) fn install(
     me.set("api", super::manifest::API)?;
     me.set("path", vm.dir.to_string_lossy().as_ref())?;
     g.set("mod", me)?;
-    if m.id == "wayfinder" {
+    if m.id == "navigator" {
         super::navigation::install(lua)?;
     }
 

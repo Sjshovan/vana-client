@@ -18531,7 +18531,7 @@ impl App {
                 }
                 #[cfg(target_os = "android")]
                 if let Some(on) = lua::mobile_picker::tools(world, &mut self.cfg.mods, &mut self.touch_pad) {
-                    changes.push(("wayfinder".into(), lua::ENABLED.into(), on.into()));
+                    changes.push(("navigator".into(), lua::ENABLED.into(), on.into()));
                     save = true;
                 }
                 if !changes.is_empty() {

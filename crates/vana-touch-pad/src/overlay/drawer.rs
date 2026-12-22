@@ -3,8 +3,8 @@ use super::*;
 /// The host owns mod configuration and loading. The drawer only reports explicit choices.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum ToolRequest {
-    WayfinderEnabled(bool),
-    OpenWayfinder,
+    NavigatorEnabled(bool),
+    OpenNavigator,
 }
 
 impl Overlay {
@@ -12,8 +12,8 @@ impl Overlay {
         self.expanded
     }
 
-    pub fn wayfinder(&mut self, enabled: Option<bool>, ready: bool) {
-        self.wayfinder = enabled;
+    pub fn navigator(&mut self, enabled: Option<bool>, ready: bool) {
+        self.navigator = enabled;
         self.map_ready = ready;
     }
 
@@ -110,7 +110,7 @@ impl Overlay {
             bars.push(button(58., 116., Power, "Enable"));
         }
         if self.world
-            && let Some(on) = self.wayfinder
+            && let Some(on) = self.navigator
         {
             if on && self.map_ready {
                 bars.push(button(166., 95., OpenMap, "Open"));
