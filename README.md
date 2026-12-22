@@ -29,8 +29,6 @@ play on a phone without a controller or keyboard.
 - **[Speech-to-text](docs/gamepad.md#keyboard-and-dictation-on-android)** turns “party hello” into
   `/party hello` and “emote wave” into `/wave`. Vana uses the game's commands and zone names to correct
   some recognition errors. Review the draft before pressing Enter to send it.
-- **[Command compatibility](docs/modlog/2026-12-21-command-layout.md)** fixes `/heal`, `/yes`, `/no` and
-  `/wave` for older installations with the affected command IDs.
 - **[Wayfinder GPS](docs/wayfinder.md)** is experimental and **off by default**. It shows directions to a
   pin or another zone while you control your character. Check your server's rules before enabling it
   under **Settings → Mods → Wayfinder**.
@@ -60,8 +58,10 @@ or [build the ARM64 APK](android/README.md#building). You’ll need a Vulkan-cap
 your own FINAL FANTASY XI game files. The APK contains no game data.
 
 Follow the [Android setup guide](docs/installing-android.md#2-grant-all-files-access) to grant storage access.
-If you already have the files, choose **Existing install** and select the folder that contains
-`FINAL FANTASY XI`. You can also use this option if the built-in installer fails to unpack the archives.
+If you already have an installation updated for your server, choose **Existing install** and select the
+folder that contains `FINAL FANTASY XI`. You can also use this option if the built-in installer fails to
+unpack the archives. Avoid using the unpatched 2019 installer files directly. Their command IDs can
+cause a typed command or macro to run a different action.
 
 ## Acknowledgements
 
@@ -69,7 +69,7 @@ If you already have the files, choose **Existing install** and select the folder
 - **[Arusiasotto](https://github.com/arusiasotto)** brought Vana Client to Android and developed the
   [Android port](https://github.com/arusiasotto/vana-client) this fork builds on.
 - **[Sjshovan](https://github.com/Sjshovan)** maintains this fork, including the PS2-style controller overlay,
-  speech-to-text, command compatibility fixes and Wayfinder GPS.
+  speech-to-text, per-server game folders and Wayfinder GPS.
 
 ## About the original client
 

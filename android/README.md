@@ -6,13 +6,13 @@ The APK does **not** ship FINAL FANTASY XI game data. Square Enix’s install is
 
 `game_dir` is the folder that **contains** `FINAL FANTASY XI` (the same as a Windows install’s `PlayOnline\SquareEnix` or similar). Inside that folder the client looks for `FINAL FANTASY XI/VTABLE.DAT` and the rest of the retail files.
 
-The first start has two steps:
+On first launch, follow these two steps.
 
-1. **All files access**: *Open settings* and allow vana-client. The game files and installer volumes are read as plain paths on shared storage, so nothing loads without it.
-2. **Game files**, from one of:
-   - **Square Enix**: opens PlayOnline's download page. Download all five US volumes (`FFXIFullSetup_US.part1.exe`, `part2.rar` … `part5.rar`) into one folder under **Download**.
-   - **Local installer**: browse **Download** (or the folder where the browser saved the five parts). Volumes are staged into `Install to/.download`, validated, then unpacked. When the install finishes, you choose whether to **delete** those staged files (~7 GB) or **keep** them (nothing is removed without your tap).
-   - **Existing install**: pick a folder holding `FINAL FANTASY XI/VTABLE.DAT` (or a folder above it).
+1. Under **All files access**, tap **Open settings** and allow vana-client to access the game files on shared storage.
+2. Choose the game files to use by default.
+   - **Download Square Enix files** downloads, unpacks and patches the game before setup finishes.
+   - For a [server installation](../docs/android-server-installs.md), choose **HorizonXI install / update** or **Server profile…** and use a separate folder. The server installer checks the IDs for `/heal`, `/yes`, `/no` and `/wave` in the installed DLL. Other commands can still differ.
+   - **Existing install** lets you select the folder containing `FINAL FANTASY XI`. This option skips the command check. Use files updated for your server. The unpatched 2019 files can trigger unintended actions.
 
 **Config → Game data** on the title screen changes the folder later. Config, mods, logs and caches stay in app storage.
 
@@ -80,7 +80,9 @@ A **push** to `android` or a **pull request** only uploads a workflow artifact; 
 
 ## In-app updates
 
-On the title screen, **Update** checks `arusiasotto/vana-client` for the newest `android-v*` release with `vana-client-android-aarch64.apk`, downloads it, and opens the system installer. Game-file patches still come from the PlayOnline patch server. Override the repo with `VANA_RELEASE_REPO` for test builds.
+On the title screen, **Update** offers newer APKs from [Sjshovan/vana-client](https://github.com/Sjshovan/vana-client/releases), including prereleases. Choose the client update to download `vana-client-android-aarch64.apk` and confirm installation in Android. The updater looks for `android-v*` release tags. Set `VANA_RELEASE_REPO` to override the repository for testing.
+
+Game files and mods update separately. Use **Update** for the default Square Enix installation, the matching server installer for a managed game folder, and **Settings → Mods** for [catalogue mods](../catalogue/README.md).
 
 ## Upstream rebases & optional experimental UI
 
