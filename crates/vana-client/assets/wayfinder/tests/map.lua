@@ -71,6 +71,8 @@ tap("modeTrail")
 tap("start")
 for _=1,10 do frame() end
 assert(shapes.trail1 and not shapes.arrow1 and storage.character.guidance=="trail")
+assert(ui.turnCard and ui.maneuver.text=="Continue" and ui.ahead.text=="10 yalms to pin",
+  "a straight leg still needs a draggable guidance card")
 tap("gps")
 assert(ui.route1 and not ui.start, "reopen the active route in trail mode without Directions")
 assert(ui.accent and ui.accent.path=="accent.png","use the cyan and violet accent on the map")
@@ -128,6 +130,7 @@ frame()
 tap("keep")
 frame()
 assert(not ui.arrival and storage.character.destination)
+assert(ui.turnCard and ui.stops,"keeping the pin restores guidance near the destination")
 me.pos.x=3
 frame()
 me.pos.x=dest.x
@@ -214,6 +217,7 @@ tap("start")
 assert(searches==1 and storage.character.destination.zone==241)
 assert(shapes.arrow1 and not shapes.trail1)
 assert(ui.route and ui["end"] and ui.stops)
+assert(ui.turnCard and ui.ahead.text=="15 yalms to exit" and clicks.turnCard)
 local request=true
 nav.drawer=function(available)
   local open=request

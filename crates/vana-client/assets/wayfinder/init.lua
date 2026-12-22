@@ -271,7 +271,7 @@ events.on("frame",function(dt)
     panel.show(me,s,u,state,app,arrive)
     screen_key=key
   end
-  if state or near or not pin then return end
+  if state or arrive or not pin then return end
   guide=guide or Guide.new(pin)
   elapsed=elapsed+dt
   local moved=not sampled or walk.distance(me.pos,sampled)>0.08 or math.abs(me.pos.y-sampled.y)>0.1

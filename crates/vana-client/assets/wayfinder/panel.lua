@@ -224,17 +224,35 @@ function M.guidance(screen,u,view,mode,x,y,label,line)
   local width=math.min(390,34+9*(utf8.len(line) or #line))
   box("distanceCard",x/u-width/2,y/u,width,36,{7,20,38,236},9,9)
   text("distance",x/u,y/u+7,short(line,38),18,pale,false,"center")
+  -- Keep the drag target alive between manoeuvres, including on a straight final leg.
+  local tx,ty=position(screen,u,"turnCard",224,84)
+  box("turnCard",tx,ty,224,84,{17,48,78,250},10,16,teal)
   local turn=view.next_turn
-  if turn and view.distance then
-    local ahead=math.max(0,math.ceil(view.distance-turn.remaining))
-    local left,top=position(screen,u,"turnCard",224,84)
-    box("turnCard",left,top,224,84,{17,48,78,250},10,16,teal)
-    turn_icon(stroke,"turnMark",left+34,top+42,turn.label=="Turn left",pale)
-    text("maneuver",left+62,top+14,turn.label,22,pale,true)
-    text("ahead",left+62,top+47,ahead.." yalms ahead",16,{180,226,223,255})
+  if view.distance then
+    hud.remove("turnStatus")
+    local ahead=math.max(0,math.ceil(view.distance-(turn and turn.remaining or 0)))
+    local suffix=turn and " ahead" or view.zones and view.zones[2] and " to exit" or " to pin"
+    local icon_x,icon_y=tx+34,ty+42
+    if turn and turn.label~="Turn around" then
+      turn_icon(stroke,"turnMark",icon_x,icon_y,turn.label=="Turn left",pale)
+    else
+      local direction=turn and -1 or 1
+      stroke("turnMarka",icon_x,icon_y+10*direction,0,-20*direction,2.2,pale)
+      stroke("turnMarkb",icon_x,icon_y-10*direction,7,7*direction,2.2,pale)
+      stroke("turnMarkc",icon_x,icon_y-10*direction,-7,7*direction,2.2,pale)
+      hud.remove("turnMarkd1")
+      hud.remove("turnMarkd2")
+    end
+    text("maneuver",tx+62,ty+14,turn and turn.label or "Continue",22,pale,true)
+    text("ahead",tx+62,ty+47,ahead..(ahead==1 and " yalm" or " yalms")..suffix,16,{180,226,223,255})
   else
-    for _,id in ipairs({"turnCard","maneuver","ahead","turnMarka1","turnMarka2","turnMarkb1","turnMarkb2",
-        "turnMarkc1","turnMarkc2","turnMarkd1","turnMarkd2"}) do hud.remove(id) end
+    hud.remove("maneuver")
+    for _,part in ipairs({"a","b","c","d"}) do
+      hud.remove("turnMark"..part.."1")
+      hud.remove("turnMark"..part.."2")
+    end
+    text("turnStatus",tx+16,ty+15,view.status or "Finding path",18,pale,true)
+    text("ahead",tx+16,ty+46,short(label,21),16,{180,226,223,255})
   end
   local title=mode=="arrow" and "Arrow" or mode=="trail" and "Trail" or "Both"
   local remaining=view.distance and (math.ceil(view.distance).." y this zone") or view.status or label

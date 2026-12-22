@@ -97,6 +97,7 @@ function M.clear()
   hud.remove("distance")
   hud.remove("stops")
   hud.remove("maneuver")
+  hud.remove("turnStatus")
 end
 
 function M.show(me,pin,view,name,screen,u,mode)

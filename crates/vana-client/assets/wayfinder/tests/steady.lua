@@ -56,6 +56,16 @@ hud.bubble,hud.rect,hud.tri=hud.text,hud.text,hud.text
 hud.remove=function(id) hud_items[id]=nil end
 pointer.show(me,pin,b,tostring,{width=800,height=400},1,"both")
 assert(hud_items.maneuver and hud_items.maneuver.text:find("Turn left"))
+local function paint(v)
+  pointer.show(me,pin,v,tostring,{width=800,height=400},1,"both")
+end
+paint({distance=20,point=b.point,next_turn={label="Turn right",remaining=15}})
+assert(hud_items.turnCard and hud_items.maneuver.text=="Turn right" and hud_items.ahead.text=="5 yalms ahead")
+paint({distance=15,point=b.point})
+assert(hud_items.turnCard and hud_items.maneuver.text=="Continue" and not hud_items.turnMarkd1,
+  "keep the card after the final turn and clear the old turn symbol")
+paint(b)
+assert(hud_items.maneuver.text=="Turn left" and hud_items.turnMarkd1)
 local old_line=hud_items.distance.text
 for i=1,12 do
   pointer.show(me,pin,{leg=path,zones=b.zones,first=1,status="Rejoining route"},tostring,{width=800,height=400},1,"both")
@@ -64,8 +74,10 @@ for i=1,12 do
 end
 pointer.show(me,pin,{leg=path,zones=b.zones,first=1,status="No safe return found"},tostring,{width=800,height=400},1,"both")
 assert(not tris.arrow1 and not tris.trail1 and not hud_items.maneuver,"drop stale directions when a repair fails")
+assert(hud_items.turnCard and hud_items.turnStatus and not hud_items.turnMarka1,
+  "failed repairs leave a status card without a stale arrow")
 pointer.clear()
-assert(not hud_items.maneuver)
+assert(not hud_items.maneuver and not hud_items.turnCard and not hud_items.turnStatus)
 local function show(mode)
   pointer.show(me,pin,fixed,tostring,{width=800,height=400},1,mode)
 end
