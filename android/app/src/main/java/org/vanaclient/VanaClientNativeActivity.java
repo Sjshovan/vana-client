@@ -45,6 +45,45 @@ public class VanaClientNativeActivity extends NativeActivity {
 
     // The system recogniser owns audio capture. Only the final transcript crosses JNI.
     private static final int SPEECH_REQUEST = 702;
+    private static final int PLACE_REQUEST = 703;
+    private WayfinderPicker picker, speaking;
+
+    public void showWayfinder(long id, String json) {
+        runOnUiThread(() -> {
+            if (isDestroyed() || isFinishing() || picker != null) {
+                WayfinderPicker.complete(id, -1, "");
+                return;
+            }
+            try {
+                picker = new WayfinderPicker(this, id, json);
+                picker.show();
+            } catch (org.json.JSONException | WindowManager.BadTokenException e) {
+                picker = null;
+                WayfinderPicker.complete(id, -1, "");
+            }
+        });
+    }
+
+    void pickerClosed(WayfinderPicker dialog) {
+        if (picker == dialog) picker = null;
+        if (speaking == dialog) speaking = null;
+        applyImmersiveUi();
+    }
+
+    void speakDestination(WayfinderPicker dialog) {
+        if (speaking != null || speechId != 0 || dialog != picker) return;
+        speaking = dialog;
+        Intent intent = new Intent(RecognizerIntent.ACTION_RECOGNIZE_SPEECH);
+        intent.putExtra(RecognizerIntent.EXTRA_LANGUAGE_MODEL, RecognizerIntent.LANGUAGE_MODEL_FREE_FORM);
+        intent.putExtra(RecognizerIntent.EXTRA_PROMPT, "Speak a name");
+        try {
+            startActivityForResult(intent, PLACE_REQUEST);
+        } catch (android.content.ActivityNotFoundException | SecurityException e) {
+            speaking = null;
+            android.widget.Toast.makeText(this, "Speech unavailable. Type a name instead.",
+                    android.widget.Toast.LENGTH_SHORT).show();
+        }
+    }
     private long speechId;
     private static native void nativeDictation(long id, String words, boolean unavailable);
 
@@ -71,6 +110,16 @@ public class VanaClientNativeActivity extends NativeActivity {
     @Override
     protected void onActivityResult(int request, int result, Intent data) {
         super.onActivityResult(request, result, data);
+        if (request == PLACE_REQUEST) {
+            WayfinderPicker target = speaking;
+            speaking = null;
+            ArrayList<String> names = result == RESULT_OK && data != null
+                    ? data.getStringArrayListExtra(RecognizerIntent.EXTRA_RESULTS) : null;
+            if (target != null && target == picker && names != null && !names.isEmpty()) {
+                target.transcript(names.get(0));
+            }
+            return;
+        }
         if (request != SPEECH_REQUEST || speechId == 0) return;
         long id = speechId;
         speechId = 0;
@@ -111,6 +160,7 @@ public class VanaClientNativeActivity extends NativeActivity {
 
     @Override
     protected void onDestroy() {
+        if (picker != null) picker.dismiss();
         if (!isChangingConfigurations()) {
             GameSessionService.update(this, false);
         }

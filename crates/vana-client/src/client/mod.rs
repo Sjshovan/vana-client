@@ -19524,6 +19524,9 @@ impl App {
                 None
             };
             self.touch_pad.keyboard(bounds);
+            if matches!(&self.phase,Phase::World(w) if lua::mobile_picker::open(w)) {
+                self.touch_pad.release();
+            }
             self.gamepad.touch = self.touch_pad.poll();
         }
         let phase = &mut self.phase;
@@ -19797,7 +19800,10 @@ impl App {
                 ctx.run_ui(raw, |ui| {
                     self.ui(ui.ctx(), size);
                     #[cfg(target_os = "android")]
-                    if self.first_run.is_none() && self.opening.is_none() {
+                    if self.first_run.is_none()
+                        && self.opening.is_none()
+                        && !matches!(&self.phase,Phase::World(w) if lua::mobile_picker::open(w))
+                    {
                         self.touch_pad.paint(ui.ctx());
                     }
                 })
@@ -22720,7 +22726,9 @@ impl ApplicationHandler for App {
                     TouchPhase::Ended => Finger::Up,
                     TouchPhase::Cancelled => Finger::Cancel,
                 };
-                if self.touch_pad.touch(t.id, phase, [t.location.x as f32, t.location.y as f32]) {
+                if !matches!(&self.phase,Phase::World(w) if lua::mobile_picker::open(w))
+                    && self.touch_pad.touch(t.id, phase, [t.location.x as f32, t.location.y as f32])
+                {
                     if let Some(request) = self.touch_pad.request()
                         && let Phase::World(w) = &mut self.phase
                     {

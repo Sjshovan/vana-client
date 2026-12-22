@@ -15,6 +15,8 @@ pub(super) mod input;
 mod ipc;
 pub(super) mod lobby;
 mod manifest;
+#[cfg(target_os = "android")]
+pub(super) mod mobile_picker;
 mod native;
 mod navigation;
 mod net;

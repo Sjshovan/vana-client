@@ -51,7 +51,8 @@ fn interpret(
     // A channel cue addresses this line only. In a message already being composed these are ordinary words.
     if (new_line || after_slash) && !text.starts_with('/') {
         let channel = match (first.as_str(), second.as_str()) {
-            ("link", "shell") => Some(("linkshell", 2)),
+            ("link", "shell" | "shel" | "shells") | ("links", "hell" | "shell") => Some(("linkshell", 2)),
+            ("linkshell" | "say" | "party", "chat") => Some((first.as_str(), 2)),
             ("linkshell" | "say" | "party", _) => Some((first.as_str(), 1)),
             _ => None,
         };
@@ -78,19 +79,30 @@ fn interpret(
         return (term.trim_end_matches(['.', ',', '!', '?']).to_owned(), true);
     }
     let skip = match (first.as_str(), second.as_str()) {
-        ("forward", "slash") => 2,
-        ("slash" | "forwardslash" | "command" | "emote", _) => 1,
+        ("forward", "slash") | ("e", "mote" | "moat") => 2,
+        ("slash" | "forwardslash" | "command" | "emote" | "emotes", _) => 1,
         _ if words.first() == Some(&"/") => 1,
         _ if after_slash || text.starts_with('/') => 0,
         _ => return (text, false),
     };
     let slash = if after_slash { "" } else { "/" };
-    if words.len() == skip && first != "emote" {
+    let emote = matches!(first.as_str(), "emote" | "emotes" | "e");
+    if words.len() == skip && !emote {
         return (slash.to_owned(), false);
     }
-    let name = token(skip);
-    if !name.is_empty() && command(&name, first == "emote") {
-        let args = words[skip + 1..].join(" ");
+    let raw = token(skip);
+    let next = token(skip + 1);
+    // Confusable short commands need an explicit cue. Check every correction in the loaded game's table.
+    let (name, used) = match (raw.as_str(), next.as_str()) {
+        ("link", "shell") | ("links", "hell") => ("linkshell", 2),
+        ("heel", _) => ("heal", 1),
+        ("waive", _) => ("wave", 1),
+        ("bo" | "beau", _) => ("bow", 1),
+        ("chair", _) if emote && !command("chair", true) => ("cheer", 1),
+        _ => (raw.as_str(), 1),
+    };
+    if !name.is_empty() && command(name, emote) {
+        let args = words[skip + used..].join(" ");
         let suffix = if args.is_empty() { String::new() } else { format!(" {args}") };
         return (format!("{slash}{name}{suffix}"), false);
     }
@@ -191,6 +203,18 @@ mod android {
             w.swkbd_out.push(egui::Event::Text(clean(&words)));
             return;
         }
+        let words = if let Some(names) = w.names.as_ref() {
+            use crate::dat::names::NameSource;
+            let mut places = vana_navigation::places::Places::default();
+            for id in 1..=512 {
+                if let Some(label) = names.place(id as u32) {
+                    places.add(id, &label);
+                }
+            }
+            places.correct(&words)
+        } else {
+            words
+        };
         let spoken = if next && w.fep.is_some() { format!("auto translate {words}") } else { words };
         let caret = fep::caret(w);
         let after_slash = w.chat_input.chars().take(caret).last() == Some('/') && fep::selection(w).is_none();
@@ -241,6 +265,11 @@ mod tests {
             ("command wave", "/wave"),
             ("Emote yes", "/yes"),
             ("Command heal", "/heal"),
+            ("command heel", "/heal"),
+            ("forward slash waive", "/wave"),
+            ("e mote bo", "/bow"),
+            ("emote weigh", "emote weigh"),
+            ("I saw a wave", "I saw a wave"),
             ("Command party Ready to go?", "/party Ready to go?"),
             ("command", "/"),
             ("forward slash", "/"),
@@ -257,6 +286,10 @@ mod tests {
     fn spoken_channels_address_one_chat_message() {
         for (s, want, mode) in [
             ("Link shell hello", "/linkshell hello", 5),
+            ("links hell hello", "/linkshell hello", 5),
+            ("link shell, party up", "/linkshell party up", 5),
+            ("party chat ready", "/party ready", 4),
+            ("party chat", "/party ", 4),
             ("Linkshell, Hello team!", "/linkshell Hello team!", 5),
             ("Party hello", "/party hello", 4),
             ("Say hello", "/say hello", 0),

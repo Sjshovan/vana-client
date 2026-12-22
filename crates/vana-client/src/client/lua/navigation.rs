@@ -140,5 +140,7 @@ pub(super) fn install(lua: &Lua) -> mlua::Result<()> {
             Ok(api::world(lua)?.ground.as_ref().is_some_and(|g| g.traverse(a, b).is_some()))
         })?,
     )?;
+    #[cfg(target_os = "android")]
+    super::mobile_picker::install(lua, &nav)?;
     lua.globals().set("nav", nav)
 }
