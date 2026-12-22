@@ -13,7 +13,7 @@ impl Terrain for Room {
     }
 
     fn traverse(&self, a: Vec3, b: Vec3) -> Option<Vec3> {
-        if (a.x - 5.) * (b.x - 5.) < 0. {
+        if (a.x - 5.) * (b.x - 5.) <= 0. && a.x != b.x {
             let z = a.z + (b.z - a.z) * (5. - a.x) / (b.x - a.x);
             if !self.opening || z.abs() < 3. {
                 return None;
@@ -49,4 +49,19 @@ fn goes_around_the_wall_and_checks_the_last_segment() {
 fn no_guidance_through_a_wall_or_to_an_unreachable_floor() {
     assert!(solve(&Room { opening: false }, Vec3::new(7., 0., 0.)).is_none());
     assert!(solve(&Room { opening: true }, Vec3::new(7., -6., 0.)).is_none());
+}
+
+#[test]
+fn a_candidate_must_pass_the_walking_check_even_after_a_repair() {
+    let room = Room { opening: true };
+    let start = Vec3::new(3., 0., 2.);
+    let end = Vec3::new(7., 0., 2.);
+    let preview = [start, end];
+    assert!(room.traverse(start, end).is_none());
+    let path = vana_navigation::validate(&room, &preview, || false).unwrap();
+    assert_eq!(path.first(), Some(&start));
+    assert_eq!(path.last(), Some(&end));
+    assert!(path.windows(2).all(|ab| room.traverse(ab[0], ab[1]).is_some()));
+    assert!(vana_navigation::validate(&Room { opening: false }, &preview, || false).is_none());
+    assert!(vana_navigation::validate(&room, &preview, || true).is_none());
 }

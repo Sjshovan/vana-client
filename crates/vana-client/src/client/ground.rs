@@ -914,6 +914,26 @@ impl Ground {
         best
     }
 
+    /// Cheap test for speculative route edges only. The full walk still checks the proposed path.
+    pub(super) fn route_probe(&self, from: Vec3, to: Vec3) -> Option<Vec3> {
+        let steps = (xz(to - from).length() / 0.9).ceil() as usize;
+        let mut pos = from;
+        for i in 1..=steps {
+            let q = from.lerp(to, i as f32 / steps as f32);
+            let y = self.settle(q.x, q.z, pos.y)?;
+            if (y - pos.y).abs() > 0.9 {
+                return None;
+            }
+            let end = q.with_y(y);
+            let (got, _) = self.sweep(pos, end);
+            if xz(got - end).length() > 0.055 {
+                return None;
+            }
+            pos = end;
+        }
+        (pos.distance(to) < 0.12).then_some(pos)
+    }
+
     /// FUN_101679c0: sweeps the feet from `from` to `to`; true when a floor face was touched. Moves of 4 or more
     /// units go in parts, and the first part that touches a floor ends it there.
     fn sweep(&self, from: Vec3, to: Vec3) -> (Vec3, bool) {

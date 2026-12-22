@@ -24,6 +24,45 @@ impl Terrain for Ground {
     }
 }
 
+struct Preview<'a>(&'a Ground);
+
+impl Terrain for Preview<'_> {
+    fn height(&self, p: Vec3, step: f32) -> Option<f32> {
+        self.0.height(p, step)
+    }
+    fn traverse(&self, from: Vec3, to: Vec3) -> Option<Vec3> {
+        self.0.route_probe(from, to)
+    }
+}
+
+fn plan(ground: &Ground, start: Vec3, goals: Vec<Goal>, stop: &AtomicBool) -> Option<Vec<Vec3>> {
+    let cancelled = || stop.load(Ordering::Relaxed);
+    let slice = Duration::from_millis(2);
+    // Long legs can expand thousands of cells. Spend the full movement simulation on the
+    // winning route first. Keep exact search for short legs and difficult terrain.
+    if goals.iter().all(|g| start.distance(g.centre) >= 80.) {
+        let mut trial = Search::new(start, goals.clone());
+        let preview = Preview(ground);
+        while !cancelled() {
+            if let Progress::Finished(candidate) = trial.advance(&preview, slice) {
+                if let Some(path) = candidate
+                    && let Some(checked) = vana_navigation::validate(ground, &path, cancelled)
+                {
+                    return Some(checked);
+                }
+                break;
+            }
+        }
+    }
+    let mut search = Search::new(start, goals);
+    while !cancelled() {
+        if let Progress::Finished(path) = search.advance(ground, slice) {
+            return path;
+        }
+    }
+    None
+}
+
 fn point(t: &Table) -> mlua::Result<Vec3> {
     let p = Vec3::new(t.get("x")?, t.get("y")?, t.get("z")?);
     if p.is_finite() && p.abs().max_element() < 32768. { Ok(p) } else { Err(mlua::Error::runtime("Invalid waypoint")) }
@@ -44,19 +83,14 @@ impl Drop for Pending {
 }
 
 impl Pending {
-    fn start(ground: Ground, mut search: Search) -> mlua::Result<Self> {
+    fn start(ground: Ground, start: Vec3, goals: Vec<Goal>) -> mlua::Result<Self> {
         let (send, result) = mpsc::sync_channel(1);
         let cancel = Arc::new(AtomicBool::new(false));
         let stop = cancel.clone();
         std::thread::Builder::new()
             .name("wayfinder".into())
             .spawn(move || {
-                while !stop.load(Ordering::Relaxed) {
-                    if let Progress::Finished(path) = search.advance(&ground, Duration::from_millis(2)) {
-                        let _ = send.send(path);
-                        return;
-                    }
-                }
+                let _ = send.send(plan(&ground, start, goals, &stop));
             })
             .map_err(mlua::Error::external)?;
         Ok(Self { cancel, result })
@@ -86,7 +120,7 @@ impl Planner {
             if targets.is_empty() {
                 return Ok((true, None));
             }
-            self.0 = Some(Pending::start(ground.clone(), Search::new(point(&start)?, targets))?);
+            self.0 = Some(Pending::start(ground.clone(), point(&start)?, targets)?);
         }
         let Some(search) = self.0.as_mut() else { return Ok((true, None)) };
         match search.result.try_recv() {

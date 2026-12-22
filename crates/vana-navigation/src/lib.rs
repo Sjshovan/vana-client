@@ -161,4 +161,47 @@ impl Search {
         }
     }
 }
+
+/// Check a proposed path using the actual movement rules. If a corner is too tight,
+/// try a single waypoint on either side, rejoining within two steps. Never return a
+/// partial route. The caller can retry with exact collision throughout the search.
+pub fn validate(ground: &impl Terrain, path: &[Vec3], cancelled: impl Fn() -> bool) -> Option<Vec<Vec3>> {
+    let mut here = *path.first()?;
+    let mut checked = vec![here];
+    let mut i = 1;
+    while i < path.len() {
+        if cancelled() {
+            return None;
+        }
+        if let Some(at) = ground.traverse(here, path[i]) {
+            checked.push(at);
+            here = at;
+            i += 1;
+            continue;
+        }
+        let (used, mid, at) = path[i..].iter().take(2).enumerate().find_map(|(skip, &end)| {
+            let side = Vec3::new(here.z - end.z, 0., end.x - here.x).normalize_or_zero();
+            // Half a yalm clears the player's collision radius. Check both legs of each detour.
+            for offset in [0., 0.55, -0.55, 1.1, -1.1, 1.65, -1.65, 2.2, -2.2] {
+                let mut p = here.lerp(end, 0.5) + side * offset;
+                let Some(y) = ground.height(p, 1.25) else { continue };
+                p.y = y;
+                if here.distance(p) > 6. || p.distance(end) > 6. {
+                    continue;
+                }
+                if let Some(mid) = ground.traverse(here, p)
+                    && let Some(at) = ground.traverse(mid, end)
+                {
+                    return Some((skip + 1, mid, at));
+                }
+            }
+            None
+        })?;
+        checked.extend([mid, at]);
+        here = at;
+        i += used;
+    }
+    Some(checked)
+}
+
 pub mod places;

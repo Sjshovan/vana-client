@@ -46,10 +46,12 @@ zone. Server differences, unlock requirements, switches, ferries, lifts, telepor
 can make a trip impossible. The graph cannot predict these. A missing local exit invalidates that first hop.
 
 The [native planner](../crates/vana-navigation/src/lib.rs) runs weighted A* on a worker for the loaded zone.
-It checks candidate steps against the client's walking simulation. Changing the destination or zoning cancels
-the old search. The Lua fallback uses floor samples and raycasts. Searches have limits and can miss
-narrow passages, moving obstacles, steep surfaces and
-connections between floors. It stops showing the arrow when it cannot find a path. Walk to a different spot
+For long trips it first proposes a path using ground samples and short collision sweeps. It then checks the
+route with the client's walking simulation, including both sides of any detour it adds. If that fails, it
+searches again with the full walking check at each step. It uses that full check from the start for short trips.
+Changing the destination or zoning cancels the old search. The Lua fallback uses floor samples and raycasts.
+Searches have limits and can miss narrow passages, moving obstacles, steep surfaces and connections between
+floors. Wayfinder stops showing the arrow when it cannot find a path. Walk to a different spot
 to retry. A map tap uses the available floor near the player's height. Save a named pin while standing at
 the destination to record an exact floor.
 
