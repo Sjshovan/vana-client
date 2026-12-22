@@ -7,6 +7,27 @@ fn screen() -> Overlay {
 }
 
 #[test]
+fn drawer_opacity_is_previewed_separately_and_saved_only_on_apply() {
+    let mut pad = screen();
+    let original = pad.settings().clone();
+    for save in [false, true] {
+        tap(&mut pad, 20., 328.);
+        tap(&mut pad, 282., 233.);
+        tap(&mut pad, 409., 200.);
+        assert_eq!(pad.settings(), &original);
+        assert!(!pad.take_changed());
+        tap(&mut pad, if save { 487. } else { 313. }, 254.);
+        assert_eq!(pad.take_changed(), save);
+    }
+    let json = serde_json::to_value(pad.settings()).unwrap();
+    assert_eq!(json["tools_opacity"], 60);
+    let restored = Overlay::new(serde_json::from_value(json).unwrap());
+    assert_eq!(restored.settings(), pad.settings());
+    assert_eq!(restored.settings().opacity, original.opacity);
+    assert_eq!(restored.settings().mini_map, original.mini_map);
+}
+
+#[test]
 fn classic_buttons_preview_save_and_cancel_keep_the_same_inputs() {
     let mut pad = screen();
     let original = pad.settings().clone();
@@ -259,7 +280,7 @@ fn dock_is_flush_and_distinct_from_the_controller_in_the_neon_header() {
             _ => None,
         })
         .collect();
-    assert_eq!(pictures.len(), 3, "drawer tab, controller and map must have different icons");
+    assert_eq!(pictures.len(), 4, "drawer tab, settings, controller and map must have different icons");
     assert!(open.iter().any(|item| matches!(&item.shape,Shape::Text(t) if t.galley.text()=="Navigator")));
     assert!(open.iter().any(|item| matches!(&item.shape,Shape::Text(t) if t.galley.text()=="Mini Map")));
     // The third tool adds 108 units to the drawer on the right edge.

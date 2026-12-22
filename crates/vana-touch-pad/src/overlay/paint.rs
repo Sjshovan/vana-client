@@ -65,11 +65,13 @@ fn highlight(p: &Painter, bounds: Rect, u: f32, cyan: C, violet: C) {
 #[derive(Clone, Copy)]
 enum Icon {
     Drawer,
+    Settings,
     Controller,
     Map,
 }
 fn icon(p: &Painter, which: Icon, centre: Pos2, size: f32, colour: C) {
     let (name, mask): (&'static str, &[u8; 96 * 96]) = match which {
+        Icon::Settings => ("Drawer settings", include_bytes!("../../assets/settings.a8")),
         Icon::Drawer => ("Tools grid", include_bytes!("../../assets/layout-grid.a8")),
         Icon::Controller => ("Gamepad 2", include_bytes!("../../assets/gamepad-2.a8")),
         Icon::Map => ("Navigator map", include_bytes!("../../assets/map.a8")),
@@ -109,13 +111,7 @@ impl Overlay {
         } else {
             FontFamily::Proportional
         };
-        let label = |at, text: &str, size: f32, col| {
-            ui.text(at, Align2::CENTER_CENTER, text, FontId::new(size * u, strong.clone()), col);
-        };
-        let regular = |at, align, text: &str, size: f32, col| {
-            ui.text(at, align, text, FontId::proportional(size * u), col);
-        };
-        if self.draft.is_some() || self.mini_draft.is_some() || self.about {
+        if self.draft.is_some() || self.mini_draft.is_some() || self.tools_draft.is_some() || self.about {
             ui.rect_filled(Rect::from_min_size(Pos2::ZERO, self.screen * u), 0., C::from_black_alpha(58));
         }
 
@@ -351,6 +347,17 @@ impl Overlay {
                 }
             }
         }
+        let bars = self.bars();
+        let mut ui = ui;
+        if bars.iter().any(|bar| bar.action == Action::Drawer) {
+            ui.set_opacity(self.settings.tools_opacity as f32 / 100.);
+        }
+        let label = |at, text: &str, size: f32, col| {
+            ui.text(at, Align2::CENTER_CENTER, text, FontId::new(size * u, strong.clone()), col);
+        };
+        let regular = |at, align, text: &str, size: f32, col| {
+            ui.text(at, align, text, FontId::proportional(size * u), col);
+        };
         let gold = color("gold");
         let text = color("text");
         let rim = color("bronze");
@@ -448,7 +455,16 @@ impl Overlay {
             }
             label(at(53.), "github.com/Sjshovan/vana-client", 14., accent);
         }
-        let bars = self.bars();
+        if let Some(value) = self.tools_draft {
+            let panel = self.tools_panel();
+            let centre = panel.center() * u;
+            chrome(Rect::from_min_max(panel.min * u, panel.max * u));
+            label(centre - vec2(25., 59.) * u, "Drawer settings", 19., text);
+            label(centre - vec2(25., 35.) * u, "Applies to the tab and open drawer", 13., muted);
+            let mut preview = ui.clone();
+            preview.set_opacity(value as f32 / 100.);
+            icon(&preview, Icon::Drawer, centre + vec2(142., -48.) * u, 36. * u, gold);
+        }
         if let Some(card) = bars.iter().find(|b| b.action == Action::DrawerPanel) {
             let origin = card.area.min * u;
             let pos = |x, y| origin + vec2(x, y) * u;
@@ -620,7 +636,9 @@ impl Overlay {
                     } else {
                         text
                     };
-                    if let Mini(MiniAction::Filter(m)) = action {
+                    if action == DrawerSettings {
+                        icon(&ui, Icon::Settings, mid, 21. * u, gold);
+                    } else if let Mini(MiniAction::Filter(m)) = action {
                         ui.circle(
                             mid - vec2(0., 22. * u),
                             4. * u,

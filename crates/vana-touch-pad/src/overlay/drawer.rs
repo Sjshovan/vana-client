@@ -65,6 +65,21 @@ impl Overlay {
         })
     }
 
+    pub(super) fn tools_panel(&self) -> Rect {
+        Rect::from_center_size((self.screen * 0.5).to_pos2(), vec2(376., 178.))
+    }
+
+    pub(super) fn tools_bars(&self, bars: &mut Vec<Bar>) {
+        let centre = self.tools_panel().center();
+        for (x, y, w, action, label) in [
+            (9., 0., 190., Action::Slide(Slider::Opacity), "Opacity"),
+            (-87., 54., 158., Action::Cancel, "Cancel"),
+            (87., 54., 158., Action::Save, "Save"),
+        ] {
+            bars.push(Bar { area: Rect::from_center_size(centre + vec2(x, y), vec2(w, 38.)), action, label });
+        }
+    }
+
     pub(super) fn drawer_bars(&self, bars: &mut Vec<Bar>) {
         use Action::*;
         // Keep the whole touch target even when only half the grid is painted.
@@ -89,6 +104,11 @@ impl Overlay {
             action,
             label,
         };
+        bars.push(Bar {
+            area: Rect::from_center_size(origin + vec2(228., 21.), vec2(39., 34.)),
+            action: DrawerSettings,
+            label: "Drawer settings",
+        });
         bars.push(Bar {
             area: Rect::from_center_size(origin + vec2(288., 21.), vec2(70., 32.)),
             action: About,
