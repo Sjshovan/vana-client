@@ -46,6 +46,8 @@ draw.tri=function(id,t) tris[id]=t end
 draw.clear=function() tris={} end
 draw.remove=function(id) tris[id]=nil end
 draw.to_screen=function() end
+local eye={x=4,y=-4,z=-12}
+game.camera=function()return {eye=eye}end
 local hud_items={}
 hud.text=function(id,item) hud_items[id]=item end
 hud.remove=function(id) hud_items[id]=nil end
@@ -53,8 +55,6 @@ pointer.show(me,pin,b,tostring,{width=800,height=400},1,"both")
 assert(hud_items.maneuver and hud_items.maneuver.text:find("Turn left"))
 pointer.clear()
 assert(not hud_items.maneuver)
-local eye={x=4,y=-4,z=-12}
-game.camera=function()return {eye=eye}end
 local function show(mode)
   pointer.show(me,pin,fixed,tostring,{width=800,height=400},1,mode)
 end

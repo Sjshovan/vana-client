@@ -163,3 +163,49 @@ handlers.zone_change()
 frame()
 tap("gps")
 assert(not ui.map and not clicks.map)
+
+-- Exercise the Android picker and a staged cross-zone preview on sample terrain.
+me.zone=117
+me.pos={x=0,y=0,z=0}
+map.owned,map.kind,map.zone=true,"map",117
+res.zone=function(id) return ({[117]="Tahrongi Canyon",[116]="East Sarutabaruta",[241]="Windurst Woods"})[id] end
+game.zone_lines=function()
+  return {{name="z390xxxx",centre={x=15,y=0,z=0},size={x=1,y=8,z=4},corners={}}}
+end
+local searches=0
+nav={picker=function()return true end,choice=function()return 241,"Windurst Woods" end,
+  step=function(start,goals)
+    searches=searches+1
+    return true,{{x=0,y=0,z=0,remaining=15},{x=2,y=0,z=0,remaining=13},{x=5,y=0,z=0,remaining=10},{x=15,y=0,z=0,remaining=0}}
+  end,
+  reaches=function(a,b) return math.abs(a.x-b.x)<=6 end}
+handlers.zone_change()
+frame()
+tap("gps")
+tap("zones")
+assert(ui.directions and ui.label.text=="Windurst Woods")
+tap("directions")
+assert(ui.step2.text:find("East Sarutabaruta") and ui.step3.text:find("Windurst Woods"))
+assert(not next(shapes) and ui.route1)
+tap("steps")
+assert(ui.step2.text:find("Windurst Woods"))
+tap("modeArrow")
+tap("start")
+assert(searches==1 and storage.character.destination.zone==241)
+assert(shapes.arrow1 and not shapes.trail1)
+tap("gps")
+tap("map",mx,my)
+assert(ui.pinDot and ui.directions and not ui.route1)
+local tx,ty=ui.pinDot.x+8,ui.pinDot.y+10
+assert(touch(7,"start",tx,ty))
+assert(touch(7,"move",tx+31,ty+35))
+assert(touch(7,"end",tx+31,ty+35))
+frame()
+assert(ui.pinDot.x>tx+18)
+tap("cancel")
+assert(storage.character.destination.zone==241 and not ui.pinDot)
+tap("close")
+assert(shapes.arrow1)
+tap("gps")
+tap("stop")
+assert(not storage.character.destination and not next(shapes))
