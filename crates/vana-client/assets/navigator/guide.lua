@@ -14,8 +14,12 @@ function Guide:plan(me)
   self.zone, self.start = me.zone, {x=here.x,y=here.y,z=here.z}
   self.path, self.search, self.retry, self.index = nil, nil, nil, 1
   self.progress,self.repair,self.detour,self.retry_join=nil,nil,nil,nil
+  self.ride,self.stop=nil,nil
+  if transit.aboard(me.zone) and pin.zone~=me.zone then
+    self.zones,self.status=nil,"In transit"
+    return
+  end
   local lines = game.zone_lines()
-  self.ride=nil
   if pin.landing==me.zone then pin.onFoot=true end
   if (pin.travel=="ship" or pin.travel=="crystal") and not pin.onFoot and pin.zone~=me.zone then
     self.zones,self.status=transit.plan(me,pin,lines,self.blocked)
@@ -24,6 +28,9 @@ function Guide:plan(me)
         self.waiting=self.waiting or os.clock()
         if os.clock()-self.waiting<4 then self.retry=os.clock()+0.5
         else self.status="Home Points unavailable" end
+      elseif pin.landing and self.status:match("required$") then
+        -- The character's key items can arrive after the zone change.
+        self.retry=os.clock()+2
       end
       return
     end
@@ -42,13 +49,15 @@ function Guide:plan(me)
     return
   end
   local goals = {pin}
-  if self.ride then
-    if walk.distance(here,self.ride)<3 and math.abs(here.y-self.ride.y)<3 then
-      self.status=self.ride.label=="Home Point" and "Use Home Point" or "Board "..self.ride.label
+  self.stop=transit.stop(me,pin,self.ride)
+  self.zones.stop=self.stop
+  if self.stop then
+    if transit.at_stop(here,self.stop) then
+      self.status=transit.prompt(self.stop)
       self.retry=os.clock()+2
       return
     end
-    goals={self.ride}
+    goals=transit.approaches(self.stop)
   elseif self.zones[2] then
     goals = routes.exits(me.zone, self.zones[2], lines)
   elseif not pin.x then
@@ -111,7 +120,8 @@ local function entry(track,p,q,i,d)
   while j<#path and path[j].remaining>stop do j=j+1 end
   local function check(t)
     local len=walk.distance(p,t)
-    return len>0.04 and len<=6 and walk.reaches(p,t)
+    -- A checked stair landing may be farther than the usual six-yalm drift radius.
+    return len>0.04 and len<=8 and walk.reaches(p,t)
   end
   local a,b=path[j-1],path[j]
   local t=sample(a,b,(a.remaining-stop)/math.max(0.0001,a.remaining-b.remaining))
@@ -174,14 +184,6 @@ local function guidance(track,p,zones,node,k,d,trail)
   return view
 end
 
-local function follow(track,p,zones,q,i,d)
-  local node,k=entry(track,p,q,i,d)
-  if not node then return end
-  -- Only actual progress can retire a segment, never a lookahead or a repair target.
-  track.progress,track.index=q.remaining,i
-  return guidance(track,p,zones,node,k,d)
-end
-
 -- Only collect targets when the player actually leaves the route. Give the worker
 -- several landing points so a tree in front of the closest one need not force a U-turn.
 local function targets(self,p)
@@ -228,6 +230,35 @@ local function chord(start,goal)
   end
   points[count+1]=goal
   return points
+end
+
+local function follow(track,p,zones,q,i,d)
+  local node,k=entry(track,p,q,i,d)
+  if not node then return end
+  -- Only actual progress can retire a segment, never a lookahead or a repair target.
+  track.progress,track.index=q.remaining,i
+  -- When the next bend doubles back, test a diagonal to the returning
+  -- arm before telling the player to walk away from it. Limit both lookahead
+  -- and sweeps. The original path stays intact if a wall separates the arms.
+  local path=track.path
+  local a,b=path[i],path[i+1]
+  local far=i
+  while far<#path and q.remaining-path[far+1].remaining<=32 do far=far+1 end
+  local attempts=0
+  for j=far,k+1,-1 do
+    local target,prev=path[j],path[j-1]
+    local saving=q.remaining-target.remaining-walk.distance(p,target)
+    if saving>4 and (b.x-a.x)*(target.x-prev.x)+(b.z-a.z)*(target.z-prev.z)<0 then
+      local direct=chord(p,target)
+      if direct then
+        table.remove(direct,1)
+        return guidance(track,p,zones,target,j,d,direct)
+      end
+      attempts=attempts+1
+      if attempts==2 then break end
+    end
+  end
+  return guidance(track,p,zones,node,k,d)
 end
 
 local function joined(path,bridge,anchor,index)
@@ -308,19 +339,38 @@ end
 
 function Guide:update(me)
   local p=me.pos
-  if self.zone~=me.zone or (self.retry and (os.clock()>=self.retry or walk.distance(p,self.start)>4)) then
+  local crossed=self.zone==me.zone and self.stop and transit.stop(me,self.pin,self.ride)~=self.stop
+  if self.zone~=me.zone or crossed or (self.retry and (os.clock()>=self.retry or walk.distance(p,self.start)>4)) then
     self.blocked={}
     self:plan(me)
   end
   local view={zones=self.zones,status=self.status}
+  if self.stop and self.status==transit.prompt(self.stop) then view.at_stop=true end
   if self.search and not self.repair then
     local done,path=self.search()
     if not done then return view end
     self.search=nil
     if not path or #path==0 then
+      if self.stop then
+        -- A local search failure only concerns the approach. The next zone
+        -- is reached by transport and must not be blacklisted as a walking exit.
+        local stop=(self.stop.prompt or self.stop.label=="Airship") and "airship gate"
+          or self.stop.label=="Ferry" and "ferry dock" or "Home Point"
+        self.status,self.retry="No path to "..stop,os.clock()+8
+        return {zones=self.zones,status=self.status}
+      end
       if self.zones[2] then
-        self.blocked[self.zones[2]]=true
-        self:plan(me)
+        -- Local collision or a closed gate does not invalidate the zone
+        -- connection. Never substitute a longer trip for a failed approach.
+        local next_zone=self.zones[2]
+        self.blocked[next_zone]=true
+        local alternative=routes.zones(me.zone,self.pin.zone,game.zone_lines(),self.blocked)
+        if not self.zones.rides and alternative and #alternative<=#self.zones then
+          self:plan(me)
+        else
+          self.blocked[next_zone]=nil
+          self.status,self.retry="Retrying exit approach",os.clock()+6
+        end
         return {zones=self.zones,status=self.status}
       end
       self.status,self.retry="No walkable path found",os.clock()+8
@@ -332,8 +382,8 @@ function Guide:update(me)
   end
   if not self.path then return view end
   local finish=self.path[#self.path]
-  if self.ride and walk.distance(p,finish)<3 and math.abs(p.y-finish.y)<3 then
-    view.status=self.ride.label=="Home Point" and "Use Home Point" or "Board "..self.ride.label
+  if self.stop and transit.at_stop(p,self.stop) then
+    view.status,view.at_stop=transit.prompt(self.stop),true
     return view
   end
   if walk.distance(p,finish)<1.1 and math.abs(p.y-finish.y)<1.5 and walk.reaches(p,finish) then

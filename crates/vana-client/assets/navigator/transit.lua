@@ -13,7 +13,8 @@ local function service(from,to,x,y,z,pass)
 end
 service(232,246,-19,-8,27,8)
 service(236,246,-62,1,-8,8)
-service(240,246,218,-5,114,8)
+-- Aim at Honorio, not the approximate position in the door script's comment.
+service(240,246,220.671,-5.898,114.196,8)
 service(250,246,-4,-3,14,9)
 service(246,232,-76,8,54,8)
 service(246,236,-61,7,-54,8)
@@ -98,8 +99,97 @@ local function crystals(me,goal,points)
   end})
 end
 
+-- Windurst has a public entrance (_6o5) before the ticket counter (_6o6).
+-- Approach each door from the walkable side. The dock point is the safe
+-- position just off berth 416. Jeuno's return doors are _6ug and _6uf.
+local entrance={x=203.7,y=-6.25,z=128.3,label="Departures",prompt="Enter departures"}
+local counter={x=220.671,y=-5.898,z=114.196,label="Ticket agent",prompt="Get ticket"}
+local berth={x=229.228,y=-2.523,z=74.884,label="Airship dock",prompt="Board Airship"}
+local arrivals={x=-13,y=8,z=-60,label="Arrivals",prompt="Enter arrivals"}
+local concourse={x=-13,y=8,z=-40,label="Arrivals exit",prompt="Exit arrivals"}
+
+local windIn={x=211.45,y=-6.25,z=97.86,label="Arrivals",prompt="Enter arrivals"}
+local windOut={x=196.25,y=-6.25,z=113.1,label="Arrivals exit",prompt="Exit arrivals"}
+local windBack={x=206.65,y=-6.25,z=125.25,label="Departures exit",prompt="Exit departures"}
+local jeunoBack={x=3,y=8,z=-40,label="Departures exit",prompt="Exit departures"}
+local jeunoEnter={x=3,y=8,z=-36,label="Departures",prompt="Enter departures"}
+local jeunoDock={x=16,y=12,z=-117,label="Airship dock",prompt="Board Airship"}
+
+-- Gate crossings can change the target without a zone change. Derive the
+-- current section from the player's position so reopening needs no timer.
+function M.stop(me,pin,ride)
+  local p=me.pos
+  local boarding=ride and ride.label=="Airship"
+  if me.zone==240 then
+    -- Both Windurst doors face diagonally along the x - z axis.
+    local along,across=p.x-p.z,p.x+p.z
+    local dock=p.x>205 and p.x<270 and p.z>48 and p.z<116 and p.y> -9 and along>108.64
+    local hall=along>78.38 and along<=108.64 and math.abs(across-331.94)<11
+    if boarding and ride.to==246 then
+      if dock then return berth end
+      if hall then return counter end
+      return entrance
+    end
+    -- A new walking route can start inside the terminal, even if Navigator
+    -- never saw the flight. Don't send the player back through ticket control.
+    if pin.zone~=240 then
+      if dock and along>110.76 then return windIn end
+      if along>80.35 and along<=110.76 and math.abs(across-309.31)<10 then return windOut end
+      if hall then return windBack end
+    end
+  elseif me.zone==246 then
+    local inside=p.x> -32 and p.x<23 and p.z< -38.2 and p.z> -140 and p.y>=6 and p.y<14
+    local departures=inside and p.z>= -58 and math.abs(p.x-3)<7
+    if boarding and ride.to==240 then
+      if inside and p.z< -58 then return jeunoDock end
+      if departures then return ride end
+      if not inside then return jeunoEnter end
+    end
+    if inside and pin.zone~=246 then
+      if p.z< -58 then return arrivals end
+      if departures then return jeunoBack end
+      if math.abs(p.x+13)<7 then return concourse end
+    end
+  end
+  return ride
+end
+
+function M.prompt(stop)
+  return stop.prompt or (stop.label=="Home Point" and "Use Home Point" or "Board "..stop.label)
+end
+
+-- A booth or crystal can occupy its own coordinates. Give the walking search
+-- several nearby feet positions on the same floor with a clear view of the stop.
+local function visible(p,stop)
+  return math.abs(p.y-stop.y)<2 and not game.raycast(
+    {x=p.x,y=p.y-1.2,z=p.z},{x=stop.x,y=stop.y-1.2,z=stop.z})
+end
+
+function M.at_stop(p,stop)
+  local threshold=stop.prompt and stop~=counter and 1.6 or 3
+  return (p.x-stop.x)^2+(p.z-stop.z)^2<threshold^2 and visible(p,stop)
+end
+
+function M.approaches(stop)
+  local goals={}
+  local function add(x,z)
+    local y=game.floor(x,z,stop.y)
+    if not y then return end
+    local target={x=x,y=y,z=z}
+    if visible(target,stop) then goals[#goals+1]=target end
+  end
+  add(stop.x,stop.z)
+  local radius=stop.prompt and stop~=counter and 0.75 or 2
+  for i=0,7 do
+    local angle=i*math.pi/4
+    add(stop.x+radius*math.cos(angle),stop.z+radius*math.sin(angle))
+  end
+  return goals
+end
+
+function M.aboard(zone) return aboard[zone] end
+
 function M.plan(me,pin,lines,blocked)
-  if aboard[me.zone] then return nil,"In transit" end
   local network,keys=ports,{}
   if pin.travel=="crystal" then
     local points=nav and nav.home_points and nav.home_points()

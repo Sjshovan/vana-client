@@ -185,3 +185,29 @@ assert(v.path[#v.path]==main[#main] and v.path[1].z==36 and far.path==main)
 for j=2,#v.path do
   assert(v.path[j-1].remaining>v.path[j].remaining and nav.reaches(v.path[j-1],v.path[j]))
 end
+
+-- A player can step inside a short hairpin. Skip it only when each segment
+-- of the diagonal is walkable, keeping the remaining leg shared with the map.
+do
+  local loop={}
+  local points={{0,0},{4,0},{8,0},{12,0},{12,4},{12,8},{8,8},{4,8},{0,8},{-4,8}}
+  for i,p in ipairs(points) do loop[i]={x=p[1],y=0,z=p[2],remaining=4*(#points-i)} end
+  local wall=false
+  nav.step=function()return true,loop end
+  nav.reaches=function(a,b)
+    if wall and a.z<4 and b.z>=4 and b.x<11 then return false end
+    return walk.distance(a,b)<=6
+  end
+  local function approach()
+    local route=Guide.new({zone=117,x=-4,z=8})
+    me.pos=pt(0,0)
+    local v=route:update(me)
+    assert(v.path==loop)
+    return v
+  end
+  local direct=approach()
+  assert(direct.distance<22 and direct.point.z>0,"avoid a visible U when a checked diagonal is shorter")
+  wall=true
+  local around=approach()
+  assert(around.point.x>0 and around.point.z==0,"keep the U when terrain blocks the diagonal")
+end

@@ -132,7 +132,7 @@ function M.show(me,pin,view,name,screen,u,mode)
     y=math.max(48*u,math.min(screen.height*0.65,at.y+22*u))
   end
   local next_zone=view.zones and view.zones[2]
-  local ride=view.zones and view.zones.rides and view.zones.rides[1]
+  local ride=view.zones and view.zones.stop
   local label=ride and view.distance and ride.label or next_zone and name(next_zone) or pin.label or name(pin.zone)
   local line=view.distance and ("%d y"):format(math.ceil(view.distance)) or view.status
   local title=next_zone and name(view.zones[1]) or label

@@ -181,8 +181,7 @@ end
 function app.start()
   if not state or state.mode~="preview" or not state.view then return end
   local zones=state.view.zones
-  if not state.view.path and not (zones and zones.rides and zones.rides[1]
-      and (state.view.status=="Use Home Point" or state.view.status:match("^Board "))) then return end
+  if not state.view.path and not state.view.at_stop then return end
   local pin=state.pin
   if zones and zones.landing then pin.landing=zones.landing end
   if pin.x and not same(storage.character.destination,pin) then

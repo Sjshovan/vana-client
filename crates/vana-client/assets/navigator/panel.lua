@@ -206,11 +206,13 @@ local function instructions(view,pin,detail)
         d=turn.remaining
       end
     end
-    if rides[1] then add("Walk to "..rides[1].label,math.ceil(d).." yalms") onward(2)
+    if zones.stop then
+      add("Walk to "..zones.stop.label,math.ceil(d).." yalms")
+      if zones[2] then onward(2) end
     else add(zones[2] and "Enter "..M.name(zones[2]) or "Arrive at pin",math.ceil(d).." yalms") end
     for i=3,#zones do onward(i) end
   else
-    add(M.name(zones[1]),math.ceil(d).." yalms"..(rides[1] and " to "..rides[1].label or zones[2] and " to "..M.name(zones[2]) or " to pin"))
+    add(M.name(zones[1]),math.ceil(d).." yalms"..(zones.stop and " to "..zones.stop.label or zones[2] and " to "..M.name(zones[2]) or " to pin"))
     if not zones[2] then add(pin.label or "Map pin","Destination") end
     for i=2,#zones do onward(i) end
   end
@@ -300,7 +302,7 @@ function M.guidance(screen,u,view,mode,x,y,label,line,name)
   if view.distance then
     hud.remove("turnStatus")
     local ahead=math.max(0,math.ceil(view.distance-(turn and turn.remaining or 0)))
-    local suffix=turn and " ahead" or view.zones and view.zones.rides and view.zones.rides[1] and " to stop" or view.zones and view.zones[2] and " to exit" or " to pin"
+    local suffix=turn and " ahead" or view.zones and view.zones.stop and " to stop" or view.zones and view.zones[2] and " to exit" or " to pin"
     local icon_x,icon_y=tx+34,ty+42
     if turn and turn.label~="Turn around" then
       turn_icon(stroke,"turnMark",icon_x,icon_y,turn.label=="Turn left",pale)
@@ -722,8 +724,7 @@ function M.show(me,screen,u,state,app,arrive,map)
       primary("start",current and "Resume" or "Start",app.start,true,current)
     else
       text("status",left,180,view and view.status or "Finding path",20,gold,true)
-      if view and view.zones and view.zones.rides and view.zones.rides[1]
-          and (view.status=="Use Home Point" or view.status:match("^Board ")) then
+      if view and view.at_stop then
         primary("start",current and "Resume" or "Start",app.start,true,current)
       end
       if view and view.zones then
