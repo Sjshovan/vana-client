@@ -33,6 +33,7 @@ struct Panel {
     available: bool,
     requested: Option<std::time::Instant>,
     opening: Option<std::time::Instant>,
+    points_requested: Option<std::time::Instant>,
     entry: Option<String>,
     directory: Option<Arc<OnceLock<Directory>>>,
     request: Option<i64>,
@@ -184,6 +185,41 @@ pub(super) fn install(lua: &Lua, nav: &Table) -> mlua::Result<()> {
                 p.visible = visible;
             }
             Ok(())
+        })?,
+    )?;
+    nav.set(
+        "home_points",
+        lua.create_function(|lua, ()| {
+            api::need(lua, "input.capture")?;
+            let w = api::world(lua)?;
+            let Some(masks) = &w.point_masks else {
+                // Like Map → Points, request the character's registration flags. Never
+                // block a frame waiting for them, or keep asking an unsupported server.
+                if let Some(mut panel) = lua.app_data_mut::<Panel>()
+                    && panel.visible
+                    && panel.points_requested.is_none_or(|t| t.elapsed().as_secs() >= 30)
+                {
+                    panel.points_requested = Some(std::time::Instant::now());
+                    let _ = w.net.commands.send(super::super::NetCommand::Packet { id: 0x114, body: Vec::new() });
+                }
+                return Ok(None);
+            };
+            let rows = lua.create_table()?;
+            if let Some(info) = &w.item_info {
+                for p in info
+                    .points()
+                    .iter()
+                    .filter(|p| p.kind == 0 && crate::dat::tpoints::registered(masks, p.kind, p.bit))
+                {
+                    let point = lua.create_table()?;
+                    point.set("zone", p.zone)?;
+                    point.set("x", p.x)?;
+                    point.set("y", p.y)?;
+                    point.set("z", p.z)?;
+                    rows.push(point)?;
+                }
+            }
+            Ok(Some(rows))
         })?,
     )?;
     type Request = (Table, Vec<u16>, Option<String>, Option<String>);

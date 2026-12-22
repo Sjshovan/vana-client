@@ -42,6 +42,10 @@ local function same(a,b)
   return a and b and a.zone==b.zone and a.map==b.map and a.x==b.x and a.z==b.z and a.label==b.label
 end
 
+local function same_route(a,b)
+  return same(a,b) and (a.travel or "walk")== (b.travel or "walk")
+end
+
 local function forget(pin)
   local list=storage.character.pins or {}
   for i,item in ipairs(list) do
@@ -79,8 +83,8 @@ end
 -- live navigation, so starting a confirmed leg doesn't launch a second search.
 function app.preview(pin,mode,cached)
   directions=nil
-  if not guide or not same(guide.pin,pin) then
-    if guide and guide.path and same(guide.pin,storage.character.destination) then
+  if not guide or not same_route(guide.pin,pin) then
+    if guide and guide.path and same_route(guide.pin,storage.character.destination) then
       suspended=guide
       suspended.search,suspended.repair=nil,nil
     end
@@ -101,7 +105,7 @@ function app.close()
     if not active then
       directions.cached=guide
       guide,view=nil,nil
-    elseif not same(state.pin,active) then
+    elseif not same_route(state.pin,active) then
       directions=nil
     end
   end
@@ -157,9 +161,21 @@ function app.options(mode,steps,page)
   screen_key=nil
 end
 
+function app.travel(mode)
+  if not state or not state.pin or (state.pin.travel or "walk")==mode then return end
+  local candidate={}
+  for k,v in pairs(state.pin) do candidate[k]=v end
+  candidate.travel,candidate.landing,candidate.onFoot=mode,nil,nil
+  app.preview(candidate,state.guidance)
+end
+
 function app.start()
-  if not state or state.mode~="preview" or not state.view or not state.view.path then return end
+  if not state or state.mode~="preview" or not state.view then return end
+  local zones=state.view.zones
+  if not state.view.path and not (zones and zones.rides and zones.rides[1]
+      and (state.view.status=="Use Home Point" or state.view.status:match("^Board "))) then return end
   local pin=state.pin
+  if zones and zones.landing then pin.landing=zones.landing end
   if pin.x and not same(storage.character.destination,pin) then
     forget(storage.character.destination)
     save(pin)
@@ -319,13 +335,13 @@ local function frame(dt)
   end
   local preview=state and state.mode=="preview"
   if suspended and not preview then
-    if same(suspended.pin,pin) then
+    if same_route(suspended.pin,pin) then
       finish_route()
       guide=suspended
     end
     suspended=nil
   end
-  if guide and not same(guide.pin,preview and state.pin or pin) then finish_route() end
+  if guide and not same_route(guide.pin,preview and state.pin or pin) then finish_route() end
   -- The regular map follows the active guide too. Only Directions previews a different pin.
   if state and state.tab=="map" and (preview or pin) and not panel.touching() then
     guide=guide or Guide.new(preview and state.pin or pin)

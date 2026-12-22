@@ -190,6 +190,15 @@ local function instructions(view,pin,detail)
   local list={}
   local function add(title,sub) list[#list+1]={title=title,sub=sub} end
   local zones,d=view.zones,view.distance
+  local rides=zones.rides or {}
+  local function onward(i)
+    local ride=rides[i-1]
+    if ride then
+      add(ride.label.." to "..M.name(zones[i]),ride.label=="Home Point" and "Choose a registered crystal" or "Check departure and fare")
+    else
+      add(detail and "Continue to "..M.name(zones[i]) or M.name(zones[i]),i==#zones and "Destination" or "Next zone")
+    end
+  end
   if detail then
     for _,turn in ipairs(view.turns) do
       if turn.index>=view.first and (not view.entry or turn.remaining<=view.entry.remaining) then
@@ -197,12 +206,13 @@ local function instructions(view,pin,detail)
         d=turn.remaining
       end
     end
-    add(zones[2] and "Enter "..M.name(zones[2]) or "Arrive at pin",math.ceil(d).." yalms")
-    for i=3,#zones do add("Continue to "..M.name(zones[i]),"Turns available after zoning") end
+    if rides[1] then add("Walk to "..rides[1].label,math.ceil(d).." yalms") onward(2)
+    else add(zones[2] and "Enter "..M.name(zones[2]) or "Arrive at pin",math.ceil(d).." yalms") end
+    for i=3,#zones do onward(i) end
   else
-    add(M.name(zones[1]),math.ceil(d).." yalms"..(zones[2] and " to "..M.name(zones[2]) or " to pin"))
+    add(M.name(zones[1]),math.ceil(d).." yalms"..(rides[1] and " to "..rides[1].label or zones[2] and " to "..M.name(zones[2]) or " to pin"))
     if not zones[2] then add(pin.label or "Map pin","Destination") end
-    for i=2,#zones do add(M.name(zones[i]),i==#zones and "Destination" or "Next zone") end
+    for i=2,#zones do onward(i) end
   end
   return list
 end
@@ -290,7 +300,7 @@ function M.guidance(screen,u,view,mode,x,y,label,line,name)
   if view.distance then
     hud.remove("turnStatus")
     local ahead=math.max(0,math.ceil(view.distance-(turn and turn.remaining or 0)))
-    local suffix=turn and " ahead" or view.zones and view.zones[2] and " to exit" or " to pin"
+    local suffix=turn and " ahead" or view.zones and view.zones.rides and view.zones.rides[1] and " to stop" or view.zones and view.zones[2] and " to exit" or " to pin"
     local icon_x,icon_y=tx+34,ty+42
     if turn and turn.label~="Turn around" then
       turn_icon(stroke,"turnMark",icon_x,icon_y,turn.label=="Turn left",pale)
@@ -658,14 +668,28 @@ function M.show(me,screen,u,state,app,arrive,map)
   local title=pin and short(pin.label or M.name(pin.zone),22) or "Where to?"
   if preview then
     local mode=state.guidance
+    local travel=pin.travel or "walk"
     local current=active and active.zone==pin.zone and active.map==pin.map and active.x==pin.x and active.z==pin.z
+      and (active.travel or "walk")==travel
     if current then button("stop",left,H-68,86,51,"End",function() app.go(nil) end,blue,red,edge) end
     local function options(m,steps,page) app.options(m,steps,page) end
-    text("label",left,74,title,25,pale,true)
-    if detail then text("from",left,116,"From your location",17,muted)
-    else search(left,111,190) end
+    box("zones",left,65,211,44,clear,10)
+    click("zones",function() app.picker() end)
+    box("glass",left+1,78,14,14,ink,11,7,teal)
+    line("handle",left+14,91,6,6,2,teal)
+    text("label",left+29,76,short(title,16),19,pale,true)
+    for i,label in ipairs({"Walk","Crystal","Ship"}) do
+      local key=label:lower()
+      local chosen=key==travel
+      local id="travel"..label
+      local x=left+(i-1)*116
+      box(id,x,112,106,42,chosen and {20,57,81,255} or blue,10,11,chosen and teal or edge)
+      hud.image(id.."Icon",{x=(x+8)*u,y=121*u,w=24*u,h=24*u,path=key..".png",layer=13})
+      text(id.."Label",x+36,123,label,17,chosen and teal or pale,true)
+      click(id,function() app.travel(key) end)
+    end
     if view and view.path then
-      link("steps",W-141,detail and 105 or 111,121,detail and "Overview" or "View steps",
+      link("steps",W-135,65,115,detail and "Overview" or "View steps",
         function() options(mode,not detail) end,teal,"right")
       local items=instructions(view,pin,detail)
       local count=#items>4 and 3 or 4
@@ -698,9 +722,14 @@ function M.show(me,screen,u,state,app,arrive,map)
       primary("start",current and "Resume" or "Start",app.start,true,current)
     else
       text("status",left,180,view and view.status or "Finding path",20,gold,true)
+      if view and view.zones and view.zones.rides and view.zones.rides[1]
+          and (view.status=="Use Home Point" or view.status:match("^Board ")) then
+        primary("start",current and "Resume" or "Start",app.start,true,current)
+      end
       if view and view.zones then
         for i=2,math.min(6,#view.zones) do
-          text("via"..i,left,169+i*32,(i-1)..". "..short(M.name(view.zones[i]),25),18,muted)
+          local ride=view.zones.rides and view.zones.rides[i-1]
+          text("via"..i,left,169+i*32,(ride and ride.label.." to " or (i-1)..". ")..short(M.name(view.zones[i]),21),18,muted)
         end
       end
       if view and view.status=="Arrived" then

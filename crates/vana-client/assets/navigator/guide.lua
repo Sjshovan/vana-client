@@ -1,5 +1,6 @@
 local routes = require("routes")
 local walk = require("walk")
+local transit = require("transit")
 local Guide = {}
 Guide.__index = Guide
 
@@ -14,7 +15,22 @@ function Guide:plan(me)
   self.path, self.search, self.retry, self.index = nil, nil, nil, 1
   self.progress,self.repair,self.detour,self.retry_join=nil,nil,nil,nil
   local lines = game.zone_lines()
-  self.zones = routes.zones(me.zone, pin.zone, lines, self.blocked)
+  self.ride=nil
+  if pin.landing==me.zone then pin.onFoot=true end
+  if (pin.travel=="ship" or pin.travel=="crystal") and not pin.onFoot and pin.zone~=me.zone then
+    self.zones,self.status=transit.plan(me,pin,lines,self.blocked)
+    if not self.zones then
+      if self.status=="Checking Home Points" then
+        self.waiting=self.waiting or os.clock()
+        if os.clock()-self.waiting<4 then self.retry=os.clock()+0.5
+        else self.status="Home Points unavailable" end
+      end
+      return
+    end
+    self.ride=self.zones.rides[1]
+  else
+    self.zones = routes.zones(me.zone, pin.zone, lines, self.blocked)
+  end
   if not game.floor(here.x, here.z, here.y) then
     self.status = "Waiting for ground"
     self.retry = os.clock() + 0.5
@@ -26,7 +42,14 @@ function Guide:plan(me)
     return
   end
   local goals = {pin}
-  if self.zones[2] then
+  if self.ride then
+    if walk.distance(here,self.ride)<3 and math.abs(here.y-self.ride.y)<3 then
+      self.status=self.ride.label=="Home Point" and "Use Home Point" or "Board "..self.ride.label
+      self.retry=os.clock()+2
+      return
+    end
+    goals={self.ride}
+  elseif self.zones[2] then
     goals = routes.exits(me.zone, self.zones[2], lines)
   elseif not pin.x then
     self.status = "Arrived"
@@ -309,6 +332,10 @@ function Guide:update(me)
   end
   if not self.path then return view end
   local finish=self.path[#self.path]
+  if self.ride and walk.distance(p,finish)<3 and math.abs(p.y-finish.y)<3 then
+    view.status=self.ride.label=="Home Point" and "Use Home Point" or "Board "..self.ride.label
+    return view
+  end
   if walk.distance(p,finish)<1.1 and math.abs(p.y-finish.y)<1.5 and walk.reaches(p,finish) then
     if self.zones[2] then view.status="Cross the exit"
     elseif self.pin.map and (game.map() or {}).number~=self.pin.map then view.status="Different map page"

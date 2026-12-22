@@ -9,6 +9,11 @@ const RECEIPT: &str = ".vana-bundle";
 const FILES: &[(&str, &[u8])] = &[
     ("mod.toml", include_bytes!("../../../assets/navigator/mod.toml")),
     ("init.lua", include_bytes!("../../../assets/navigator/init.lua")),
+    ("transit.lua", include_bytes!("../../../assets/navigator/transit.lua")),
+    ("walk.png", include_bytes!("../../../assets/navigator/walk.png")),
+    ("ship.png", include_bytes!("../../../assets/navigator/ship.png")),
+    ("crystal.png", include_bytes!("../../../assets/navigator/crystal.png")),
+    ("transport-icons.txt", include_bytes!("../../../assets/navigator/transport-icons.txt")),
     ("guide.lua", include_bytes!("../../../assets/navigator/guide.lua")),
     ("links.lua", include_bytes!("../../../assets/navigator/links.lua")),
     ("panel.lua", include_bytes!("../../../assets/navigator/panel.lua")),
