@@ -43,6 +43,9 @@ servers as simple as picking a profile at login.
 - **Wayfinder GPS.** I want to improve routes through tricky terrain and across zones, then add
   directions to specific NPCs and mission objectives.
 
+I’ve got more planned, too. I’ll keep refining what’s already there, fixing bugs, and adding new
+features as I go.
+
 ## Getting started on Android
 
 This fork currently provides source code. To try these changes, [build the ARM64 APK](android/README.md#building)
