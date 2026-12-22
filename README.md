@@ -29,6 +29,20 @@ play on a phone without a controller or keyboard.
   pin or another zone while you control your character. Check your server's rules before enabling it
   under **Settings → Mods → Wayfinder**.
 
+## What’s next
+
+You can already assign a different game folder to each server. I want to make switching between
+servers as simple as picking a profile at login.
+
+- **Multiple server profiles.** Save a server address, account and game folder together under a name
+  you choose, much like profiles in Ashita or Windower. I’m also exploring fingerprint unlock for saved logins.
+- **Updates by profile.** Check for updates from the login screen and patch just the selected
+  installation. Where servers use identical files, I’d like to share those files to save space on your phone.
+- **Smarter voice input.** I’m experimenting with a small on-device AI model to help Vana recognise misheard
+  commands, emotes, chat channels and zone names. You’ll still review the message before sending it.
+- **Wayfinder GPS.** I want to improve routes through tricky terrain and across zones, then add
+  directions to specific NPCs and mission objectives.
+
 ## Getting started on Android
 
 This fork currently provides source code. To try these changes, [build the ARM64 APK](android/README.md#building)
