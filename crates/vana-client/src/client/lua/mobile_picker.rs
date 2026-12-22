@@ -222,10 +222,10 @@ pub(super) fn install(lua: &Lua, nav: &Table) -> mlua::Result<()> {
             Ok(Some(rows))
         })?,
     )?;
-    type Request = (Table, Vec<u16>, Option<String>, Option<String>);
+    type Request = (Table, Vec<u16>, Option<String>, Option<String>, Option<bool>);
     nav.set(
         "picker",
-        lua.create_function(|lua, (_zones, near, label, focus): Request| {
+        lua.create_function(|lua, (_zones, near, label, focus, saving): Request| {
             api::need(lua, "input.capture")?;
             let world = api::world(lua)?;
             let gu = api::gu(lua).ok();
@@ -309,7 +309,7 @@ pub(super) fn install(lua: &Lua, nav: &Table) -> mlua::Result<()> {
                 }
             }
             let request = serde_json::json!({
-                "label":label, "here":world.zone, "near":near, "zones":rows, "focus":focus,
+                "label":label, "saving":saving.unwrap_or(false), "here":world.zone, "near":near, "zones":rows, "focus":focus,
                 "items":targets[..shown].iter().map(destinations::Row::item).collect::<Vec<_>>(),
                 "ready":world.journal.complete()
             })

@@ -46,10 +46,10 @@ local function same_route(a,b)
   return same(a,b) and (a.travel or "walk")== (b.travel or "walk")
 end
 
-local function forget(pin)
+local function forget(pin,remove_bookmark)
   local list=storage.character.pins or {}
   for i,item in ipairs(list) do
-    if same(pin,item) then table.remove(list,i) return end
+    if same(pin,item) and (remove_bookmark or not item.bookmark) then table.remove(list,i) return end
   end
 end
 
@@ -57,11 +57,20 @@ local function save(pin)
   published=nil
   local s=storage.character
   s.pins=s.pins or {}
+  local used={}
   for i,old in ipairs(s.pins) do
-    if old.label==pin.label and old.zone==pin.zone and old.map==pin.map then
-      s.pins[i]=pin
-      return
+    if old.zone==pin.zone and old.map==pin.map then
+      used[old.label]=true
+      if old.label==pin.label and (same(old,pin) or not old.bookmark and not pin.bookmark) then
+        if not old.bookmark or pin.bookmark then s.pins[i]=pin end
+        return
+      end
     end
+  end
+  local base,n=pin.label,2
+  while used[pin.label] do
+    pin.label=base.." ("..n..")"
+    n=n+1
   end
   table.insert(s.pins,1,pin)
 end
@@ -187,7 +196,7 @@ function app.start()
 end
 
 function app.remove(on_map)
-  forget(storage.character.destination)
+  forget(storage.character.destination,true)
   app.go(nil)
   if on_map then app.open("map") end
 end
@@ -203,12 +212,23 @@ function app.keep()
   screen_key=nil
 end
 
-function app.picker(pin,entry)
+function app.bookmark(pin)
+  local me=game.player()
+  if not me or not me.pos then return end
+  if not pin then
+    local map=game.map()
+    pin={zone=me.zone,x=me.pos.x,y=me.pos.y,z=me.pos.z,
+         map=map and map.zone==me.zone and map.number or nil,label=panel.name(me.zone)}
+  end
+  app.picker(pin,nil,true)
+end
+
+function app.picker(pin,entry,saving)
   if nav and nav.picker then
     local ids,nearby=panel.ids()
-    local ok,shown=pcall(nav.picker,ids,nearby,pin and pin.label or nil,entry)
+    local ok,shown=pcall(nav.picker,ids,nearby,pin and pin.label or nil,entry,saving)
     if ok and shown then
-      pending={pin=pin}
+      pending={pin=pin,saving=saving}
       return
     end
   end
@@ -219,7 +239,7 @@ local function poll_choice()
   if not pending then return end
   local zone,text,objective=nav.choice()
   if not zone then return end
-  local pin=pending.pin
+  local pin,saving=pending.pin,pending.saving
   pending=nil
   if objective then
     app.preview(objective)
@@ -229,7 +249,15 @@ local function poll_choice()
     app.open("map",{zone=zone,label=panel.name(zone)},"draft")
   elseif zone==0 and pin and text~="" then
     local renamed={zone=pin.zone,x=pin.x,y=pin.y,z=pin.z,map=pin.map,label=text}
-    if same(pin,storage.character.destination) then
+    if saving then
+      renamed.bookmark=true
+      save(renamed)
+      if state then
+        if state.pin==pin and state.mode=="draft" then state.pin=renamed end
+        state.notice="Saved "..renamed.label
+        screen_key=nil
+      end
+    elseif same(pin,storage.character.destination) then
       app.place(renamed)
       app.open("map",renamed,"selected")
     else app.open("map",renamed,"draft") end
@@ -265,7 +293,7 @@ commands.register("gps",function(cmd,...)
     chat.add("GPS: No exact match. Try //gps zones.")
   elseif what=="save" and name~="" and #name<=64 then
     local p=me.pos
-    save({zone=me.zone,x=p.x,y=p.y,z=p.z,map=(game.map() or {}).number,label=name})
+    save({zone=me.zone,x=p.x,y=p.y,z=p.z,map=(game.map() or {}).number,label=name,bookmark=true})
     chat.add("GPS: Saved "..name..".")
     if state then app.open("pins") end
   elseif what=="go" then

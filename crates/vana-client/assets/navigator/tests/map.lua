@@ -79,8 +79,10 @@ for _=1,10 do frame() end
 assert(ui.route1 and ui.start and not next(shapes) and not storage.character.destination)
 assert(ui.travelWalk and ui.travelShip and ui.travelCrystal,"Directions needs three travel choices")
 tap("travelShip")
+for _=1,40 do if ui.start then break end frame() end
 assert(ui.travelShipIcon and ui.start and not storage.character.destination)
 tap("travelWalk")
+for _=1,40 do if ui.steps then break end frame() end
 tap("steps")
 assert(ui.step1 and ui.step1.text:find("Arrive"))
 tap("modeTrail")
@@ -717,4 +719,63 @@ do
   frame()
   assert(modal and ui.close and ui.find)
   tap("close")
+end
+
+-- Saves are intentional bookmarks, independent of route replacement or cancellation.
+do
+  storage.character={}
+  local reply
+  nav={picker=function(_,_,label,_,saving)
+    assert(saving and label)
+    return true
+  end,choice=function()
+    if reply then local r=reply reply=nil return r[1],r[2] end
+  end}
+  reload()
+  tap("gps")
+  assert(ui.saveHere and ui.pins and not ui.savePin,"offer Save here on an empty map")
+  tap("saveHere")
+  reply={-1,""}
+  frame()
+  assert(not storage.character.pins and ui.find)
+  tap("saveHere")
+  local capture=me.pos.x
+  me.pos.x=me.pos.x+2
+  reply={0,"Camp"}
+  frame()
+  assert(storage.character.pins[1].x==capture and not storage.character.destination)
+  assert(ui.saveNotice and ui.pins)
+  tap("map",ui.map.x+ui.map.w/2+30,ui.map.y+ui.map.h/2)
+  assert(ui.savePin)
+  tap("savePin")
+  reply={0,"Camp"}
+  frame()
+  local pins=storage.character.pins
+  assert(#pins==2 and pins[1].label~=pins[2].label and not storage.character.destination)
+  assert(ui.directions,"save leaves the dropped pin selected")
+  tap("pins")
+  assert(ui.row1 and ui.row2)
+  tap("row1")
+  tap("directions")
+  for i=1,12 do frame() end
+  tap("start")
+  local original=storage.character.destination
+  assert(original and #pins==2)
+  tap("gps")
+  tap("back")
+  tap("saveHere")
+  reply={0,"My spot"}
+  frame()
+  assert(storage.character.destination==original and #pins==3)
+  tap("pins")
+  tap("row3")
+  tap("directions")
+  for i=1,12 do frame() end
+  tap("start")
+  assert(#pins==3 and storage.character.destination~=original,"switching destinations must keep bookmarks")
+  reload()
+  tap("gps")
+  tap("back")
+  tap("pins")
+  assert(ui.row3 and not ui.row4)
 end

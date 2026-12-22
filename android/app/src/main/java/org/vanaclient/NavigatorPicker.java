@@ -134,7 +134,7 @@ final class NavigatorPicker extends Dialog {
         page.setBackgroundColor(INK);
         LinearLayout top = strip(LinearLayout.HORIZONTAL);
         if (rename) {
-            top.addView(text("Rename pin", 20, TEXT, true), flex());
+            top.addView(text(data.optBoolean("saving") ? "Save location" : "Rename pin", 20, TEXT, true), flex());
         } else {
             for (String name : new String[]{"Zones","NPCs","Missions","Quests","Players"}) {
                 TextView tab = text(name, 15, TEXT, true);
@@ -201,7 +201,7 @@ final class NavigatorPicker extends Dialog {
         }
 
         if (rename) {
-            TextView save = action("Save name", true);
+            TextView save = action(data.optBoolean("saving") ? "Save pin" : "Save name", true);
             save.setOnClickListener(v -> saveName());
             LinearLayout.LayoutParams button = row(48);
             button.topMargin = dp(14);

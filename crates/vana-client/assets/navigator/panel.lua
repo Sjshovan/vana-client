@@ -760,7 +760,8 @@ function M.show(me,screen,u,state,app,arrive,map)
   end
   if state.previous_line then hint="Updating route…"
   elseif state.previous and view and view.status then hint=view.status end
-  text("hintLine",left+38,286,short(hint,32),17,muted)
+  if state.notice then text("saveNotice",left+38,286,short(state.notice,32),17,teal)
+  else text("hintLine",left+38,286,short(hint,32),17,muted) end
   local function small(id,col,row,label,fn,colour) link(id,left+38+col*143,316+row*53,134,label,fn,colour) end
   if state.mode=="remove" then
     small("cancel",0,0,"Cancel",back)
@@ -775,7 +776,9 @@ function M.show(me,screen,u,state,app,arrive,map)
     elseif state.previous then small("cancel",0,1,"Undo",function() app.relocate(state.previous,true) end)
     elseif pin and pin.x then small("remove",0,1,"Remove",function() app.open("map",pin,"remove") end)
     elseif active then small("stop",0,0,"End route",function() app.go(nil) end) end
-    if #(storage.character.pins or {})>0 then small("pins",1,1,"Saved pins",function()app.open("pins")end) end
+    small("pins",1,1,"Saved pins",function()app.open("pins")end)
+    small("saveHere",0,2,"Save here",function()app.bookmark()end)
+    if pin and pin.x then small("savePin",1,2,"Save pin",function()app.bookmark(pin)end) end
     if pin then primary("directions","Directions",function() app.preview(pin) end)
     else primary("find","Find a destination",function() app.picker() end) end
   end
