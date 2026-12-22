@@ -25,6 +25,7 @@ end
 -- Use the actual drawn rectangles. Mouse clicks still go through hud.on.
 local targets, held, pending = {}
 local moving,draw_controls,location
+local card_positions={}
 
 function M.update_location(me)
   if location then location(me) end
@@ -35,6 +36,7 @@ function M.reset(keep_map)
   targets,pending,transform={},nil,nil
   if not keep_map then held,pinch=nil,nil end
   moving,draw_controls,location=nil,nil,nil
+  card_positions={}
 end
 
 local function inside(id, e)
@@ -166,6 +168,24 @@ local function kit(screen,u)
 end
 
 local clear,edge,dark,red={0,0,0,1},{47,93,143,255},{8,28,47,255},{245,91,79,255}
+-- Keep the neon trim inset between the rounded corners on both draggable cards.
+local function card(box,u,id,trim,x,y,w,h,layer,radius,border)
+  local old=card_positions[id]
+  if old and old.x==x and old.y==y and old.u==u then return end
+  box(id,x,y,w,h,ink,layer,radius,border)
+  local strip={x=(x+radius)*u,y=y*u,w=(w-2*radius)*u,h=2*u,layer=layer+1}
+  -- Passing a path to hud.image decodes the PNG. A drag only changes the bounds.
+  if old then hud.set(trim,strip)
+  else strip.path="accent.png" hud.image(trim,strip) end
+  card_positions[id]={x=x,y=y,u=u}
+end
+
+function M.clear_turn()
+  card_positions.turnCard=nil
+  hud.remove("turnCard")
+  hud.remove("turnAccent")
+end
+
 local function instructions(view,pin,detail)
   local list={}
   local function add(title,sub) list[#list+1]={title=title,sub=sub} end
@@ -265,7 +285,7 @@ function M.guidance(screen,u,view,mode,x,y,label,line,name)
   else hud.remove("zoneStrip") end
   -- Keep the drag target alive between manoeuvres, including on a straight final leg.
   local tx,ty=position(screen,u,"turnCard",224,84)
-  box("turnCard",tx,ty,224,84,{17,48,78,250},10,16,teal)
+  card(box,u,"turnCard","turnAccent",tx,ty,224,84,10,16,{54,226,255,255})
   local turn=view.next_turn
   if view.distance then
     hud.remove("turnStatus")
@@ -353,8 +373,7 @@ function M.show(me,screen,u,state,app,arrive)
       draw_controls=function(x,y)
         if x==last_x and y==last_y then return end
         last_x,last_y=x,y
-        box("guiding",x,y,375,72,ink,8,15,edge)
-        hud.image("accent",{path="accent.png",x=(x+15)*u,y=y*u,w=345*u,h=2*u,layer=9})
+        card(box,u,"guiding","accent",x,y,375,72,8,15,edge)
         text("goal",x+17,y+12,short(active.label or M.name(active.zone),17),19,pale,true)
         button("route",x+199,y+13,78,45,"Route",nil,blue,pale,edge)
         button("end",x+296,y+13,61,45,"End",nil,blue,{255,144,156,255},edge)

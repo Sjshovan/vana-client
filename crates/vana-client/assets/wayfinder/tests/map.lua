@@ -21,6 +21,11 @@ hud.screen = function() return screen end
 hud.text = function(id,spec) ui[id]=spec end
 hud.map = hud.text
 hud.image = hud.text
+hud.set = function(id,fields)
+  local item=assert(ui[id],id)
+  assert(not fields.path,"moving a card should not reload its PNG")
+  for k,v in pairs(fields) do item[k]=v end
+end
 hud.bubble,hud.rect,hud.tri=hud.text,hud.text,hud.text
 hud.remove = function(id) ui[id], clicks[id] = nil,nil end
 hud.clear = function() ui,clicks = {},{} end
@@ -439,6 +444,9 @@ local turn,bar=assert(ui.turnCard),assert(ui.guiding)
 move_card("turnCard",530,122)
 assert(math.abs(ui.turnCard.x-turn.x-530)<0.01 and ui.maneuver.x==ui.turnCard.x+124)
 assert(ui.guiding.x==bar.x and ui.turnMarka1.x>530)
+assert(ui.turnAccent and ui.turnAccent.x==ui.turnCard.x+ui.turnCard.round and ui.turnAccent.y==ui.turnCard.y,
+  "the turn accent follows the drag independently of Route and End")
+assert(ui.turnAccent.path==ui.accent.path and ui.turnAccent.h==ui.accent.h)
 move_card("end",600,-220)
 assert(storage.character.destination==goal and not ui.map and saves==2)
 assert(math.abs(ui.guiding.x-bar.x-600)<0.01 and ui.stops.x==ui.guiding.x+34 and ui.route.x==ui.guiding.x+398)
@@ -456,7 +464,7 @@ tap("route")
 assert(ui.map and ui.start)
 tap("close")
 tap("end")
-assert(not storage.character.destination and not ui.guiding and not ui.turnCard)
+assert(not storage.character.destination and not ui.guiding and not ui.turnCard and not ui.turnAccent)
 
 -- Centre the gesture on a known map point. No placement on release, even if
 -- the fingers lift on different frames. Drag the chart, then place a precise pin.

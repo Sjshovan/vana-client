@@ -53,12 +53,21 @@ game.camera=function()return {eye=eye}end
 local hud_items={}
 hud.text=function(id,item) hud_items[id]=item end
 hud.bubble,hud.rect,hud.tri=hud.text,hud.text,hud.text
+local loads=0
+hud.image=function(id,item) loads=loads+1 hud.text(id,item) end
+local function check_accent()
+  local card,accent=hud_items.turnCard,assert(hud_items.turnAccent,"missing turn card accent")
+  assert(accent.path=="accent.png" and accent.layer>card.layer and accent.layer<hud_items.ahead.layer)
+  assert(accent.y==card.y and accent.x==card.x+card.round and accent.w==card.w-2*card.round)
+end
 hud.remove=function(id) hud_items[id]=nil end
 pointer.show(me,pin,b,tostring,{width=800,height=400},1,"both")
 assert(hud_items.maneuver and hud_items.maneuver.text:find("Turn left"))
+check_accent()
 assert(not hud_items.zoneStrip,"a local pin needs no zone list")
 local function paint(v)
   pointer.show(me,pin,v,tostring,{width=800,height=400},1,"both")
+  check_accent()
 end
 paint({distance=20,zones={117,116,241},point=b.point,next_turn={label="Turn right",remaining=15}})
 assert(hud_items.turnCard and hud_items.maneuver.text=="Turn right" and hud_items.ahead.text=="5 yalms ahead")
@@ -80,7 +89,10 @@ pointer.show(me,pin,{leg=path,zones=b.zones,first=1,status="No safe return found
 assert(not tris.arrow1 and not tris.trail1 and not hud_items.maneuver,"drop stale directions when a repair fails")
 assert(hud_items.turnCard and hud_items.turnStatus and not hud_items.turnMarka1,
   "failed repairs leave a status card without a stale arrow")
+check_accent()
+assert(loads==1,"reuse the accent between frames and turns")
 pointer.clear()
+assert(not hud_items.turnAccent)
 assert(not hud_items.maneuver and not hud_items.turnCard and not hud_items.turnStatus)
 local function show(mode)
   pointer.show(me,pin,fixed,tostring,{width=800,height=400},1,mode)

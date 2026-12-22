@@ -93,7 +93,8 @@ function M.clear()
   last,last_mode,waiting=nil,nil,nil
   draw.clear()
   hud.remove("zoneStrip")
-  for _,id in ipairs({"turnCard","distanceCard","ahead","turnMarka1","turnMarka2","turnMarkb1","turnMarkb2",
+  panel.clear_turn()
+  for _,id in ipairs({"distanceCard","ahead","turnMarka1","turnMarka2","turnMarkb1","turnMarkb2",
       "turnMarkc1","turnMarkc2","turnMarkd1","turnMarkd2"}) do hud.remove(id) end
   hud.remove("distance")
   hud.remove("stops")
