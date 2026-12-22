@@ -1,13 +1,16 @@
 <p align="center"><img src="assets/vana-client.png" alt="vana-client icon" width="160"></p>
 
-<p align="center"><a href="https://ko-fi.com/K3K51TO6S1"><img src="https://ko-fi.com/img/githubbutton_sm.svg" alt="Support me on Ko-fi"></a></p>
-
 # Vana Client for Android
 
-This is **Sjshovan’s Android fork** of [lenonk’s Vana Client](https://github.com/lenonk/vana-client), a
-native FINAL FANTASY XI client written in Rust. It builds on
-[arusiasotto’s Android port](https://github.com/arusiasotto/vana-client) and focuses on playing XI on
-a phone without carrying a controller or keyboard.
+This is my fork of [arusiasotto’s Android port](https://github.com/arusiasotto/vana-client) of
+[lenonk’s Vana Client](https://github.com/lenonk/vana-client), a native FINAL FANTASY XI client written
+in Rust. My goal is to make XI comfortable to play on a phone without carrying a controller or keyboard.
+
+<p align="center">
+  <a href="https://ko-fi.com/T8V12CVV2B" target="_blank" rel="noopener noreferrer">
+    <img src="https://storage.ko-fi.com/cdn/kofi5.png?v=6" height="36" alt="Buy me a Coffee +1 on Ko-fi">
+  </a>
+</p>
 
 ## What this fork adds
 
