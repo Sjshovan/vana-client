@@ -62,13 +62,19 @@ In Classic, open a current quest or mission description. In Modern, select its r
 Closing a preview leaves the previous destination active. At an objective, **Choose another step** lets you
 choose the next stop. Arrival alone does not prove that you interacted with a target or finished a step.
 
-The same search works without opening the journal first.
+The same search works without opening the journal first. **Missions** and **Quests** initially show
+the full named catalogue from the installation. **Show active only** filters that catalogue by your
+character's journal. **Show all** restores it. Browsing doesn't change your progress or unlock content.
+The picker reads the full lists on a worker thread the first time you open each tab. It skips known
+reserved slots in the game's name tables. A character can have no active quests and still browse the list.
+Use the journal name in your search to distinguish duplicate titles. For example, **Windurst Magicite**
+finds the Windurst mission.
 
 | Category | Coverage |
 | --- | --- |
 | Zones | Named zones from the current installation, grouped by region. A named area may have no known walking route. |
-| NPCs | Nearby visible NPCs and guide locations. Enter at least three letters to search the installed name files as well. **Zone only** indicates a name record without coordinates. These files also contain monsters and event actors. |
-| Missions and Quests | Current entries in the loaded journal. Open the in-game journal if the client is still waiting for progress. **Find a place** keeps the journal description available while you search manually. |
+| NPCs | Nearby visible NPCs and guide locations. Exact names can be short. Type three or more characters for partial matches in the installed name files. **Zone only** indicates a name record without coordinates. These files also contain monsters and event actors. |
+| Missions and Quests | All installed logs, including unstarted and completed entries. Open the in-game journal if the active filter is waiting for progress. **Find a place** keeps the journal description available while you search manually. |
 | Players | Visible nearby players. Coordinates are checked when selected and stay fixed even if the player moves. |
 
 The starter guide covers Windurst 1-1 and 1-2, plus the hand-in locations for Teacher's Pet, Mihgo's Amigo,
@@ -87,6 +93,8 @@ to the bundled catalogue.
   Set `npc` to true for places that should also appear under NPCs. Omit `pos` for a zone-only reference.
 - Each `guides` key is `m:<mission log>:<entry index>` or `q:<quest area>:<entry number>`.
   The ordered rows pair a place label with a short action. Reuse a place for return trips.
+- Optional `pages` values are paths under `https://www.bg-wiki.com/ffxi/` for the same keys.
+  Optional `notes` values explain an entry that has no world pin, such as a cutscene or Mog House visit.
 - Verify each log key against the installed journal and test the approach on the intended server.
   Landmarks and objectives can vary by server. Avoid marking a cutscene-only copy of an NPC.
 
@@ -101,7 +109,15 @@ No game files are included in the guide.
 An optional offline importer adds references for more entries. It checks server records against the local
 name tables, including both actor ID and name. A **Journal client** identifies the client, a **Related contact**
 appears in the script, and a **Journal zone** is named in the journal text. These can be optional, past or future
-locations. A **Guide stop** or **Guide option** comes from a named mission target in QuestHelper.
+locations. A **Guide stop** or **Guide option** comes from a named target in QuestHelper. Its records
+include missions, quests, job unlocks and limit breaks. **Guide zone** refers to a named routing target.
+**Related zone** indicates a script with interactions in the area. A **Campaign officer** issues
+[Campaign Ops](https://ffxi.gamerescape.com/wiki/Campaign_Ops) for the nation in the title.
+**Starting NPC**, **Wiki NPC** and **Wiki zone** identify cross-references from BG Wiki.
+**Chapter opening** shows locations for the first child mission. A branch may have its own
+section on a shared walkthrough page. A completion record or Mog House visit can show a note
+instead of a destination. Tap that note for the original journal description.
+When available, **BG Wiki ↗** opens the walkthrough in your browser, which requires internet access.
 These are selectable leads. They do not imply automatic progress detection or a complete walkthrough.
 
 For a private development build, set `FFXI_CONFIG` to a local configuration with the installed game,
@@ -110,7 +126,17 @@ For a private development build, set `FFXI_CONFIG` to a local configuration with
 [Oxos QuestHelper](https://github.com/oxos-ffxi/Questhelper/tree/e1ac86a3471be18fd8e77fa7a55555613ff2402e)
 checkout. Its walkthrough data credits [FFXIclopedia](https://ffxiclopedia.fandom.com/) under
 [CC BY-SA 3.0](https://creativecommons.org/licenses/by-sa/3.0/). The importer adapts selected location
-and step references. It never runs downloaded Lua. It requires Python 3 on the build host.
+and step references. Set `VANA_CHRONICLE` to a local [FFXI Chronicle](https://github.com/jintawk/ffxi-chronicle/tree/23727ceda3256177139fc333c84f5dffb7d01ae4)
+checkout to match titles within each journal and add references to [BG Wiki](https://www.bg-wiki.com/).
+The importer reads named links and page addresses, leaving walkthrough text and pictures with the contributors.
+It never executes downloaded scripts. It requires Python 3 on the build host. An optional
+`VANA_GUIDE_AUDIT` path writes a local report of matched and unmatched log entries for review.
+Keep this report outside the repository.
+
+Supplemental contacts and area references include [Unity Concord](https://forum.square-enix.com/ffxi/archive/index.php/t-44944.html?s=c241678801b8750d9bf4f77584beccd9),
+[Records of Eminence](https://ffxi.gamerescape.com/wiki/Rolandienne), [Her Memories](https://ffxi.gamerescape.com/wiki/Her_Memories),
+[The Cardians' Duty](https://ffxi.gamerescape.com/wiki/The_Cardians%27_Duty), [Sahagin Key](https://ffxi.gamerescape.com/wiki/Sahagin_Key_Quest),
+[Provenance](https://ffxi.gamerescape.com/wiki/Provenance) and [Analyze](https://ffxi.gamerescape.com/wiki/Analyze%3A_Yorcia_Weald).
 
 Run `cargo test -p vana-client --lib generate_local_guide -- --ignored --nocapture`.
 Only a validated pack is written. Set `VANA_NAVIGATOR_PACK` to its absolute path when building a private APK.

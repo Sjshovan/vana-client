@@ -30,5 +30,35 @@ public final class DestinationIndexTest {
         assert !index.needsSearch("Quests","q:2:28");
         assert !index.needsSearch("Missions","m:1:4");
         assert !index.needsSearch("Quests","q:2:999");
+        DestinationIndex all = new DestinationIndex(4500);
+        all.add("Missions", "m:1:0", "The Zeruhn Report", "Speak to Makarim", "Zeruhn Mines", true);
+        assert all.onlyStop("Missions", "m:1:0") == -4502;
+        assert all.results("Missions", "", "Zeruhn").get(0).id == -4502;
+        assert index.results("Missions", "", "Zeruhn").isEmpty();
+        DestinationIndex.Browser view = new DestinationIndex.Browser(index);
+        assert view.showAll("Missions") && view.showAll("Quests");
+        assert !view.showAll("NPCs");
+        assert view.select("Missions") == null;
+        view.books.put("Missions", all);
+        assert view.select("Missions").results("Missions", "", "Zeruhn").size() == 1;
+        assert view.select("Quests") == null;
+        assert view.select("NPCs") == index;
+        all.add("Quests","q:2:18","News","Wiki zone · Bastok","Bastok",true,"News");
+        assert all.onlyStop("Quests","q:2:18") == -1;
+        assert all.results("Quests","q:2:18","").get(0).page.equals("News");
+        assert all.results("Missions","","").get(0).page.isEmpty();
+        view.activeOnly = true;
+        assert view.select("Missions") == index;
+        assert view.select("Quests") == index;
+        view.activeOnly = false;
+        assert view.select("Missions") == all;
+        DestinationIndex shared = new DestinationIndex();
+        shared.add("Missions", "m:0:9", "Magicite", "Guide stop · A", "Jeuno", true);
+        shared.add("Missions", "m:2:9", "Magicite", "Guide stop · B", "Jeuno", true);
+        assert shared.results("Missions", "", "Magicite").size() == 2;
+        assert shared.results("Missions", "", "windurst magicite").get(0).id == -3;
+        assert shared.results("Missions", "", "Magicite").get(0).log.equals("San d'Oria");
+        assert shared.results("Missions", "", "Magicite").get(1).log.equals("Windurst");
+        assert index.results("NPCs","","Hakkuru").get(0).log.isEmpty();
     }
 }

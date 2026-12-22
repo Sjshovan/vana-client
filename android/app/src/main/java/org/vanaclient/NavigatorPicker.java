@@ -50,13 +50,17 @@ final class NavigatorPicker extends Dialog {
     private int selection = -1;
     private final boolean rename;
     private ListView areas, places;
-    private TextView heading, regionHeading, back, reference;
+    private TextView heading, regionHeading, back, reference, wiki;
     private DestinationIndex.Item manual;
     private final DestinationIndex index = new DestinationIndex();
+    private final DestinationIndex.Browser browser = new DestinationIndex.Browser(index);
+    private final java.util.Set<String> loading = new java.util.HashSet<>();
+    private final java.util.Set<String> failed = new java.util.HashSet<>();
     private final Map<String, TextView> tabs = new LinkedHashMap<>();
     private final boolean journalReady;
     private String category = "Zones", entry = "";
 
+    private static native String catalogue(long id, boolean missions);
     private static native String zoneNames(long id, String query);
     private static native int[] matches(long id, String query);
     static native void complete(long id, int zone, String label);
@@ -69,9 +73,10 @@ final class NavigatorPicker extends Dialog {
             item = target;
             id = target.id;
             name = steps ? target.detail : target.title;
-            area = steps ? target.area : target.key.isEmpty() || single
+            String prefix = target.log.isEmpty() ? "" : target.log + "  ·  ";
+            area = steps ? target.area : prefix + (target.key.isEmpty() || single
                     ? target.detail + "  ·  " + target.area
-                    : target.available ? "See locations" : target.detail;
+                    : target.available ? "See locations" : target.detail);
         }
         Zone(Zone zone, String name, int choice) {
             id = choice;
@@ -96,12 +101,7 @@ final class NavigatorPicker extends Dialog {
         journalReady = data.optBoolean("ready");
         entry = data.isNull("focus") ? "" : data.getString("focus");
         if (!entry.isEmpty()) category = entry.startsWith("m:") ? "Missions" : "Quests";
-        JSONArray items = data.optJSONArray("items");
-        for (int i = 0; items != null && i < items.length(); i++) {
-            JSONObject item = items.getJSONObject(i);
-            index.add(item.getString("kind"), item.getString("key"), item.getString("title"),
-                    item.getString("detail"), item.getString("area"), item.getBoolean("available"));
-        }
+        fillIndex(index, data.optJSONArray("items"));
         JSONArray rows = data.getJSONArray("zones");
         for (int i = 0; i < rows.length(); i++) {
             Zone zone = new Zone(rows.getJSONArray(i));
@@ -180,7 +180,7 @@ final class NavigatorPicker extends Dialog {
             reference.setEllipsize(android.text.TextUtils.TruncateAt.END);
             reference.setOnClickListener(v -> {
                 if (manual != null) new android.app.AlertDialog.Builder(owner)
-                        .setTitle(manual.title).setMessage(manual.area)
+                        .setTitle(manual.title).setMessage(manual.detail + "\n\n" + manual.area)
                         .setPositiveButton("Close", null).show();
             });
             page.addView(reference, new LinearLayout.LayoutParams(-1, -2));
@@ -200,10 +200,24 @@ final class NavigatorPicker extends Dialog {
         } else {
             LinearLayout heads = strip(LinearLayout.HORIZONTAL);
             regionHeading = text("REGIONS", 12, MUTED, true);
+            regionHeading.setGravity(Gravity.CENTER);
+            regionHeading.setOnClickListener(v -> {
+                if (!entry.isEmpty() || !isJournal()) return;
+                browser.activeOnly = !browser.activeOnly;
+                failed.remove(category);
+                refresh();
+            });
+            regionHeading.setMinimumHeight(dp(42));
             heads.addView(regionHeading, weighted(0.36f));
-            heading = text("", 12, GOLD, true);
+            heading = text("", 13, GOLD, true);
+            heading.setPadding(dp(10), 0, 0, 0);
+            heading.setMaxLines(2);
+            heading.setEllipsize(android.text.TextUtils.TruncateAt.END);
             heads.addView(heading, weighted(0.64f));
-            page.addView(heads, row(34));
+            wiki = action("BG Wiki ↗", false);
+            wiki.setContentDescription("Open this walkthrough in your browser");
+            heads.addView(wiki);
+            page.addView(heads, row(42));
             LinearLayout body = strip(LinearLayout.HORIZONTAL);
             body.setGravity(Gravity.TOP);
             areas = list(true);
@@ -228,7 +242,7 @@ final class NavigatorPicker extends Dialog {
                         return;
                     }
                     if (entry.isEmpty() && !row.item.key.isEmpty()) {
-                        if (index.onlyStop(category, row.item.key) == -1) {
+                        if (current().onlyStop(category, row.item.key) == -1) {
                             browse(category, row.item.key);
                             return;
                         }
@@ -274,10 +288,57 @@ final class NavigatorPicker extends Dialog {
                 WindowManager.LayoutParams.SOFT_INPUT_STATE_ALWAYS_HIDDEN);
     }
 
+    private static void fillIndex(DestinationIndex index, JSONArray items) throws JSONException {
+        for (int i = 0; items != null && i < items.length(); i++) {
+            JSONObject item = items.getJSONObject(i);
+            index.add(item.getString("kind"), item.getString("key"), item.getString("title"),
+                    item.getString("detail"), item.getString("area"), item.getBoolean("available"),
+                    item.isNull("page") ? "" : item.getString("page"));
+        }
+    }
+
+    private boolean isJournal() {
+        return category.equals("Missions") || category.equals("Quests");
+    }
+
+    private DestinationIndex current() {
+        // Journal shortcuts can directly preview an active step before either book is loaded.
+        if (!entry.isEmpty() && !browser.books.containsKey(category)
+                && !index.results(category, entry, "").isEmpty()) return index;
+        return browser.select(category);
+    }
+
+    private void loadBook(String kind) {
+        if (failed.contains(kind) || !loading.add(kind)) return;
+        new Thread(() -> {
+            DestinationIndex loaded = null;
+            try {
+                String json = catalogue(id, kind.equals("Missions"));
+                if (json != null) {
+                    JSONObject data = new JSONObject(json);
+                    DestinationIndex book = new DestinationIndex(data.getInt("offset"));
+                    fillIndex(book, data.getJSONArray("items"));
+                    loaded = book;
+                }
+            } catch (JSONException ignored) {
+                // Leave the character's journal available even if the full index fails.
+            }
+            final DestinationIndex ready = loaded;
+            owner.runOnUiThread(() -> {
+                if (!isShowing()) return;
+                loading.remove(kind);
+                if (ready == null) failed.add(kind);
+                else browser.books.put(kind, ready);
+                if (kind.equals(category) && browser.showAll(kind)) refresh();
+            });
+        }, "navigator-journal").start();
+    }
+
     void showOrPreview() {
         int only = index.onlyStop(category, entry);
         if (only == -1) {
             show();
+            if (current() == null) refresh();
         } else {
             complete(id, only, "");
             owner.pickerClosed(this);
@@ -325,7 +386,7 @@ final class NavigatorPicker extends Dialog {
     };
 
     private void appendZoneNames(String query) {
-        if (query.length() < 3) return;
+        if (query.isEmpty()) return;
         String json = zoneNames(id, query);
         if (json == null) return;
         if (json.isEmpty()) {
@@ -360,21 +421,29 @@ final class NavigatorPicker extends Dialog {
         results.clear();
         boolean zonesOnly = category.equals("Zones");
         reference.setVisibility(manual == null ? View.GONE : View.VISIBLE);
-        if (manual != null) reference.setText(manual.title + "  ·  No guide yet. Search manually or tap for details.\n"
-                + manual.area.replace('\n', ' '));
+        if (manual != null) reference.setText(manual.title + "  ·  " + manual.detail
+                + "\nTap for journal details  ·  " + manual.area.replace('\n', ' '));
         areas.setVisibility(zonesOnly ? View.VISIBLE : View.GONE);
-        regionHeading.setVisibility(zonesOnly ? View.VISIBLE : View.GONE);
+        boolean filter = isJournal() && entry.isEmpty();
+        regionHeading.setVisibility(zonesOnly || filter ? View.VISIBLE : View.GONE);
+        regionHeading.setEnabled(filter);
+        regionHeading.setText(filter ? (browser.activeOnly ? "Show all" : "Show active only") : "REGIONS");
+        regionHeading.setTextColor(filter ? AQUA : MUTED);
+        regionHeading.setBackground(filter ? fill(FIELD) : null);
         for (Map.Entry<String, TextView> tab : tabs.entrySet()) {
             boolean active = tab.getKey().equals(category);
             tab.getValue().setTextColor(active ? AQUA : MUTED);
             tab.getValue().setBackground(active ? fill(0xff1d454c) : null);
         }
-        back.setText(entry.isEmpty() ? "Back to map" : "All " + category);
+        back.setText(entry.isEmpty() ? "Back to map" : "Back to " + category);
         input.setHint(entry.isEmpty() ? "Type or say a name" : "Find a stop, NPC or zone");
-        if (!zonesOnly) {
+        DestinationIndex selected = current();
+        if (selected == null) {
+            if (isShowing()) loadBook(category);
+        } else if (!zonesOnly) {
             boolean steps = !entry.isEmpty();
-            for (DestinationIndex.Item item : index.results(category, entry, q)) {
-                boolean single = !steps && index.onlyStop(category, item.key) != -1;
+            for (DestinationIndex.Item item : selected.results(category, entry, q)) {
+                boolean single = !steps && selected.onlyStop(category, item.key) != -1;
                 results.add(new Zone(item, steps, single));
             }
             if (category.equals("NPCs")) appendZoneNames(q);
@@ -396,13 +465,32 @@ final class NavigatorPicker extends Dialog {
         if (q.isEmpty()) {
             if (!entry.isEmpty()) empty = "This journal entry is no longer active.";
             else if (category.equals("Players")) empty = "No other visible players nearby.";
-            else if (category.equals("Missions") || category.equals("Quests"))
-                empty = journalReady ? "No active entries." : "Open your in-game journal to load progress.";
+            else if (browser.showAll(category)) empty = "No journal entries found in this installation.";
+            else if (isJournal())
+                empty = journalReady ? "No active entries. Tap Show all to browse." : "Open your in-game journal to load progress.";
         }
+        if (selected == null) empty = failed.contains(category)
+                ? "Journal unavailable. Check the installation or try active only."
+                : "Loading all " + category + "…";
         String section = zonesOnly ? (q.isEmpty() ? region : "Best matches") :
                 (category.equals("Players") ? "Nearby players  ·  Location at selection" :
-                (category.equals("NPCs") ? "Search 3+ letters for more locations and zone records" : "Active " + category));
-        if (!entry.isEmpty() && !results.isEmpty()) section = results.get(0).item.title + "  ·  Choose a location";
+                (category.equals("NPCs") ? "Search 3+ letters for more locations and zone records" : (browser.activeOnly ? "Active " : "All ") + category));
+        if (!entry.isEmpty() && !results.isEmpty()) {
+            DestinationIndex.Item first = results.get(0).item;
+            section = first.title + (first.available ? "  ·  Choose a location" : "  ·  Tap for details");
+        }
+        DestinationIndex.Item guide = manual;
+        if (!entry.isEmpty() && !results.isEmpty()) guide = results.get(0).item;
+        String page = guide == null ? "" : guide.page;
+        wiki.setVisibility(page.isEmpty() ? View.GONE : View.VISIBLE);
+        if (!page.isEmpty()) wiki.setOnClickListener(v -> {
+            android.net.Uri link = android.net.Uri.parse("https://www.bg-wiki.com/ffxi/" + page);
+            try {
+                owner.startActivity(new android.content.Intent(android.content.Intent.ACTION_VIEW, link));
+            } catch (android.content.ActivityNotFoundException noBrowser) {
+                android.widget.Toast.makeText(owner, "No web browser available.", android.widget.Toast.LENGTH_SHORT).show();
+            }
+        });
         heading.setText(results.isEmpty() ? empty : section + "   ·   " + results.size());
         ((BaseAdapter) areas.getAdapter()).notifyDataSetChanged();
         ((BaseAdapter) places.getAdapter()).notifyDataSetChanged();

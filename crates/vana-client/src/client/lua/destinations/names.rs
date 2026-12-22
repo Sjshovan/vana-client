@@ -15,6 +15,32 @@ pub fn lookup(label: &str) -> String {
     compact(name)
 }
 
+/// Some English journal files pad unused slots with numbered internal labels.
+pub fn reserved(title: &str) -> bool {
+    if matches!(title, "カンパニエミッション" | "Campaign Operation" | "JNQuest" | "（仮）" | "none" | "???")
+    {
+        return true;
+    }
+    let base = title.trim_end_matches(|c: char| c.is_ascii_digit());
+    base != title
+        && matches!(
+            base,
+            "FRクエスト"
+                | "ASミッション"
+                | "ATクエスト"
+                | "ZLシナリオ"
+                | "BSミッション"
+                | "WSミッション"
+                | "WGクエスト"
+                | "OTクエスト"
+                | "SDクエスト"
+                | "ATシナリオ"
+                | "BSクエスト"
+                | "Windurst Quest #"
+                | "FR Quest "
+        )
+}
+
 impl Directory {
     pub fn build<S: AsRef<str>>(entries: impl IntoIterator<Item = (u16, S)>) -> Self {
         let mut rows = Vec::new();
@@ -38,19 +64,40 @@ impl Directory {
 
     pub fn find(&self, query: &str) -> Vec<(u16, &str)> {
         let q = compact(query);
-        if q.chars().count() < 3 {
+        if q.is_empty() {
             return vec![];
         }
         let first = self.0.partition_point(|(k, _, _)| k < &q);
-        let prefix = self.0[first..].iter().take_while(|(k, _, _)| k.starts_with(&q));
-        let other = self.0.iter().filter(|(k, _, _)| !k.starts_with(&q) && k.contains(&q));
-        prefix.chain(other).take(40).map(|(_, z, n)| (*z, n.as_str())).collect()
+        let end = self.0.partition_point(|(k, _, _)| k <= &q);
+        let mut rows: Vec<_> = self.0[first..end].iter().map(|(_, z, n)| (*z, n.as_str())).collect();
+        if q.chars().count() >= 3 && rows.len() < 40 {
+            let prefix = self.0[end..].iter().take_while(|(k, _, _)| k.starts_with(&q));
+            let other = self.0.iter().filter(|(k, _, _)| !k.starts_with(&q) && k.contains(&q));
+            rows.extend(prefix.chain(other).take(40 - rows.len()).map(|(_, z, n)| (*z, n.as_str())));
+        }
+        rows
     }
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn skip_only_known_padding_and_allow_short_exact_names() {
+        for tag in
+            ["FRクエスト107", "カンパニエミッション", "Windurst Quest #22", "JNQuest", "（仮）", "Campaign Operation"]
+        {
+            assert!(reserved(tag), "{tag}");
+        }
+        for name in ["Odyssey", "限界への挑戦", "A Quest for Heroes", "Smokescreen I (W)"] {
+            assert!(!reserved(name), "{name}");
+        }
+        let names = Directory::build([(1, "Mi"), (2, "Milo")]);
+        assert_eq!(names.find("mi"), vec![(1, "Mi")]);
+        let names = Directory::build((1..=60).map(|n| (n, "Merchant")));
+        assert_eq!(names.find("Merchant").len(), 60);
+    }
 
     #[test]
     fn installed_names_resolve_to_distinct_zones_without_guessing_a_position() {

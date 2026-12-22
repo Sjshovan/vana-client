@@ -18,6 +18,9 @@ struct Picker {
     targets: Vec<destinations::Row>,
     exact: std::collections::HashMap<(u16, String), i32>,
     directory: Arc<OnceLock<Directory>>,
+    logs: Option<Arc<crate::dat::journal::Logs>>,
+    zones: std::collections::BTreeMap<u16, String>,
+    guide: Arc<destinations::Guide>,
     reply: Option<(i32, String)>,
 }
 static PICKER: Mutex<Option<Picker>> = Mutex::new(None);
@@ -112,7 +115,7 @@ pub(in crate::client) fn journal_button(ctx: &egui::Context, w: &mut World) {
     }
     let Some(key) = destinations::selected(w) else { return };
     let Some(lua) = panel(w) else { return };
-    let supported = lua.app_data_ref::<destinations::Guide>().is_some_and(|g| g.supports(&key));
+    let supported = lua.app_data_ref::<Arc<destinations::Guide>>().is_some_and(|g| g.supports(&key));
     let scale = (ctx.content_rect().height() / 480.).clamp(0.8, 2.5);
     let click = egui::Area::new(egui::Id::unique("Navigator journal directions"))
         .order(egui::Order::Foreground)
@@ -143,7 +146,7 @@ pub(in crate::client) fn journal_button(ctx: &egui::Context, w: &mut World) {
 pub(super) fn install(lua: &Lua, nav: &Table) -> mlua::Result<()> {
     super::super::tools_map::install(lua, nav)?;
     lua.set_app_data(Panel::default());
-    lua.set_app_data(destinations::Guide::load());
+    lua.set_app_data(Arc::new(destinations::Guide::load()));
     nav.set(
         "drawer",
         lua.create_function(|lua, available: bool| {
@@ -171,7 +174,7 @@ pub(super) fn install(lua: &Lua, nav: &Table) -> mlua::Result<()> {
             let gu = api::gu(lua).ok();
             let mut names = Places::default();
             let mut rows = Vec::new();
-            let mut zone_ids = Vec::new();
+            let mut zones = std::collections::BTreeMap::new();
             if label.is_none() {
                 let mut regions = std::collections::HashMap::new();
                 if let Some(ui) = gu {
@@ -190,13 +193,14 @@ pub(super) fn install(lua: &Lua, nav: &Table) -> mlua::Result<()> {
                     else {
                         continue;
                     };
-                    zone_ids.push(id);
+                    zones.insert(id, name.clone());
                     names.add(id, &name);
                     let area = regions.get(&id).map(String::as_str).unwrap_or("Other areas");
                     rows.push(serde_json::json!([id, name, area]));
                 }
             }
             // Read the installed name tables once for this world, away from the render and UI threads.
+            let zone_ids: Vec<_> = zones.keys().copied().collect();
             let directory = if label.is_none() {
                 let Some(mut panel) = lua.app_data_mut::<Panel>() else { return Ok(false) };
                 panel
@@ -228,11 +232,11 @@ pub(super) fn install(lua: &Lua, nav: &Table) -> mlua::Result<()> {
                 Arc::default()
             };
             let id = NEXT.fetch_add(1, Ordering::Relaxed);
-            let targets = if label.is_none() {
-                lua.app_data_ref::<destinations::Guide>().map(|g| g.rows(world)).unwrap_or_default()
-            } else {
-                Vec::new()
+            let Some(guide) = lua.app_data_ref::<Arc<destinations::Guide>>().map(|g| g.clone()) else {
+                return Ok(false);
             };
+            let logs = if label.is_none() { super::super::quests::names(world) } else { None };
+            let targets = if label.is_none() { guide.rows(world) } else { Vec::new() };
             let here = world.zone.unwrap_or_default();
             let mut exact = std::collections::HashMap::new();
             let mut shown = targets.len();
@@ -251,7 +255,19 @@ pub(super) fn install(lua: &Lua, nav: &Table) -> mlua::Result<()> {
             })
             .to_string();
             let Ok(mut slot) = PICKER.lock() else { return Ok(false) };
-            *slot = Some(Picker { id, here, exact, nearby: near, names, targets, directory, reply: None });
+            *slot = Some(Picker {
+                id,
+                here,
+                exact,
+                nearby: near,
+                names,
+                targets,
+                directory,
+                logs,
+                guide,
+                zones,
+                reply: None,
+            });
             drop(slot);
             let ok = crate::android_fs::with_activity(|env, activity| {
                 let payload = env.new_string(request)?;
@@ -297,7 +313,7 @@ pub(super) fn install(lua: &Lua, nav: &Table) -> mlua::Result<()> {
                             t.set("y", y)?;
                             t.set("z", z)?;
                         }
-                        if !row.key.is_empty() && p.targets.iter().filter(|r| r.key == row.key).nth(1).is_some() {
+                        if !row.key.is_empty() && p.guide.multiple(&row.key) {
                             t.set("entry", row.key.clone())?;
                         }
                         Some(t)
@@ -314,6 +330,30 @@ pub(super) fn install(lua: &Lua, nav: &Table) -> mlua::Result<()> {
         })?,
     )?;
     Ok(())
+}
+
+/// Called on the picker's worker thread. Never access the game world from Java.
+#[unsafe(no_mangle)]
+pub extern "system" fn Java_org_vanaclient_NavigatorPicker_catalogue(
+    env: jni::JNIEnv<'_>,
+    _: JClass<'_>,
+    id: i64,
+    missions: jni::sys::jboolean,
+) -> jni::sys::jstring {
+    let snapshot = PICKER.lock().ok().and_then(|slot| {
+        let p = slot.as_ref().filter(|p| p.id == id)?;
+        Some((p.guide.clone(), p.logs.clone()?, p.zones.clone()))
+    });
+    let Some((guide, logs, zones)) = snapshot else { return std::ptr::null_mut() };
+    let rows = guide.catalogue(&logs, missions != 0, &zones);
+    let items: Vec<_> = rows.iter().map(destinations::Row::item).collect();
+    let Ok(mut slot) = PICKER.lock() else { return std::ptr::null_mut() };
+    let Some(p) = slot.as_mut().filter(|p| p.id == id) else { return std::ptr::null_mut() };
+    let offset = p.targets.len();
+    p.targets.extend(rows);
+    drop(slot);
+    let json = serde_json::json!({"offset":offset,"items":items}).to_string();
+    env.new_string(json).map_or(std::ptr::null_mut(), |s| s.into_raw())
 }
 
 /// A zone file can contain monsters and event actors too. These matches never imply an exact position.

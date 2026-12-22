@@ -31,9 +31,10 @@ play on a phone without a controller or keyboard.
 - **[Speech-to-text](docs/gamepad.md#keyboard-and-dictation-on-android)** turns “party hello” into
   `/party hello` and “emote wave” into `/wave`. Vana uses the game's commands and zone names to correct
   some recognition errors. Review the draft before pressing Enter to send it.
-- **[Navigator GPS](docs/navigator.md)** is experimental and **off by default**. It shows directions to a
-  pin or another zone while you control your character. Check your server's rules before enabling it
-  in the drawer or under **Settings → Mods → Navigator**.
+- **[Navigator GPS](docs/navigator.md)** is experimental and **off by default**. Search zones, NPCs, missions,
+  quests and nearby players. Preview a route from your journal or a map pin. Location coverage
+  depends on the installed guide. Check your server's rules before enabling it in the drawer
+  or under **Settings → Mods → Navigator**.
 
 ## What’s next
 
@@ -47,8 +48,8 @@ servers as simple as picking a profile at login.
 - **Smarter voice input.** I’m improving how speech-to-text recognises FFXI phrases, commands, emotes,
   chat channels and zone names, even when your phone mishears a word. You’ll still review the message
   before sending it.
-- **Navigator GPS.** I want to improve routes through tricky terrain and across zones, then add
-  directions to specific NPCs and mission objectives.
+- **Navigator GPS.** I want to improve routes through tricky terrain and across zones, and verify
+  more quest and mission stops in game.
 
 I’ve got more planned, too. I’ll keep refining what’s already there, fixing bugs, and adding new
 features as I go.

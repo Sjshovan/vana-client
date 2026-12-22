@@ -22,6 +22,10 @@ pub(super) struct Guide {
     version: u8,
     places: BTreeMap<String, Place>,
     guides: BTreeMap<String, Vec<[String; 2]>>,
+    #[serde(default)]
+    pages: BTreeMap<String, String>,
+    #[serde(default)]
+    notes: BTreeMap<String, String>,
 }
 
 #[derive(Clone)]
@@ -40,6 +44,7 @@ pub(super) struct Row {
     detail: String,
     area: String,
     pin: Option<Pin>,
+    page: Option<String>,
 }
 
 impl Guide {
@@ -49,6 +54,17 @@ impl Guide {
         if g.version != 1
             || g.places.len() > 8192
             || g.guides.len() > 4096
+            || g.notes.len() > 4096
+            || g.notes.iter().any(|(key, note)| !valid(key) || !valid(note))
+            || g.pages.len() > 4096
+            || g.pages.iter().any(|(key, page)| {
+                !valid(key)
+                    || page.is_empty()
+                    || page.len() > 240
+                    || page.split('/').any(|part| matches!(part, "" | "." | ".."))
+                    || page.contains(['\\', '?', '#'])
+                    || page.chars().any(|c| c.is_control() || c.is_whitespace())
+            })
             || g.places.iter().any(|(name, p)| {
                 !valid(name)
                     || p.zone == 0
@@ -92,10 +108,23 @@ impl Guide {
         self.guides.contains_key(key)
     }
 
+    pub fn multiple(&self, key: &str) -> bool {
+        self.guides.get(key).is_some_and(|stops| stops.len() > 1)
+    }
+
     fn steps(&self, kind: &'static str, key: String, title: &str, description: &str) -> Vec<Row> {
-        let row = |detail, pin| Row { kind, key: key.clone(), title: title.into(), detail, area: String::new(), pin };
+        let row = |detail, pin| Row {
+            kind,
+            key: key.clone(),
+            page: self.pages.get(&key).cloned(),
+            title: title.into(),
+            detail,
+            area: String::new(),
+            pin,
+        };
         let Some(steps) = self.guides.get(&key) else {
-            let mut reference = row("No guide yet · Search manually".into(), None);
+            let reason = self.notes.get(&key).map(String::as_str).unwrap_or("No guide yet · Search manually");
+            let mut reference = row(reason.into(), None);
             reference.area = crate::dat::font::plain(description).chars().take(400).collect();
             return vec![reference];
         };
@@ -109,6 +138,41 @@ impl Guide {
                 )
             })
             .collect()
+    }
+
+    /// Only materialise the full log on demand. Completed and unstarted entries must
+    /// never appear as active just because a catalogue contains a destination.
+    pub fn catalogue(
+        &self,
+        logs: &crate::dat::journal::Logs,
+        missions: bool,
+        zones: &BTreeMap<u16, String>,
+    ) -> Vec<Row> {
+        let mut rows = Vec::new();
+        let files = if missions { &logs.missions } else { &logs.quests };
+        let kind = if missions { "Missions" } else { "Quests" };
+        for (area, file) in files.iter().enumerate() {
+            for (i, entry) in file.entries.iter().enumerate() {
+                let title = if missions { journal::indent(&entry.name).0 } else { entry.name.trim_start_matches('+') };
+                if title.trim().is_empty() || names::reserved(title) {
+                    continue;
+                }
+                let key = if missions { format!("m:{area}:{i}") } else { format!("q:{area}:{}", entry.number) };
+                rows.extend(self.steps(kind, key, title, &entry.desc));
+            }
+        }
+        for row in &mut rows {
+            if let Some(pin) = &row.pin {
+                if let Some(name) = zones.get(&pin.zone) {
+                    row.area = name.clone();
+                } else {
+                    row.detail = "Zone unavailable".into();
+                    row.pin = None;
+                }
+            }
+        }
+        rows.sort_by(|a, b| a.title.cmp(&b.title));
+        rows
     }
 
     fn mission(&self, journal: &journal::Store, log: usize, file: &LogFile) -> Vec<Row> {
@@ -162,6 +226,7 @@ impl Guide {
                 Row {
                     kind,
                     key: String::new(),
+                    page: None,
                     title: e.name.clone(),
                     detail: format!("{distance} yalms away"),
                     area: String::new(),
@@ -181,6 +246,7 @@ impl Guide {
             rows.push(Row {
                 kind: "NPCs",
                 key: String::new(),
+                page: None,
                 title: name.clone(),
                 detail: "Guide location".into(),
                 area: String::new(),
@@ -231,7 +297,7 @@ impl Row {
 
     pub fn item(&self) -> serde_json::Value {
         serde_json::json!({"kind":self.kind, "key":self.key, "title":self.title, "detail":self.detail,
-            "area":self.area, "available":self.available()})
+            "area":self.area, "page":self.page, "available":self.available()})
     }
 
     pub fn available(&self) -> bool {
@@ -330,10 +396,23 @@ mod tests {
     }
 
     #[test]
+    fn completion_and_cutscene_entries_explain_why_there_is_no_pin() {
+        let data = br#"{"version":1,"places":{},"guides":{},"notes":{"m:4:63":"Completion record"},
+            "pages":{"m:4:63":"Promathia_Mission_8-5"}}"#;
+        let guide = Guide::parse(data).unwrap();
+        let rows = guide.steps("Missions", "m:4:63".into(), "The Last Verse", "Story complete");
+        assert_eq!(rows[0].detail, "Completion record");
+        assert_eq!(rows[0].page.as_deref(), Some("Promathia_Mission_8-5"));
+        assert!(!rows[0].available());
+    }
+
+    #[test]
     fn no_guess_on_dangling_or_unbounded_guide_data() {
         for bad in [
             r#"{"version":1,"places":{},"guides":{"m:2:0":[["missing","Visit"]]}}"#,
             r#"{"version":1,"places":{"npc":{"zone":0,"pos":[0,1,2]}},"guides":{}}"#,
+            r#"{"version":1,"places":{},"guides":{},"pages":{"m:0:1":"//other.example"}}"#,
+            r#"{"version":1,"places":{},"guides":{},"pages":{"m:0:1":"p/../bad"}}"#,
             r#"{"version":2,"places":{},"guides":{}}"#,
         ] {
             assert!(Guide::parse(bad.as_bytes()).is_none());
@@ -354,6 +433,20 @@ mod tests {
         let tables = zones.iter().filter(|&&id| super::super::super::read_npc_names(&index, id).is_ok()).count();
         eprintln!("{} named zones, {journal_rows} log entries, {tables} readable NPC tables", zones.len());
         assert!(zones.contains(&241));
+        let guide = Guide::bundled();
+        let areas = zones.iter().map(|&z| (z, names.place(z.into()).unwrap())).collect();
+        for missions in [true, false] {
+            let rows = guide.catalogue(&logs, missions, &areas);
+            let keys: std::collections::BTreeSet<_> = rows.iter().map(|r| &r.key).collect();
+            assert!(keys.len() > 200);
+            assert!(rows.iter().all(|r| !r.title.is_empty()));
+            let kind = if missions { "Missions" } else { "Quests" };
+            let links =
+                rows.iter().filter(|r| r.page.is_some()).map(|r| &r.key).collect::<std::collections::BTreeSet<_>>();
+            let stops =
+                rows.iter().filter(|r| r.available()).map(|r| &r.key).collect::<std::collections::BTreeSet<_>>();
+            eprintln!("{kind}: {} distinct entries, {} linked, {} with leads", keys.len(), links.len(), stops.len());
+        }
         for (key, title) in [
             ("m:2:0", "The Horutoto Ruins Experiment"),
             ("m:2:1", "The Heart of the Matter"),
