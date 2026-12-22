@@ -15,7 +15,9 @@ end
 function app.open(tab, pin, mode, page)
   panel.reset()
   pending=nil
+  local map=state and state.tab=="map" and tab=="map" and state
   state=tab and {tab=tab,pin=pin,mode=mode,page=page or 1}
+  if map then state.camera,state.overview=map.camera,map.overview end
   if nav and nav.visible then nav.visible(state~=nil) end
   screen_key=nil
   hud.clear()
@@ -57,7 +59,7 @@ function app.place(pin)
   app.go(pin)
 end
 
--- Only Start commits a map selection. Preview uses the same Guide and worker as
+-- Start commits a new destination. Preview uses the same Guide and worker as
 -- live navigation, so starting a confirmed leg doesn't launch a second search.
 function app.preview(pin,mode)
   if not guide or not same(guide.pin,pin) then
@@ -73,7 +75,23 @@ function app.preview(pin,mode)
   state.steps=false
 end
 
+function app.relocate(pin,undo)
+  local previous=storage.character.destination
+  forget(previous)
+  save(pin)
+  storage.character.destination=pin
+  finish_route()
+  app.open("map",pin,"selected")
+  if not undo then state.previous=previous end
+end
+
+function app.viewport(camera)
+  state.camera=camera
+  screen_key=nil
+end
+
 function app.fit(overview)
+  state.camera=nil
   state.overview=overview
   screen_key=nil
 end
@@ -208,6 +226,7 @@ events.on("frame",function(dt)
   local map=(state or pin and pin.map) and game.map()
   if state and state.pin and state.pin.zone==me.zone and state.pin.map and map and map.number~=state.pin.map then
     app.open("map")
+    state.camera=nil
   end
   local preview=state and state.mode=="preview"
   if suspended and not preview then

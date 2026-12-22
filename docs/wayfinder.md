@@ -24,13 +24,15 @@ the Lua files alone cannot add these features to an older client.
 
 ## Directions
 
-- Tap **Open** under **Navigator** or enter `//gps`. Tap an owned map to drop a pin. Drag the pin or use **Move**
-  and tap a different spot. **Rename** opens Android text input. **Clear** discards a proposed destination. **Cancel** leaves move or removal mode.
+- Tap **Open** under **Navigator** or enter `//gps`. Pinch to zoom around your fingers and drag the map to pan.
+  Tap an owned map to drop a pin. **Rename** opens Android text input. **Clear** discards a proposed destination.
+- Drag a pin for fine adjustments. With a local pin already guiding you, drag it or tap a new spot to update
+  the route on release. **Undo** restores the previous pin. **Move** also lets you tap a new spot.
 - **Find a zone** opens the region and nearby exit picker. Enter a name or zone number or speak it.
   Android speech recognition may use a network provider. Vana matches places locally.
 - Tap **Directions** for a preview, then **View steps** to see the numbered turns and crossings.
   The map shows the remaining route in this zone when a map is available. Later zones are provisional
-  until their terrain loads. Distances are in yalms. Changes to the destination only take effect on **Start**.
+  until their terrain loads. Distances are in yalms. Tap **Start** to begin guidance to a new destination.
 - Choose **Arrow**, **Trail** or **Both**. The arrow follows the next few yalms of the checked path up to the next turn.
   Drag the turn card and the **Route / End** card independently. Navigator remembers both positions
   for your account. A tap activates a button, while a drag moves the whole card. The game never moves for you.

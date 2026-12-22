@@ -25,9 +25,11 @@ end
 -- Use the actual drawn rectangles. Mouse clicks still go through hud.on.
 local targets, held, pending = {}
 local moving,draw_controls
+local pinch,transform
 
-function M.reset()
-  targets, held, pending = {}, nil, nil
+function M.reset(keep_map)
+  targets,pending,transform={},nil,nil
+  if not keep_map then held,pinch=nil,nil end
   moving,draw_controls=nil,nil
 end
 
@@ -36,9 +38,35 @@ local function inside(id, e)
   return r and e.x >= r.x and e.x < r.x+r.w and e.y >= r.y and e.y < r.y+r.h
 end
 
+local function spread(a,b)
+  return math.max(1,math.sqrt((a.x-b.x)^2+(a.y-b.y)^2))
+end
+
 function M.touch(e)
+  -- Once either finger has zoomed, neither release may select or place a pin.
+  if pinch then
+    local finger=pinch[e.id]
+    if not finger then return e.kind=="start" and inside("map",e) end
+    if not pinch.ended and e.kind~="cancel" and e.x and e.y then
+      finger.x,finger.y=e.x,e.y
+      local a,b=pinch.a,pinch.b
+      pinch.apply(pinch.x,pinch.y,(a.x+b.x)/2,(a.y+b.y)/2,spread(a,b)/pinch.distance)
+    end
+    if e.kind=="end" or e.kind=="cancel" then
+      pinch[e.id]=nil
+      if pinch.ended then pinch=nil else pinch.ended=true end
+    end
+    return true
+  end
   if e.kind == "start" then
     if e.blocked or #targets == 0 then return false end
+    if transform and held and (held.item.id=="map" or held.item.id=="selected") and inside("map",e) then
+      local a,b={x=held.px or held.x,y=held.py or held.y},{x=e.x,y=e.y}
+      if held.item.id=="selected" then held.item.drag({kind="cancel"}) end
+      pinch={a=a,b=b,[held.id]=a,[e.id]=b,x=(a.x+b.x)/2,y=(a.y+b.y)/2,distance=spread(a,b),apply=transform}
+      held=nil
+      return true
+    end
     for i=#targets,1,-1 do
       local item = targets[i]
       if inside(item.id,e) then
@@ -49,7 +77,9 @@ function M.touch(e)
     end
   elseif held and held.id == e.id then
     local drag=held.item.drag
-    if drag and e.x and e.y and (held.moved or (e.x-held.x)^2+(e.y-held.y)^2>=64) then
+    held.px,held.py=e.x,e.y
+    local threshold=held.item.id=="selected" and 3 or 8
+    if drag and e.x and e.y and (held.moved or (e.x-held.x)^2+(e.y-held.y)^2>=threshold^2) then
       held.moved=true
       e.dx,e.dy=e.x-held.x,e.y-held.y
       if e.kind=="end" then pending=function() drag(e) end else drag(e) end
@@ -66,7 +96,7 @@ function M.touch(e)
 end
 
 function M.touching()
-  return held~=nil
+  return held~=nil or pinch~=nil
 end
 
 function M.run_tap()
@@ -213,8 +243,23 @@ function M.guidance(screen,u,view,mode,x,y,label,line)
   text("stops",left+17,top+38,title.." · "..short(remaining,17),16,muted)
 end
 
+-- Clip a segment to the map before emitting triangles. A long straight line can
+-- cross the entire viewport with both endpoints outside it when zoomed in.
+local function clip(x,y,dx,dy,w,h)
+  local lo,hi=0,1
+  local function axis(p,d,limit)
+    if d==0 then return p>=0 and p<=limit end
+    local a,b=-p/d,(limit-p)/d
+    lo,hi=math.max(lo,math.min(a,b)),math.min(hi,math.max(a,b))
+    return lo<hi
+  end
+  if axis(x,dx,w) and axis(y,dy,h) then
+    return x+dx*lo,y+dy*lo,dx*(hi-lo),dy*(hi-lo)
+  end
+end
+
 function M.show(me,screen,u,state,app,arrive)
-  M.reset()
+  M.reset(state and state.tab=="map" and (pinch or held and held.item.id=="map" and held.moved))
   local box,text,tri,line,button=kit(screen,u)
   local W,H=screen.width/u,screen.height/u
   local active=storage.character.destination
@@ -350,11 +395,31 @@ function M.show(me,screen,u,state,app,arrive)
     local mid=256
     local half=H/(2*scale)
     if half<256 then mid=math.max(half,math.min(512-half,(lo+hi)/2)) end
-    local ox,oy=a/2-256*scale,H/2-mid*scale
+    local centre=256
+    local camera=state.camera
+    if camera and camera.zone==map.zone and camera.page==map.number then
+      centre,mid,scale=camera.x,camera.y,a/camera.span
+    end
+    local ox,oy=a/2-centre*scale,H/2-mid*scale
+    -- Keep the map pixel under the gesture centre fixed, including when the
+    -- fingers translate and spread together. Vana clamps the texture span to 16..2048.
+    transform=function(x,y,nx,ny,zoom)
+      local span=math.max(16,math.min(2048,512*a/math.min(H,a),a/(scale*zoom)))
+      local function axis(p,q,origin,size)
+        local pixel=(p/u-origin)/scale-(q/u-size/2)*span/a
+        local margin=math.min(256,math.max(0,size/2-52)*span/a)
+        return math.max(margin,math.min(512-margin,pixel))
+      end
+      app.viewport({x=axis(x,nx,ox,a),y=axis(y,ny,oy,H),span=span,page=map.number,zone=map.zone})
+    end
+    local adjust=transform
     local function project(q)
       local px,py=pixel(q)
       if px<0 or py<0 or px>=512 or py>=512 then return end
       return ox+px*scale,oy+py*scale
+    end
+    local function visible(x,y)
+      return x and x>=0 and x<a and y>=0 and y<H
     end
     local function drop(e)
       local now=game.map()
@@ -364,11 +429,19 @@ function M.show(me,screen,u,state,app,arrive)
       local wx,wz=(px+o.x)/k,-(py+o.y)/k
       local h=game.floor(wx,wz,game.player().pos.y)
       if not h then chat.add("Navigator: Pick a point on the ground.") return end
-      local title=(state.mode=="move" or e.dragged) and pin and pin.label or "Map pin"
-      app.open("map",{zone=map.zone,x=wx,y=h,z=wz,map=map.number,label=title},"draft")
+      -- Preserve the exact chart transform even on the first placement, before any zoom.
+      app.viewport({x=centre,y=mid,span=a/scale,page=map.number,zone=map.zone})
+      local relocate=local_pin and pin==active and state.mode~="draft" and state.mode~="remove"
+      local title=(relocate or state.mode=="move" or e.dragged) and pin and pin.label or "Map pin"
+      local next_pin={zone=map.zone,x=wx,y=h,z=wz,map=map.number,label=title}
+      if relocate then app.relocate(next_pin)
+      elseif preview then app.preview(next_pin,state.guidance)
+      else app.open("map",next_pin,"draft") end
     end
-    hud.map("map",{x=0,y=0,w=a*u,h=H*u,centre={x=(o.x+256)/k,z=-(o.y+mid)/k},span=a/scale,me=false,alpha=1,layer=5})
-    click("map",drop)
+    hud.map("map",{x=0,y=0,w=a*u,h=H*u,centre={x=(o.x+centre)/k,z=-(o.y+mid)/k},span=a/scale,me=false,alpha=1,layer=5})
+    click("map",drop,function(e)
+      if e.kind~="cancel" then adjust(0,0,e.dx,e.dy,1) end
+    end)
     box("tint",0,0,a,H,{5,28,38,68},6)
     local tx,ty
     if route then
@@ -387,14 +460,17 @@ function M.show(me,screen,u,state,app,arrive)
           local straight=cx and (cx-bx)*dx+(cy-by)*dy>0
             and ((cx-bx)*dy-(cy-by)*dx)^2<0.01*(dx*dx+dy*dy)
           if not straight and (dx*dx+dy*dy>4 or i==#route) then
-            local tail=n==0 and "" or tostring(n).."_"
-            line("border"..tail,ax,ay,dx,dy,13,dark,7)
-            line(id..tail,ax,ay,dx,dy,7,colour,8)
-            if n>0 then
-              dot("rim"..n,ax,ay,6.5,dark,nil,7)
-              dot("join"..n,ax,ay,3.5,colour,nil,8)
+            local x,y,w,h=clip(ax,ay,dx,dy,a-6.5,H)
+            if x then
+              local tail=n==0 and "" or tostring(n).."_"
+              line("border"..tail,x,y,w,h,13,dark,7)
+              line(id..tail,x,y,w,h,7,colour,8)
+              if n>0 and visible(ax,ay) then
+                dot("rim"..n,ax,ay,6.5,dark,nil,7)
+                dot("join"..n,ax,ay,3.5,colour,nil,8)
+              end
+              n=n+1
             end
-            n=n+1
             ax,ay=bx,by
           end
         else ax,ay=bx,by end
@@ -403,27 +479,28 @@ function M.show(me,screen,u,state,app,arrive)
     end
     if local_pin then tx,ty=project(pin) end
     local px,py=project(me.pos)
-    if px then
+    if visible(px,py) then
       dot("accuracy",px,py,23,{48,152,255,78},nil,9)
       dot("halo",px,py,12,pale,nil,10)
       dot("location",px,py,9,{55,146,255,255},nil,11)
     end
-    if tx then
+    if visible(tx,ty) then
       local function marker(x,y)
-        y=math.max(y,50)
-        tri("pinTail",x,y,-16,-22,16,-22,0,0,red,11)
-        dot("pinDot",x,y-29,18,red,pale,10)
-        dot("pinHole",x,y-29,6,{143,28,39,255},nil,12)
+        local sign=y<50 and 1 or -1
+        tri("pinTail",x,y,-16,22*sign,16,22*sign,0,0,red,11)
+        dot("pinDot",x,y+29*sign,18,red,pale,10)
+        dot("pinHole",x,y+29*sign,6,{143,28,39,255},nil,12)
       end
       marker(tx,ty)
       if local_pin and state.mode~="move" then
-        box("selected",tx-26,math.max(0,ty-51),52,55,clear,12)
+        box("selected",tx-26,ty<50 and ty-4 or ty-51,math.min(52,a-tx+26),55,clear,12)
         click("selected",function() app.open("map",pin,(state.mode=="draft" or preview and pin~=active) and "draft" or "selected") end,
           function(e)
-            if e.kind=="move" and inside("map",e) then marker(e.x/u,e.y/u)
+            local tip={x=tx*u+(e.dx or 0),y=ty*u+(e.dy or 0),dragged=true}
+            if e.kind=="move" and inside("map",tip) then marker(tip.x/u,tip.y/u)
             else
               marker(tx,ty)
-              if e.kind=="end" and inside("map",e) then drop({x=e.x,y=e.y,dragged=true}) end
+              if e.kind=="end" and inside("map",tip) then drop(tip) end
             end
           end)
       end
@@ -437,8 +514,8 @@ function M.show(me,screen,u,state,app,arrive)
     tri("north",a-42,43,0,-15,-9,2,9,2,{255,109,112,255})
     tri("south",a-42,43,-9,2,9,2,0,15,muted)
     click("compass",function() app.fit(not state.overview) end)
-    local hint=preview and "Current zone route" or state.mode=="move" and "Tap the new location" or "Tap the map to drop a pin"
-    box("tip",18,H-55,preview and 183 or 240,40,ink,12,12,edge)
+    local hint=state.mode=="move" and "Tap the new location" or local_pin and "Drag pin · Pinch to zoom" or "Tap to pin · Pinch to zoom"
+    box("tip",18,H-55,260,40,ink,12,12,edge)
     text("mapHint",32,H-46,hint,17,pale)
   else
     text("hint",a/2,H/2-13,"No owned map for this area",20,muted,false,"center")
@@ -542,6 +619,7 @@ function M.show(me,screen,u,state,app,arrive)
       if valid and pin.zone==me.zone then small("move",1,0,"Move",function() app.open("map",pin,"move") end) end
     end
     if state.mode=="draft" then small("cancel",0,pin.x and 1 or 0,"Clear",back)
+    elseif state.previous then small("cancel",0,1,"Undo",function() app.relocate(state.previous,true) end)
     elseif pin and pin.x then small("remove",0,1,"Remove",function() app.open("map",pin,"remove") end)
     elseif active then small("stop",0,0,"End route",function() app.go(nil) end) end
     if #(storage.character.pins or {})>0 then small("pins",1,1,"Saved pins",function()app.open("pins")end) end

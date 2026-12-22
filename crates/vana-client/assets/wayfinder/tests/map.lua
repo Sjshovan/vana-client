@@ -97,9 +97,10 @@ tap("gps")
 tap("selected")
 assert(ui.move and ui.rename and ui.remove)
 assert(ui.route1,"selecting the active pin retains the line")
--- Moving has a distinct confirmation. Back keeps the original pin.
+-- An active pin moves immediately. Undo restores the original location.
 tap("move")
 tap("map",mx+10,my)
+assert(storage.character.destination.x>13 and ui.route1 and ui.cancelLabel.text=="Undo")
 tap("cancel")
 assert(storage.character.destination.x==13)
 tap("selected")
@@ -370,3 +371,85 @@ assert(ui.map and ui.start)
 tap("close")
 tap("end")
 assert(not storage.character.destination and not ui.guiding and not ui.turnCard)
+
+-- Centre the gesture on a known map point. No placement on release, even if
+-- the fingers lift on different frames. Drag the chart, then place a precise pin.
+nav.drawer=nil
+nav.step=nil
+nav.reaches=nil
+frame()
+handlers.gps()
+frame()
+local function pinch_at(x,y,from,to)
+  assert(touch(71,"start",x-from,y))
+  assert(touch(72,"start",x+from,y))
+  touch(71,"move",x-to,y)
+  frame()
+  touch(72,"move",x+to,y)
+  frame()
+  touch(71,"end",x-to,y)
+  frame()
+  touch(72,"end",x+to,y)
+  frame()
+end
+local old=ui.map
+local cx,cy=old.w/2,old.h/2
+pinch_at(cx+30,cy,20,80)
+assert(math.abs(ui.map.span-128)<0.01 and not ui.pinDot,"pinch zoom without a drop")
+local xworld=old.centre.x+30*old.span/(2*old.w)
+assert(math.abs(ui.map.centre.x+30*ui.map.span/(2*old.w)-xworld)<0.001,"zoom around the fingers")
+assert(touch(73,"start",cx,cy))
+touch(73,"move",cx+13,cy+2)
+frame()
+touch(73,"end",cx+30,cy)
+frame()
+assert(not ui.pinDot and math.abs(ui.map.centre.x+60*ui.map.span/(2*old.w)-xworld)<0.001,"pan from the original press")
+tap("map",cx+60,cy)
+assert(ui.pinDot and ui.map.span==128 and not storage.character.destination)
+tap("directions")
+for i=1,15 do frame() end
+tap("start")
+local original=storage.character.destination
+assert(math.abs(original.x-xworld)<0.001)
+tap("gps")
+pinch_at(cx,cy,10,80)
+assert(ui.map.span==64 and ui.route1)
+local function nudge(dx,dy)
+  local pin=assert(ui.pinDot)
+  local x,y=pin.x+pin.w/2,pin.y+pin.h/2
+  assert(touch(74,"start",x,y))
+  assert(touch(74,"move",x+dx,y+dy))
+  frame()
+  assert(touch(74,"end",x+dx,y+dy))
+  frame()
+end
+nudge(4,3)
+local updated=storage.character.destination
+local scale=64/(old.w*2)
+assert(math.abs(updated.x-original.x-4*scale)<0.001 and math.abs(updated.z-original.z+3*scale)<0.001,
+  "small drag preserves the grab offset from the tip")
+assert(ui.map.span==64 and ui.route1 and not ui.start and #storage.character.pins==1,"replan on release in the same view")
+game.floor=function() return nil end
+nudge(10,10)
+assert(storage.character.destination==updated and ui.route1,"invalid terrain keeps a checked route")
+game.floor=function() return 0 end
+pinch_at(cx,cy,80,10)
+assert(math.abs(ui.map.span-512)<0.01 and storage.character.destination==updated)
+tap("compass")
+assert(ui.map.span>512)
+
+-- Zoom in on a leg that extends under the details panel. Hide the remote pin
+-- but clip the visible portion of the route to the map.
+pinch_at(cx,cy,10,80)
+assert(touch(77,"start",cx-70,cy))
+touch(77,"move",cx+150,cy)
+frame()
+touch(77,"end",cx+150,cy)
+frame()
+assert(not ui.pinDot and not ui.selected and ui.route1,"hide offscreen targets and keep visible segments")
+assert(ui.route1.x+ui.route1.x3<=ui.map.w+0.1,"keep the route out of the side panel")
+tap("close")
+tap("end")
+tap("gps")
+tap("map",cx,10)
+assert(math.abs(ui.pinTail.y-10)<0.01,"the marker tip stays on the point near the top edge")
