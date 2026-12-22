@@ -26,7 +26,7 @@ impl Default for MiniSettings {
             size: 138,
             opacity: 90,
             zoom: 100,
-            x: 0.82,
+            x: 0.73,
             y: 0.21,
             npcs: true,
             mobs: true,

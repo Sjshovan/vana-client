@@ -79,6 +79,9 @@ impl Overlay {
         let limit = |v: Vec2| if config.round { v.length() } else { v.x.abs().max(v.y.abs()) };
         for pair in frame.route.windows(2) {
             let (a, b) = (pair[0] * scale, pair[1] * scale);
+            if a.x.min(b.x) > r || a.x.max(b.x) < -r || a.y.min(b.y) > r || a.y.max(b.y) < -r {
+                continue;
+            }
             let line = if config.round {
                 let Some(segment) = clip(a, b, r - 2. * u) else { continue };
                 segment.map(|v| c + v)

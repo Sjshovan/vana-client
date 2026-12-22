@@ -40,6 +40,8 @@ fn mini_map_edits_survive_reload_and_do_not_toggle_other_tools() {
     tap(&mut pad, 20., 328.);
     tap(&mut pad, 328., 349.);
     assert!(pad.take_changed() && !pad.drawer_open());
+    let map = pad.settings().mini_map;
+    assert!(800. * map.x + map.size as f32 / 2. + 4. < 672., "leave default shoulder buttons clear");
     assert!(pad.settings().enabled && pad.wants_mini_map());
     assert_eq!(pad.take_tool_request(), None);
     tap(&mut pad, 20., 328.);
@@ -49,7 +51,7 @@ fn mini_map_edits_survive_reload_and_do_not_toggle_other_tools() {
     tap(&mut pad, 110., 164.); // opacity
     tap(&mut pad, 292., 202.); // zoom
     tap(&mut pad, 68., 283.); // NPCs
-    assert!(pad.touch(1, Down, [656., 84.]));
+    assert!(pad.touch(1, Down, [584., 84.]));
     pad.touch(1, Move, [530., 225.]);
     pad.touch(1, Up, [530., 225.]);
     tap(&mut pad, 281., 351.);
@@ -70,6 +72,46 @@ fn mini_map_edits_survive_reload_and_do_not_toggle_other_tools() {
     tap(&mut next, 20., 328.);
     tap(&mut next, 328., 349.);
     assert!(!next.wants_mini_map() && next.settings().enabled);
+}
+
+#[test]
+fn old_settings_and_pad_reset_keep_map_independent() {
+    let mut old = serde_json::to_value(vana_touch_pad::Settings::default()).unwrap();
+    old.as_object_mut().unwrap().remove("mini_map");
+    old.as_object_mut().unwrap().remove("classic");
+    old["opacity"] = 57.into();
+    let mut pad = Overlay::new(serde_json::from_value(old).unwrap());
+    pad.viewport([800, 400], true);
+    assert!(!pad.wants_mini_map() && !pad.settings().classic);
+    assert_eq!(pad.settings().opacity, 57);
+    tap(&mut pad, 20., 328.);
+    tap(&mut pad, 328., 307.);
+    tap(&mut pad, 315., 40.);
+    for x in [130., 196., 262., 338.] {
+        tap(&mut pad, x, 283.);
+    }
+    tap(&mut pad, 281., 351.);
+    let m = pad.settings().mini_map;
+    assert!(m.npcs && m.enabled && !m.mobs && !m.players && !m.party && !m.pins);
+    assert!(m.shown(vana_touch_pad::Marker::Destination));
+    tap(&mut pad, 20., 328.);
+    tap(&mut pad, 112., 307.);
+    tap(&mut pad, 535., 29.);
+    tap(&mut pad, 485., 165.);
+    tap(&mut pad, 518., 248.);
+    assert_eq!(pad.settings().mini_map, m);
+    assert_eq!(pad.settings().opacity, 75);
+    tap(&mut pad, 20., 328.);
+    tap(&mut pad, 342., 233.);
+    assert!(!pad.wants_mini_map());
+    tap(&mut pad, 710., 250.);
+    assert_eq!(pad.poll().buttons, 0);
+    tap(&mut pad, 400., 299.);
+    assert!(pad.wants_mini_map());
+    pad.viewport([800, 400], false);
+    assert!(!pad.wants_mini_map());
+    pad.viewport([800, 400], true);
+    assert!(pad.wants_mini_map());
 }
 
 #[test]

@@ -1,6 +1,9 @@
 //! Android map surface and a read-only mirror of the current Navigator leg.
+#[cfg(target_os = "android")]
 use super::{World, event, map, minimap, radar};
-use egui::{Vec2, vec2};
+use egui::Vec2;
+#[cfg(target_os = "android")]
+use egui::vec2;
 use mlua::{Lua, Table};
 use vana_touch_pad::{Marker, MiniFrame};
 
@@ -61,11 +64,12 @@ impl Trace {
             let Some(p) = at else { break };
             trace.path.push(p);
         }
+        // The exit is always the last checked point, even if the local drawing stops much sooner.
         if goal.raw_get::<u16>("zone").is_ok_and(|z| z != zone)
-            && let Some(at) = trace.path.last()
-            && first.saturating_add(trace.path.len()) > line.raw_len()
+            && !trace.path.is_empty()
+            && let Some(at) = line.raw_get::<Table>(line.raw_len()).ok().and_then(|p| position(&p))
         {
-            trace.destination = Some(Pin { at: *at, page: None });
+            trace.destination = Some(Pin { at, page: None });
         }
         trace
     }
@@ -102,11 +106,13 @@ pub(super) fn install(lua: &Lua, nav: &Table) -> mlua::Result<()> {
 }
 
 /// Keep one asynchronously decoded, owned map. Never claim or change the Lua minimap's panel.
+#[cfg(target_os = "android")]
 #[derive(Default)]
 pub(super) struct ToolsMap {
     chart: Option<map::Overlay>,
     texture: Option<(String, egui::TextureHandle)>,
 }
+#[cfg(target_os = "android")]
 impl ToolsMap {
     pub(super) fn frame(
         &mut self,
@@ -201,6 +207,11 @@ mod tests {
         assert!(read(9, 1).dots.is_empty());
         lua.load("nav.minimap(116,{leg={{x=4,z=5},{x=8,z=10}},first=1},{zone=9},nil)").exec()?;
         assert_eq!(read(116, 1).route.len(), 2, "no shortcut from the player through terrain");
+        lua.load("local path={} for i=1,1025 do path[i]={x=i,z=3} end nav.minimap(116,{path=path},{zone=9},nil)")
+            .exec()?;
+        let long = read(116, 1);
+        assert_eq!(long.dots, [(egui::vec2(1025., -3.), Marker::Destination)], "keep the exit beyond the local sample");
+        assert_eq!(long.route.len(), 1025, "player and at most 1024 checked samples");
         lua.load("nav.minimap(116,nil,nil,{{zone=116,x=3,z=3}})").exec()?;
         assert!(read(116, 1).route.is_empty());
         assert_eq!(read(116, 1).dots.len(), 1);

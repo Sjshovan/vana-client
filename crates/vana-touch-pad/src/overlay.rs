@@ -718,72 +718,72 @@ impl Overlay {
         let point = pos2(xy[0] / self.unit, xy[1] / self.unit);
         let bar = || self.bars().iter().find(|b| b.area.contains(point)).map(|b| b.action);
         if phase == Phase::Down {
-            let target =
-                if (self.draft.is_some() || self.mini_draft.is_some() || self.about) && !self.contacts.is_empty() {
-                    Touch::Blocked
-                } else if let Some(action) = bar() {
-                    if matches!(
-                        action,
-                        Action::Drawer
-                            | Action::DrawerPanel
-                            | Action::Power
-                            | Action::Edit
-                            | Action::MapPower(_)
-                            | Action::OpenMap
-                    ) {
-                        if self.contacts.values().any(|t| matches!(t, Touch::Tools { .. })) {
-                            Touch::Blocked
-                        } else {
-                            Touch::Tools { action, start: point, at: None }
-                        }
-                    } else {
-                        match action {
-                            Action::MovePanel => Touch::Panel(point - self.panel().center()),
-                            Action::Slide(kind) => {
-                                self.slide(kind, point.x);
-                                Touch::Slide(kind)
-                            }
-                            _ => Touch::Bar(action),
-                        }
-                    }
-                } else if let Some(d) = self.mini_draft {
-                    let area = d.bounds(self.screen);
-                    if area.contains(point) { Touch::MoveMap(point - area.center()) } else { Touch::Blocked }
-                } else if self.about {
-                    Touch::Blocked
-                } else if self.draft.is_some() && (self.panel().contains(point) || self.page == Page::Reset) {
-                    Touch::Blocked
-                } else if self.visible()
-                    && let Some((i, b)) = self.hit(point)
-                {
-                    if self.draft.is_some() {
-                        self.selected = i;
-                        self.button = match i {
-                            0 => Some(b.unwrap_or(6)),
-                            1 => Some(b.unwrap_or(3)),
-                            _ => b,
-                        };
-                        self.all = false;
-                        if self.page != Page::Buttons || self.button.is_none() {
-                            self.page = Page::Layout;
-                        }
-
-                        Touch::Drag { group: i, offset: point - self.centre(i), start: point, moved: false }
-                    } else if i == KEYBOARD {
-                        Touch::Keyboard
-                    } else if matches!(i, 0 | 2 | 3)
-                        && self.contacts.values().any(|v| matches!(v, Touch::Play(n, _) if *n == i))
-                    {
+            let target = if (self.draft.is_some() || self.mini_draft.is_some() || self.about)
+                && !self.contacts.is_empty()
+            {
+                Touch::Blocked
+            } else if let Some(action) = bar() {
+                if matches!(
+                    action,
+                    Action::Drawer
+                        | Action::DrawerPanel
+                        | Action::Power
+                        | Action::Edit
+                        | Action::MapPower(_)
+                        | Action::OpenMap
+                ) {
+                    if self.contacts.values().any(|t| matches!(t, Touch::Tools { .. })) {
                         Touch::Blocked
                     } else {
-                        self.fingers.start(id, self.control(i, b, point));
-                        Touch::Play(i, b)
+                        Touch::Tools { action, start: point, at: None }
                     }
-                } else if self.draft.is_some() {
+                } else {
+                    match action {
+                        Action::MovePanel => Touch::Panel(point - self.panel().center()),
+                        Action::Slide(kind) => {
+                            self.slide(kind, point.x);
+                            Touch::Slide(kind)
+                        }
+                        _ => Touch::Bar(action),
+                    }
+                }
+            } else if let Some(d) = self.mini_draft {
+                let area = d.bounds(self.screen);
+                if area.contains(point) { Touch::MoveMap(point - area.center()) } else { Touch::Blocked }
+            } else if self.about || (self.draft.is_some() && (self.panel().contains(point) || self.page == Page::Reset))
+            {
+                Touch::Blocked
+            } else if self.visible()
+                && let Some((i, b)) = self.hit(point)
+            {
+                if self.draft.is_some() {
+                    self.selected = i;
+                    self.button = match i {
+                        0 => Some(b.unwrap_or(6)),
+                        1 => Some(b.unwrap_or(3)),
+                        _ => b,
+                    };
+                    self.all = false;
+                    if self.page != Page::Buttons || self.button.is_none() {
+                        self.page = Page::Layout;
+                    }
+
+                    Touch::Drag { group: i, offset: point - self.centre(i), start: point, moved: false }
+                } else if i == KEYBOARD {
+                    Touch::Keyboard
+                } else if matches!(i, 0 | 2 | 3)
+                    && self.contacts.values().any(|v| matches!(v, Touch::Play(n, _) if *n == i))
+                {
                     Touch::Blocked
                 } else {
-                    return false;
-                };
+                    self.fingers.start(id, self.control(i, b, point));
+                    Touch::Play(i, b)
+                }
+            } else if self.draft.is_some() {
+                Touch::Blocked
+            } else {
+                return false;
+            };
             self.lobby_keyboard = false;
             self.contacts.insert(id, target);
             return true;
