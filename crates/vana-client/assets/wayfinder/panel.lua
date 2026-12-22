@@ -181,10 +181,12 @@ function M.show(me,screen,u,state,app,arrive)
   local W,H=screen.width/u,screen.height/u
   local active=storage.character.destination
   if not state then
-    local x,y=W-85,22
-    box("gps",x,y,60,60,{13,34,57,246},9,20,teal)
-    hud.image("mapIcon",{path="map.png",x=(x+12)*u,y=(y+12)*u,w=36*u,h=36*u,layer=13})
-    click("gps",function() app.open("map") end)
+    if not (nav and nav.drawer) then
+      local x,y=W-85,22
+      box("gps",x,y,60,60,{13,34,57,246},9,20,teal)
+      hud.image("mapIcon",{path="map.png",x=(x+12)*u,y=(y+12)*u,w=36*u,h=36*u,layer=13})
+      click("gps",function() app.open("map") end)
+    end
     if arrive then
       local x,y=W/2-176,H/2-113
       box("arrival",x,y,352,121,ink,8,18,edge)

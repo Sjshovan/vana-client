@@ -6,13 +6,16 @@ This build includes the native `vana-touch-pad` crate. It starts with the US PS2
 **Gamepad** on. In Classic and Modern the controls work over the login form, character selection and game.
 Use the D-pad or left stick for menus, Cross to confirm and Circle to cancel. Cross can submit the login form.
 Tap an editable field or the keyboard button with a field focused to open Android's keyboard. Login has no dictation.
-Tap the controller at either edge to reveal **Edit** and **Disable**. Drag the tab or either button to
-dock it at the nearest edge. The grips face that edge. Moving the tab leaves the controls in place.
+
+Tap the controller tab to open **LoTekkie’s Tools**. Drag the tab to the left, right, top or bottom.
+It snaps to the nearest edge and remembers its position without moving the controls. Tap it again to
+tuck the drawer away. **Gamepad** works at login. **Wayfinder** becomes available in game and has
+its own switch. Hiding the drawer leaves active guidance running.
 
 - Drag the left stick to move and the right one to look around. L3 and R3 have separate buttons so you can press
   them with the sticks moving. Use the D-pad for selection. Cross confirms and Circle cancels.
 - **Edit → Layout** opens a floating panel. Drag its title to reach controls underneath it. The editor
-  uses the Modern theme palette in both Classic and Modern. Choose **All controls** to change size
+  shares the drawer's Neon colors in both Classic and Modern. Choose **All controls** to change size
   (60–160%) and opacity (20–100%) with sliders. Tap any control to adjust it alone. Whole-pad changes
   retain individual adjustments within those limits. Drag a control to move it. The four face buttons
   move as a group, as do the D-pad directions. Their individual sizes and opacity can still differ.

@@ -6,6 +6,65 @@ fn screen() -> Overlay {
     pad
 }
 
+#[test]
+fn shared_drawer_keeps_switches_independent_and_opens_only_a_live_map() {
+    use vana_touch_pad::ToolRequest::*;
+    let mut pad = screen();
+    pad.wayfinder(Some(false), false);
+    tap(&mut pad, 20., 328.);
+    tap(&mut pad, 210., 328.);
+    assert_eq!(pad.take_tool_request(), Some(WayfinderEnabled(true)));
+    assert!(pad.settings().enabled && !pad.take_changed());
+    pad.wayfinder(Some(true), false);
+    tap(&mut pad, 20., 328.);
+    tap(&mut pad, 210., 307.);
+    assert!(pad.drawer_open());
+    assert_eq!(pad.take_tool_request(), None);
+    let sample = pad.poll();
+    assert_eq!(sample.buttons, 0);
+    assert_eq!(sample.sticks, [[0.; 2]; 2]);
+    tap(&mut pad, 20., 328.);
+    pad.wayfinder(Some(true), true);
+    tap(&mut pad, 20., 328.);
+    tap(&mut pad, 96., 349.);
+    assert!(!pad.settings().enabled);
+    tap(&mut pad, 20., 328.);
+    tap(&mut pad, 210., 307.);
+    assert_eq!(pad.take_tool_request(), Some(OpenWayfinder));
+    assert_eq!(pad.take_tool_request(), None);
+    tap(&mut pad, 20., 328.);
+    tap(&mut pad, 210., 349.);
+    assert_eq!(pad.take_tool_request(), Some(WayfinderEnabled(false)));
+    assert!(!pad.settings().enabled);
+    pad.viewport([800, 400], false);
+    tap(&mut pad, 20., 328.);
+    tap(&mut pad, 210., 307.);
+    assert_eq!(pad.take_tool_request(), None);
+}
+
+#[test]
+fn top_and_bottom_docks_survive_reload_and_keep_controls_in_place() {
+    let mut pad = screen();
+    let mut start = [19., 328.];
+    for (to, edit) in [([400., 2.], [343., 149.]), ([400., 398.], [343., 275.])] {
+        assert!(pad.touch(1, Down, start));
+        pad.touch(1, Move, to);
+        pad.touch(1, Up, to);
+        assert!(pad.take_changed());
+        pad = Overlay::new(serde_json::from_str(&serde_json::to_string(pad.settings()).unwrap()).unwrap());
+        pad.viewport([800, 400], true);
+        assert!(!pad.touch(7, Down, start));
+        tap(&mut pad, 710., 250.);
+        assert_eq!(pad.poll().buttons, 1 << 3);
+        tap(&mut pad, to[0], to[1]);
+        tap(&mut pad, edit[0], edit[1]);
+        tap(&mut pad, 710., 250.);
+        assert_eq!(pad.poll().buttons, 0);
+        tap(&mut pad, 409., 248.);
+        start = to;
+    }
+}
+
 // Inspect the actual egui shapes sent to the GPU, including the rotated texture coordinates.
 #[test]
 fn dock_is_flush_on_both_edges_and_reuses_the_icon_in_the_neon_header() {
@@ -44,7 +103,7 @@ fn dock_is_flush_on_both_edges_and_reuses_the_icon_in_the_neon_header() {
         pad.touch(13, Move, [796., 328.]);
         pad.touch(13, Up, [796., 328.]);
     }
-    tap(&mut pad, 704., 307.);
+    tap(&mut pad, 580., 307.);
     let shapes = render(&pad);
     assert!(shapes.iter().any(|item|matches!(&item.shape,Shape::Mesh(m) if m.texture_id!=TextureId::default() && m.calc_bounds().center().y<50.)));
     for color in [Color32::from_rgb(54, 226, 255), Color32::from_rgb(179, 77, 255)] {
@@ -286,12 +345,12 @@ fn dragging_the_tool_buttons_docks_only_the_tab_and_remembers_the_edge() {
     tap(&mut pad, 710., 250.);
     assert_eq!(pad.poll().buttons, 1 << 3);
     tap(&mut pad, 781., 154.);
-    assert!(pad.touch(7, Down, [704., 175.])); // Drag the power button without toggling it.
+    assert!(pad.touch(7, Down, [580., 154.])); // Drag the power button without toggling it.
     pad.touch(7, Move, [5., 104.]);
     pad.touch(7, Up, [5., 104.]);
     assert!(pad.settings().enabled && pad.take_changed());
-    tap(&mut pad, 19., 83.);
-    tap(&mut pad, 96., 62.);
+    tap(&mut pad, 19., 104.);
+    tap(&mut pad, 96., 99.);
     tap(&mut pad, 710., 250.);
     assert_eq!(pad.poll().buttons, 0);
     tap(&mut pad, 409., 248.);

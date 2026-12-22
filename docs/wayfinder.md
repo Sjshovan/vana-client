@@ -6,8 +6,12 @@ It never moves the player or sends game commands. Check your server's addon rule
 
 ## Android
 
-Wayfinder is included and off by default. To use it, turn it on in **Settings → Mods → Wayfinder**
-and tap the folded-map icon in the field. The only permission it receives on first install is
+Wayfinder is included and off by default. In the field, tap the controller tab to open
+**LoTekkie’s Tools** and choose **Enable** under **Wayfinder**. Reopen the drawer and tap **Open**
+to plan a route. The drawer uses the same switch as **Settings → Mods → Wayfinder**, including
+any per-character or per-job settings. Gamepad can stay disabled.
+
+The only permission Wayfinder receives on first install is
 `input.capture`, which lets it claim touches starting on its own controls. The mod does not need network access.
 
 APK updates refresh an unchanged bundled copy and keep your preferences and saved pins. A manual installation
@@ -66,7 +70,9 @@ Wayfinder accepted the destination. It does not establish that the objective exi
 No mission text, NPC or monster database is bundled.
 
 The source lives in [assets/wayfinder](../crates/vana-client/assets/wayfinder). Package the folder as
-`wayfinder/` with `mod.toml` and its top-level Lua files. Keep `tests/` in the checkout.
+`wayfinder/` with `mod.toml`, its top-level Lua files, `panel.png`, `accent.png`, `map.png` and
+`lucide-license.txt`. Keep `tests/` in the checkout. Clients without the shared drawer use the
+standalone map button.
 For regression checks set `VANA_MOD_TEST=wayfinder` and run
 `cargo test -p vana-client --lib -- mod_tests wayfinder repo_mods_load repo_commands_declared repo_commands_unique`.
 With a configured English installation, run

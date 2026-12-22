@@ -56,15 +56,22 @@ fn highlight(p: &Painter, bounds: Rect, u: f32, cyan: C, violet: C) {
     p.add(Shape::mesh(mesh));
 }
 
-/// Lucide Gamepad 2. One alpha mask for the title and either dock orientation.
-fn controller(p: &Painter, centre: Pos2, size: f32, rotation: f32, colour: C) {
-    const MASK: &[u8; 96 * 96] = include_bytes!("../../assets/gamepad-2.a8");
-    let key = Id::unique("touch-pad.gamepad-2");
+#[derive(Clone, Copy)]
+enum Icon {
+    Controller,
+    Map,
+}
+fn icon(p: &Painter, which: Icon, centre: Pos2, size: f32, rotation: f32, colour: C) {
+    let (name, mask): (&'static str, &[u8; 96 * 96]) = match which {
+        Icon::Controller => ("Gamepad 2", include_bytes!("../../assets/gamepad-2.a8")),
+        Icon::Map => ("Wayfinder map", include_bytes!("../../assets/map.a8")),
+    };
+    let key = Id::unique(name);
     let ctx = p.ctx();
     let texture = ctx.data(|d| d.get_temp::<TextureHandle>(key)).unwrap_or_else(|| {
-        let pixels = MASK.iter().copied().map(C::from_white_alpha).collect();
+        let pixels = mask.iter().copied().map(C::from_white_alpha).collect();
         let img = egui::ColorImage::new([96, 96], pixels);
-        let t = ctx.load_texture("Gamepad 2", img, egui::TextureOptions::LINEAR);
+        let t = ctx.load_texture(name, img, egui::TextureOptions::LINEAR);
         ctx.data_mut(|d| d.insert_temp(key, t.clone()));
         t
     });
@@ -259,8 +266,7 @@ impl Overlay {
         let stroke = |c| Stroke::new(u, c);
         let panel = self.panel();
         let at = |x: f32, y: f32| (panel.center() + vec2(x, y - 140.)) * u;
-        if let Some(d) = &self.draft {
-            let bounds = Rect::from_min_max(panel.min * u, panel.max * u);
+        let chrome = |bounds: Rect| {
             glow(&ui, bounds.translate(vec2(0., 7. * u)).expand(3. * u), 11. * u, 20. * u, C::from_black_alpha(135));
             glow(&ui, bounds.expand(2. * u), 11. * u, 10. * u, color("glow").gamma_multiply(0.20));
             surface(
@@ -272,6 +278,9 @@ impl Overlay {
                 stroke(rim.lerp_to_gamma(accent, 0.46)),
             );
             highlight(&ui, bounds, u, accent, color("accent2"));
+        };
+        if let Some(d) = &self.draft {
+            chrome(Rect::from_min_max(panel.min * u, panel.max * u));
             let note = |y, s: &str| regular(at(-167., y), Align2::LEFT_CENTER, s, 12.5, muted);
             if self.page != Page::Reset {
                 ui.line_segment([at(-167., 225.), at(167., 225.)], stroke(rim.gamma_multiply(0.48)));
@@ -313,7 +322,35 @@ impl Overlay {
                 label(at(-102., 248.), "No Confirm button", 12., FACES[0]);
             }
         }
-        for b in self.bars() {
+        let bars = self.bars();
+        if let Some(card) = bars.iter().find(|b| b.action == Action::DrawerPanel) {
+            let origin = card.area.min * u;
+            let pos = |x, y| origin + vec2(x, y) * u;
+            chrome(Rect::from_min_max(origin, card.area.max * u));
+            label(pos(112., 21.), card.label, 16., text);
+            ui.line_segment([pos(12., 40.), pos(212., 40.)], stroke(rim));
+            ui.line_segment([pos(112., 49.), pos(112., 154.)], stroke(rim.gamma_multiply(0.65)));
+            for (x, picture, name) in [(58., Icon::Controller, "Gamepad"), (166., Icon::Map, "Wayfinder")] {
+                icon(&ui, picture, pos(x - 32., 59.), 21. * u, 0., gold);
+                label(pos(x + 12., 59.), name, 13., text);
+            }
+            let info = if !self.world {
+                Some(("In game", 116.))
+            } else if self.wayfinder.is_none() {
+                Some(("Unavailable", 116.))
+            } else if self.wayfinder == Some(true) && !self.map_ready {
+                Some(("Not ready", 95.))
+            } else {
+                None
+            };
+            if let Some((status, y)) = info {
+                label(pos(166., y), status, 13., muted);
+            }
+        }
+        for b in bars {
+            if b.action == Action::DrawerPanel {
+                continue;
+            }
             let r = Rect::from_min_max(b.area.min * u, b.area.max * u);
             if b.action == Action::Speak {
                 let a = r.center() - vec2(22. * u, 0.);
@@ -327,26 +364,29 @@ impl Overlay {
                 continue;
             }
             if b.action == Action::Drawer {
-                let side = if r.center().x > self.screen.x * u / 2. { -1. } else { 1. };
+                let side = self.inward();
+                let across = side.rot90();
                 let width = if self.expanded { 46. } else { 30. };
-                let edge = if side < 0. { r.right() } else { r.left() };
-                let x = |offset: f32| pos2(edge + side * offset * u, r.center().y);
-                // Extend the outside corners beyond the viewport, flush against either edge.
-                let tab = Rect::from_center_size(
-                    x((width - 11.) * 0.5),
-                    vec2(width + 11., if self.expanded { 54. } else { 44. }) * u,
-                );
+                let along = if self.expanded { 54. } else { 44. };
+                let edge = r.center() - side * (if self.expanded { 24. } else { 20. } * u);
+                let x = |offset: f32| edge + side * offset * u;
+                let tab =
+                    Rect::from_center_size(x((width - 11.) * 0.5), (side * (width + 11.) + across * along).abs() * u);
                 glow(&ui, tab, 10. * u, 10. * u, C::from_black_alpha(118));
-                surface(&ui, tab, 10. * u, color("panel_top"), color("panel_bottom"), stroke(rim));
-                let (at, size, chevron) = if self.expanded { (16., 28., 37.) } else { (11., 23., 24.5) };
-                controller(&ui, x(at), size * u, side * std::f32::consts::FRAC_PI_2, gold);
+                surface(
+                    &ui,
+                    tab,
+                    10. * u,
+                    color("panel_top"),
+                    color("panel_bottom"),
+                    stroke(rim.lerp_to_gamma(accent, 0.42)),
+                );
+                let (at, size, chevron) = if self.expanded { (16., 28., 37.) } else { (11., 22., 24.5) };
+                icon(&ui, Icon::Controller, x(at), size * u, side.angle() + std::f32::consts::FRAC_PI_2, gold);
                 let a = x(chevron);
                 let dx = if self.expanded { -2.7 } else { 2.3 } * u * side;
-                let h = if self.expanded { 6. } else { 4.5 } * u;
-                ui.add(Shape::line(
-                    vec![a + vec2(-dx, -h), a + vec2(dx, 0.), a + vec2(-dx, h)],
-                    Stroke::new(1.65 * u, gold),
-                ));
+                let h = if self.expanded { 6. } else { 4.5 } * u * across;
+                ui.add(Shape::line(vec![a - dx - h, a + dx, a - dx + h], Stroke::new(1.65 * u, gold)));
                 continue;
             }
             use Action::*;
@@ -356,7 +396,7 @@ impl Overlay {
                 Bind(n) => self.button.is_some_and(|i| self.layout().bindings[i as usize] == n),
                 All(value) => self.all == value,
                 Mode(hold) => self.layout().hold == hold,
-                Save => true,
+                Save | Edit | OpenMap => true,
                 _ => false,
             };
             match b.action {
@@ -366,7 +406,7 @@ impl Overlay {
                             ui.circle_filled(mid + vec2(x, y) * u, 1.3 * u, color("muted"));
                         }
                     }
-                    controller(&ui, mid - vec2(91. * u, 0.), 23. * u, 0., gold);
+                    icon(&ui, Icon::Controller, mid - vec2(91. * u, 0.), 23. * u, 0., gold);
                     ui.text(
                         mid - vec2(72. * u, 0.),
                         Align2::LEFT_CENTER,
@@ -415,7 +455,7 @@ impl Overlay {
                     regular(mid + vec2(158. * u, 0.), Align2::RIGHT_CENTER, &format!("{value}%"), 14., gold);
                 }
                 action => {
-                    let danger = action == Reset || action == Power && self.settings.enabled;
+                    let danger = matches!(action, Reset | MapPower(false)) || action == Power && self.settings.enabled;
                     let (top, bottom, line) = if danger {
                         (C::from_rgb(182, 54, 80), C::from_rgb(131, 30, 54), C::from_rgb(255, 120, 137))
                     } else if selected {

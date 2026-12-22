@@ -22,6 +22,8 @@ static NEXT: AtomicI64 = AtomicI64::new(1);
 #[derive(Default)]
 struct Panel {
     visible: bool,
+    available: bool,
+    requested: bool,
     request: Option<i64>,
 }
 
@@ -35,18 +37,78 @@ impl Drop for Panel {
     }
 }
 
-pub(in crate::client) fn open(w: &World) -> bool {
-    !w.lua.all_hidden.get()
-        && w.lua.vms.iter().any(|vm| {
+fn panel(w: &World) -> Option<&Lua> {
+    if w.lua.all_hidden.get() {
+        return None;
+    }
+    w.lua
+        .vms
+        .iter()
+        .find(|vm| {
             vm.manifest.id == "wayfinder"
                 && vm.suspended.is_none()
                 && vm.st.borrow().granted.iter().any(|g| g == "input.capture")
-                && vm.lua.app_data_ref::<Panel>().is_some_and(|p| p.visible)
         })
+        .map(|vm| &vm.lua)
+}
+
+pub(in crate::client) fn open(w: &World) -> bool {
+    panel(w).is_some_and(|lua| lua.app_data_ref::<Panel>().is_some_and(|p| p.visible))
+}
+
+/// Keep all three copies of the Mods list in sync, then let the normal mod change handler
+/// load or unload the VM. Opening the map never dispatches a line to chat or the server.
+pub(in crate::client) fn tools(
+    w: &mut World,
+    mods: &mut [crate::config::ModRef],
+    pad: &mut vana_touch_pad::Overlay,
+) -> Option<bool> {
+    use vana_touch_pad::ToolRequest;
+    let request = pad.take_tool_request();
+    if request.is_none() && !pad.drawer_open() {
+        return None;
+    }
+    let (name, job) = super::super::uiconf::at(w);
+    let job = job.as_deref();
+    let state = mods.iter().find(|m| m.name == "wayfinder").and_then(|m| m.active(Some(&name), job));
+    let ready = panel(w).is_some_and(|lua| lua.app_data_ref::<Panel>().is_some_and(|p| p.available));
+    pad.wayfinder(state, ready);
+    match request? {
+        ToolRequest::OpenWayfinder => {
+            if state == Some(true)
+                && ready
+                && let Some(mut p) = panel(w)?.app_data_mut::<Panel>()
+            {
+                p.requested = true;
+            }
+            None
+        }
+        ToolRequest::WayfinderEnabled(on) => {
+            let switch = |list: &mut [crate::config::ModRef]| super::android_wayfinder::switch(list, &name, job, on);
+            if !switch(mods) {
+                return None;
+            }
+            if let Some(s) = w.settings.as_mut() {
+                switch(&mut s.s.mods);
+            }
+            if let Some(mm) = w.modmgr.as_mut() {
+                switch(&mut mm.s.s.mods);
+            }
+            Some(on)
+        }
+    }
 }
 
 pub(super) fn install(lua: &Lua, nav: &Table) -> mlua::Result<()> {
     lua.set_app_data(Panel::default());
+    nav.set(
+        "drawer",
+        lua.create_function(|lua, available: bool| {
+            let Some(mut p) = lua.app_data_mut::<Panel>() else { return Ok(false) };
+            p.available = available;
+            Ok(std::mem::take(&mut p.requested) && available)
+        })?,
+    )?;
     nav.set(
         "visible",
         lua.create_function(|lua, visible: bool| {

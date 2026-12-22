@@ -235,3 +235,26 @@ screen.ui_scale,screen.text_em=2.5,40
 frame()
 assert(math.abs(ui.brand.size*screen.text_em-titleHeight)<0.01)
 assert(ui.panel.x+ui.panel.w==screen.width and ui.panel.h==screen.height)
+
+-- The native drawer replaces only the launcher. Open once and return to an unobstructed field.
+local open,ready=false,false
+nav.drawer=function(available)
+  local requested=open
+  ready,open=available,false
+  return requested and ready
+end
+tap("close")
+assert(ready and not ui.gps and not ui.mapIcon and not ui.panel)
+game.info=function() return {menu_open=true} end
+open=true
+frame()
+assert(not ready and not ui.panel)
+game.info=function() return {} end
+frame()
+assert(ready and not ui.panel, "a stale open request must not fire after leaving a menu")
+open=true
+frame()
+assert(ui.panel and ui.accent and ui.map and not ui.gps)
+tap("close")
+frame()
+assert(not ui.panel and not ui.gps)

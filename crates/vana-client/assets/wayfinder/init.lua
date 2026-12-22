@@ -186,10 +186,13 @@ events.on("zone_change",reset)
 input.on_touch(panel.touch)
 events.on("frame",function(dt)
   local me,info=game.player(),game.info()
-  if not me or not me.pos or not me.zone or info.event or info.menu_open or info.chat_open then
+  local available=me and me.pos and me.zone and not (info.event or info.menu_open or info.chat_open)
+  local requested=nav and nav.drawer and nav.drawer(not not available)
+  if not available then
     if screen_key or state then reset() end
     return
   end
+  if requested then app.open("map") end
   panel.run_tap()
   poll_choice()
   local s=hud.screen()

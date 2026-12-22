@@ -96,9 +96,9 @@ pub use retail::Source as RetroSource;
 pub use skin::{Skin, of as skin_of};
 pub use status::key as status_key;
 pub use storage::key as storage_key;
-use theme::{Art, LABEL, NAME, STRONG};
 #[cfg(target_os = "android")]
 pub(super) use theme::install_fonts as install_pad_fonts;
+use theme::{Art, LABEL, NAME, STRONG};
 pub use theme::{Theme, names as theme_names, sprite_pixels};
 
 pub use crate::config::{ModernAnchor as Anchor, ModernLayout as Layout, ModernPlace as Place};

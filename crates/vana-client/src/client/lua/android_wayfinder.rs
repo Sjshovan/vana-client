@@ -21,6 +21,11 @@ const FILES: &[(&str, &[u8])] = &[
     ("lucide-license.txt", include_bytes!("../../../assets/wayfinder/lucide-license.txt")),
 ];
 
+/// Use Vana's scoped switch. A missing job must never change the account-wide default.
+pub(super) fn switch(mods: &mut [ModRef], character: &str, job: Option<&str>, on: bool) -> bool {
+    mods.iter_mut().find(|m| m.name == ID).is_some_and(|m| m.switch(Some(character), job, on))
+}
+
 pub(super) fn ensure(mods: &Path, data: &Path, cfg: &mut Config) -> Result<bool> {
     install(mods, data, cfg, FILES)
 }
@@ -101,6 +106,18 @@ fn install(mods: &Path, data: &Path, cfg: &mut Config, files: &[(&str, &[u8])]) 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn drawer_switch_obeys_character_and_job_scope() {
+        let mut mods = [ModRef::new("wayfinder", false), ModRef::new("other", true)];
+        mods[0].set_scope(Some("A"), Some("WAR"), true, true);
+        assert!(!switch(&mut mods, "A", None, true));
+        assert!(switch(&mut mods, "A", Some("WAR"), true));
+        assert_eq!(mods[0].active(Some("A"), Some("WAR")), Some(true));
+        assert_eq!(mods[0].active(Some("B"), Some("WAR")), Some(false));
+        assert_eq!(mods[0].active(Some("A"), Some("WHM")), Some(false));
+        assert!(!mods[0].enabled && mods[1].enabled);
+    }
 
     #[test]
     fn update_only_the_untouched_built_in_copy() -> Result<()> {

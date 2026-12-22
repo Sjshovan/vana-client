@@ -1,0 +1,108 @@
+use super::*;
+
+/// The host owns mod configuration and loading. The drawer only reports explicit choices.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ToolRequest {
+    WayfinderEnabled(bool),
+    OpenWayfinder,
+}
+
+impl Overlay {
+    pub fn drawer_open(&self) -> bool {
+        self.expanded
+    }
+
+    pub fn wayfinder(&mut self, enabled: Option<bool>, ready: bool) {
+        self.wayfinder = enabled;
+        self.map_ready = ready;
+    }
+
+    pub fn take_tool_request(&mut self) -> Option<ToolRequest> {
+        self.tool_request.take()
+    }
+
+    // Unit vector pointing into the display. The grips point in the opposite direction.
+    pub(super) fn inward(&self) -> Vec2 {
+        if self.settings.tools_x.is_some() {
+            vec2(0., if self.settings.tools_y < 0.5 { 1. } else { -1. })
+        } else {
+            vec2(if self.settings.tools_right { -1. } else { 1. }, 0.)
+        }
+    }
+
+    pub(super) fn tool_anchor(&self) -> Pos2 {
+        let side = self.inward();
+        if let Some(x) = self.settings.tools_x {
+            pos2(
+                (x * self.screen.x).clamp(36., self.screen.x - 36.),
+                if side.y > 0. { 24. } else { self.screen.y - 24. },
+            )
+        } else {
+            pos2(
+                if side.x > 0. { 24. } else { self.screen.x - 24. },
+                (self.settings.tools_y * self.screen.y).clamp(44., self.screen.y - 44.),
+            )
+        }
+    }
+
+    pub(super) fn dock(&mut self, point: Pos2, anchor: Pos2) {
+        let dx = point.x.min(self.screen.x - point.x);
+        let dy = point.y.min(self.screen.y - point.y);
+        if dx <= dy {
+            self.settings.tools_right = point.x >= self.screen.x / 2.;
+            self.settings.tools_x = None;
+            self.settings.tools_y = (anchor.y / self.screen.y).clamp(0., 1.);
+        } else {
+            self.settings.tools_x = Some((anchor.x / self.screen.x).clamp(0., 1.));
+            self.settings.tools_y = if point.y < self.screen.y / 2. { 0. } else { 1. };
+        }
+    }
+
+    pub(super) fn drawer_bars(&self, bars: &mut Vec<Bar>) {
+        use Action::*;
+        let anchor = self
+            .contacts
+            .values()
+            .find_map(|touch| match touch {
+                Touch::Tools { at, .. } => *at,
+                _ => None,
+            })
+            .unwrap_or_else(|| self.tool_anchor());
+        let side = self.inward();
+        let (depth, offset) = if self.expanded { (48., 0.) } else { (40., 4.) };
+        let size = if side.x == 0. { vec2(54., depth) } else { vec2(depth, 54.) };
+        bars.push(Bar { area: Rect::from_center_size(anchor - side * offset, size), action: Drawer, label: "" });
+        if !self.expanded {
+            return;
+        }
+        let size = vec2(224., 166.);
+        let origin = if side.x == 0. {
+            pos2(anchor.x - size.x / 2., if side.y > 0. { 54. } else { self.screen.y - 54. - size.y })
+        } else {
+            pos2(if side.x > 0. { 54. } else { self.screen.x - 54. - size.x }, anchor.y - 116.)
+        }
+        .clamp(pos2(6., 6.), (self.screen - size - Vec2::splat(6.)).to_pos2());
+        let panel = Rect::from_min_size(origin, size);
+        let button = |x, y, action, label| Bar {
+            area: Rect::from_center_size(origin + vec2(x, y), vec2(94., 37.)),
+            action,
+            label,
+        };
+        if self.settings.enabled {
+            bars.push(button(58., 95., Edit, "Edit"));
+            bars.push(button(58., 137., Power, "Disable"));
+        } else {
+            bars.push(button(58., 116., Power, "Enable"));
+        }
+        if self.world
+            && let Some(on) = self.wayfinder
+        {
+            if on && self.map_ready {
+                bars.push(button(166., 95., OpenMap, "Open"));
+            }
+            bars.push(button(166., if on { 137. } else { 116. }, MapPower(!on), if on { "Disable" } else { "Enable" }));
+        }
+        // Buttons get first refusal. Empty space in the card must never press a stick underneath.
+        bars.push(Bar { area: panel, action: DrawerPanel, label: "LoTekkie’s Tools" });
+    }
+}

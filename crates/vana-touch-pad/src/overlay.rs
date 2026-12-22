@@ -3,7 +3,9 @@ use egui::{Pos2, Rect, Vec2, pos2, vec2};
 use serde::{Deserialize, Serialize};
 use std::{collections::BTreeMap, path::Path};
 
+mod drawer;
 mod paint;
+pub use drawer::ToolRequest;
 
 // Layout units at an 800 x 400 baseline. Stored centres are fractions of the current surface.
 const DEFAULTS: [(f32, f32); 12] = [
@@ -91,6 +93,8 @@ pub struct Settings {
     keyboard: Place,
     tools_right: bool,
     tools_y: f32,
+    // None keeps the original left/right dock. Top and bottom store the horizontal fraction.
+    tools_x: Option<f32>,
 }
 
 impl Default for Settings {
@@ -104,6 +108,7 @@ impl Default for Settings {
             bindings: std::array::from_fn(|i| i as u8),
             tools_right: false,
             tools_y: 0.82,
+            tools_x: None,
             places: DEFAULTS.map(|(x, y)| Place { x: x / 800., y: y / 400., size: 100 }),
             keyboard: Place { x: 0.5, y: 295. / 400., size: 100 },
         }
@@ -184,6 +189,9 @@ enum Action {
     Speak,
     Clear,
     Drawer,
+    DrawerPanel,
+    MapPower(bool),
+    OpenMap,
     Restore,
     Power,
     Edit,
@@ -232,6 +240,9 @@ pub struct Overlay {
     lobby_field: bool,
     lobby_keyboard: bool,
     expanded: bool,
+    wayfinder: Option<bool>,
+    map_ready: bool,
+    tool_request: Option<ToolRequest>,
     contacts: BTreeMap<u64, Touch>,
     fingers: Fingers,
     dirty: bool,
@@ -275,6 +286,9 @@ impl Overlay {
             lobby_field: false,
             lobby_keyboard: false,
             expanded: false,
+            wayfinder: None,
+            map_ready: false,
+            tool_request: None,
             contacts: BTreeMap::new(),
             fingers: Fingers::default(),
             dirty: false,
@@ -330,6 +344,9 @@ impl Overlay {
         if self.screen != screen || self.unit != unit || self.world != world {
             self.release();
             if self.world != world {
+                self.tool_request = None;
+                self.wayfinder = None;
+                self.map_ready = false;
                 self.lobby_field = false;
                 self.lobby_keyboard = false;
                 self.expanded = false;
@@ -415,11 +432,6 @@ impl Overlay {
             index: self.settings.bindings[n as usize],
             hold: self.settings.hold,
         })
-    }
-
-    fn tool_anchor(&self) -> Pos2 {
-        let x = if self.settings.tools_right { self.screen.x - 24. } else { 24. };
-        pos2(x, (self.settings.tools_y * self.screen.y).clamp(44., self.screen.y - 44.))
     }
 
     fn panel(&self) -> Rect {
@@ -547,36 +559,7 @@ impl Overlay {
         if self.draft.is_some() {
             self.editor_bars(&mut bars);
         } else {
-            let anchor = self
-                .contacts
-                .values()
-                .find_map(|touch| match touch {
-                    Touch::Tools { at, .. } => *at,
-                    _ => None,
-                })
-                .unwrap_or_else(|| self.tool_anchor());
-            // Keep more touch area than the visible tab, without blocking the old 48-unit strip.
-            let inward = if self.settings.tools_right { -1. } else { 1. };
-            let hit = if self.expanded {
-                Rect::from_center_size(anchor, vec2(48., 54.))
-            } else {
-                Rect::from_center_size(anchor - vec2(4. * inward, 0.), vec2(40., 54.))
-            };
-            bars.push(Bar { area: hit, action: Drawer, label: "" });
-            if self.expanded {
-                let x = anchor.x + if self.settings.tools_right { -72. } else { 72. };
-                let button = |dy, action, label| Bar {
-                    area: Rect::from_center_size(pos2(x, anchor.y + dy), vec2(86., 38.)),
-                    action,
-                    label,
-                };
-                if self.settings.enabled {
-                    bars.push(button(-21., Edit, "Edit"));
-                    bars.push(button(21., Power, "Disable"));
-                } else {
-                    bars.push(button(0., Power, "Enable"));
-                }
-            }
+            self.drawer_bars(&mut bars);
         }
         bars
     }
@@ -587,7 +570,7 @@ impl Overlay {
             self.expanded = !self.expanded;
             return;
         }
-        if matches!(action, Power | Edit) {
+        if matches!(action, Power | Edit | MapPower(_) | OpenMap) {
             self.expanded = false;
         }
 
@@ -596,6 +579,8 @@ impl Overlay {
             *target = Touch::Blocked;
         }
         match action {
+            MapPower(on) => self.tool_request = Some(ToolRequest::WayfinderEnabled(on)),
+            OpenMap => self.tool_request = Some(ToolRequest::OpenWayfinder),
             Clear => {
                 if self.world && self.chat {
                     self.request = Some(Request::Clear);
@@ -656,6 +641,7 @@ impl Overlay {
                                 enabled: d.enabled,
                                 tools_right: d.tools_right,
                                 tools_y: d.tools_y,
+                                tools_x: d.tools_x,
                                 ..Settings::default()
                             }
                         }
@@ -677,7 +663,15 @@ impl Overlay {
             let target = if self.draft.is_some() && !self.contacts.is_empty() {
                 Touch::Blocked
             } else if let Some(action) = bar() {
-                if matches!(action, Action::Drawer | Action::Power | Action::Edit) {
+                if matches!(
+                    action,
+                    Action::Drawer
+                        | Action::DrawerPanel
+                        | Action::Power
+                        | Action::Edit
+                        | Action::MapPower(_)
+                        | Action::OpenMap
+                ) {
                     if self.contacts.values().any(|t| matches!(t, Touch::Tools { .. })) {
                         Touch::Blocked
                     } else {
@@ -737,19 +731,16 @@ impl Overlay {
             let clicked = phase == Phase::Up && bar() == Some(action);
             // A drag moves only the tool tab. Do not activate the button the drag began on.
             let moved = at.is_some() || point.distance(start) >= 5.;
-            let mut anchor = self.tool_anchor() + (point - start);
-            anchor.y = anchor.y.clamp(44., self.screen.y - 44.);
-            anchor.x = anchor.x.clamp(24., self.screen.x - 24.);
+            let anchor = self.tool_anchor() + (point - start);
             if phase == Phase::Move {
                 self.contacts.insert(id, Touch::Tools { action, start, at: moved.then_some(anchor) });
             } else {
                 self.contacts.remove(&id);
                 if phase == Phase::Up && moved {
-                    self.settings.tools_right = point.x >= self.screen.x / 2.;
-                    self.settings.tools_y = anchor.y / self.screen.y;
+                    self.dock(point, anchor);
                     self.expanded = false;
                     self.dirty = true;
-                } else if clicked {
+                } else if clicked && action != Action::DrawerPanel {
                     self.action(action);
                 }
             }

@@ -23,6 +23,8 @@ play on a phone without a controller or keyboard.
 
 ## What this fork adds
 
+- **LoTekkie’s Tools** puts Gamepad and Wayfinder in one drawer. Tap the little controller tab to
+  open it, or drag it to any edge. Each tool has its own switch.
 - **[PS2-style touch controls](docs/gamepad.md#android-touch-controller)** include two analogue sticks, a D-pad,
   face buttons and shoulder buttons. Move, resize or remap controls and adjust their opacity. Tap L2 or R2
   to toggle a macro palette, or switch to **Hold** in the pad editor.
@@ -31,7 +33,7 @@ play on a phone without a controller or keyboard.
   some recognition errors. Review the draft before pressing Enter to send it.
 - **[Wayfinder GPS](docs/wayfinder.md)** is experimental and **off by default**. It shows directions to a
   pin or another zone while you control your character. Check your server's rules before enabling it
-  under **Settings → Mods → Wayfinder**.
+  in the drawer or under **Settings → Mods → Wayfinder**.
 
 ## What’s next
 

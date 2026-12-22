@@ -9322,7 +9322,7 @@ pub struct App {
     #[cfg(target_os = "android")]
     touch_pad: vana_touch_pad::Overlay,
     #[cfg(target_os = "android")]
-    pad_theme: Option<(String, modern::Theme)>,
+    pad_theme: Option<modern::Theme>,
     keep_awake: keepawake::KeepAwake,
     /// Keys Lua mods pressed this frame, as egui events.
     synth_events: Vec<egui::Event>,
@@ -18523,6 +18523,11 @@ impl App {
                 if let Some(mm) = world.modmgr.as_mut() {
                     changes.append(&mut mm.s.mod_changes);
                 }
+                #[cfg(target_os = "android")]
+                if let Some(on) = lua::mobile_picker::tools(world, &mut self.cfg.mods, &mut self.touch_pad) {
+                    changes.push(("wayfinder".into(), lua::ENABLED.into(), on.into()));
+                    save = true;
+                }
                 if !changes.is_empty() {
                     let toggled = changes.iter().any(|c| c.1 == lua::ENABLED);
                     // A setting that is a sound (manifest preview_sound): the sound its new value picks.
@@ -19809,20 +19814,14 @@ impl App {
                         && self.opening.is_none()
                         && !matches!(&self.phase,Phase::World(w) if lua::mobile_picker::open(w))
                     {
-                        // Classic draws its own bitmap menus. Give the egui overlay the selected faces too.
-                        let theme = if let Some(m) = self.modern.as_ref().filter(|_| self.cfg.modern_ui) {
-                            &m.theme
-                        } else {
-                            let name = &self.cfg.modern_theme;
-                            if self.pad_theme.as_ref().is_none_or(|(old, _)| old != name) {
-                                let selected = modern::Theme::named(name);
-                                if self.modern.is_none() {
-                                    modern::install_pad_fonts(ui.ctx(), &selected);
-                                }
-                                self.pad_theme = Some((name.clone(), selected));
+                        // The tools keep their Neon surfaces even over Classic or a different game theme.
+                        let theme = self.pad_theme.get_or_insert_with(|| {
+                            let selected = modern::Theme::named("Neon");
+                            if self.modern.is_none() {
+                                modern::install_pad_fonts(ui.ctx(), &selected);
                             }
-                            &self.pad_theme.as_ref().unwrap().1
-                        };
+                            selected
+                        });
                         self.touch_pad.paint(ui.ctx(), |key| theme.color(key));
                     }
                 })
