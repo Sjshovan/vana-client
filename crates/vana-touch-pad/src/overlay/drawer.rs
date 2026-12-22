@@ -58,16 +58,17 @@ impl Overlay {
         }
     }
 
+    pub(super) fn dragged_tool_anchor(&self) -> Option<Pos2> {
+        self.contacts.values().find_map(|touch| match touch {
+            Touch::Tools { at, .. } => *at,
+            _ => None,
+        })
+    }
+
     pub(super) fn drawer_bars(&self, bars: &mut Vec<Bar>) {
         use Action::*;
-        let anchor = self
-            .contacts
-            .values()
-            .find_map(|touch| match touch {
-                Touch::Tools { at, .. } => *at,
-                _ => None,
-            })
-            .unwrap_or_else(|| self.tool_anchor());
+        // Keep the whole touch target even when only half the grid is painted.
+        let anchor = self.dragged_tool_anchor().unwrap_or_else(|| self.tool_anchor());
         let side = self.inward();
         let (depth, offset) = if self.expanded { (48., 0.) } else { (40., 4.) };
         let size = if side.x == 0. { vec2(54., depth) } else { vec2(depth, 54.) };

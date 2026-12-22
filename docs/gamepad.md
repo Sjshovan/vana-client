@@ -9,7 +9,8 @@ Tap an editable field or the keyboard button with a field focused to open Androi
 
 Tap the grid tab to open **LoTekkie’s Tools**. Drag the tab to the left, right, top or bottom.
 It snaps to the nearest edge and remembers its position without moving the controls. Tap it again to
-tuck the drawer away. **Gamepad** works at login. **Navigator** becomes available in game and has
+tuck the drawer away. Two squares stay visible at the edge. Tap or drag there to reveal the full grid.
+**Gamepad** works at login. **Navigator** becomes available in game and has
 its own switch. Hiding the drawer leaves active guidance running.
 
 - Drag the left stick to move and the right one to look around. L3 and R3 have separate buttons so you can press

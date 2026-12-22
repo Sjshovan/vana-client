@@ -86,6 +86,34 @@ fn dock_is_flush_and_distinct_from_the_controller_in_the_neon_header() {
         frame.shapes
     };
     let mut pad = screen();
+    // The viewport cuts the grid between the squares. Dragging or opening restores all four.
+    let visible_grid = |pad: &Overlay| {
+        let shapes = render(pad);
+        let (bounds, clip) = shapes
+            .iter()
+            .find_map(|item| match &item.shape {
+                Shape::Mesh(m) if m.texture_id != TextureId::default() => Some((m.calc_bounds(), item.clip_rect)),
+                _ => None,
+            })
+            .unwrap();
+        let visible = bounds.intersect(clip);
+        visible.size() / bounds.size()
+    };
+    let mut from = [6., 328.];
+    for to in [[400., 2.], [400., 398.], [798., 200.], [2., 328.]] {
+        assert!(pad.touch(14, Down, from));
+        pad.touch(14, Move, [400., 200.]);
+        assert_eq!(visible_grid(&pad), egui::vec2(1., 1.));
+        pad.touch(14, Up, to);
+        let expected = if to[0] == 400. { egui::vec2(1., 0.5) } else { egui::vec2(0.5, 1.) };
+        assert_eq!(visible_grid(&pad), expected, "two squares at {to:?}");
+        tap(&mut pad, to[0], to[1]);
+        assert!(pad.drawer_open());
+        assert_eq!(visible_grid(&pad), egui::vec2(1., 1.));
+        tap(&mut pad, to[0], to[1]);
+        from = to;
+    }
+    let mut pad = screen();
     let mut dock = None;
     for right in [false, true] {
         let shapes = render(&pad);

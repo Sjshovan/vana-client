@@ -367,7 +367,14 @@ impl Overlay {
             if b.action == Action::Drawer {
                 let side = self.inward();
                 let across = side.rot90();
-                let width = if self.expanded { 46. } else { 30. };
+                // Centre the tucked grid on the physical edge, clipping one row or column.
+                let (width, at, size, chevron) = if self.expanded {
+                    (46., 16., 28., 37.)
+                } else if self.dragged_tool_anchor().is_some() {
+                    (30., 11., 22., 24.5)
+                } else {
+                    (19., 0., 22., 13.5)
+                };
                 let along = if self.expanded { 54. } else { 44. };
                 let edge = r.center() - side * (if self.expanded { 24. } else { 20. } * u);
                 let x = |offset: f32| edge + side * offset * u;
@@ -382,7 +389,6 @@ impl Overlay {
                     color("panel_bottom"),
                     stroke(rim.lerp_to_gamma(accent, 0.42)),
                 );
-                let (at, size, chevron) = if self.expanded { (16., 28., 37.) } else { (11., 22., 24.5) };
                 icon(&ui, Icon::Drawer, x(at), size * u, gold);
                 let a = x(chevron);
                 let dx = if self.expanded { -2.7 } else { 2.3 } * u * side;
