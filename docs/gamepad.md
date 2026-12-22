@@ -11,7 +11,24 @@ Tap the grid tab to open **LoTekkie’s Tools**. Drag the tab to the left, right
 It snaps to the nearest edge and remembers its position without moving the controls. Tap it again to
 tuck the drawer away. Two squares stay visible at the edge. Tap or drag there to reveal the full grid.
 **Gamepad** works at login. **Navigator** becomes available in game and has
-its own switch. Hiding the drawer leaves active guidance running.
+its own switch. Hiding the drawer leaves active guidance running. **About** lists the contributors
+and explains which tools ship as native controls and which use Lua.
+
+### Mini Map
+
+In the field, open **LoTekkie’s Tools → Mini Map → Enable**. The built-in Mini Map starts off and
+works independently of the downloadable Minimap mod. If both are visible, you can switch either off.
+It uses the zone map you own and only shows characters visible to Vana's radar.
+
+Choose **Edit** to move the preview, switch between Round and Square, adjust size, opacity and zoom,
+or filter NPCs, mobs, players, party and alliance members, and saved pins. **Save** keeps the layout
+for your next session. **Cancel** discards the preview. The map passes touches through outside Edit.
+
+North stays up. The blue arrow shows your position and heading. When Navigator is active, the cyan line
+follows its checked route. Gold marks the destination or next exit and stays at the edge when offscreen.
+Purple marks saved pins on the current map page. Ending guidance clears the route and keeps saved pins.
+
+### Gamepad controls
 
 - Drag the left stick to move and the right one to look around. L3 and R3 have separate buttons so you can press
   them with the sticks moving. Use the D-pad for selection. Cross confirms and Circle cancels.

@@ -544,6 +544,10 @@ tap("map",cx,10)
 assert(math.abs(ui.pinTail.y-10)<0.01,"the marker tip stays on the point near the top edge")
 
 -- Hiding a preview while the native search is pending must not launch another.
+local snapshot
+nav.minimap=function(zone,view,pin,pins)
+  snapshot={zone=zone,view=view,pin=pin,pins=pins}
+end
 local count,ready_to_finish=0,false
 nav.step=function(start,goals)
   if start then count=count+1 end
@@ -561,7 +565,10 @@ frame()
 assert(ui.start and count==1 and not storage.character.destination)
 tap("start")
 assert(ui.turnCard and ui.maneuver.text=="Turn left" and count==1)
+assert(snapshot and snapshot.pin==storage.character.destination and snapshot.view.path,"share the active path")
 tap("end")
+frame()
+assert(not snapshot.pin and not snapshot.view and snapshot.pins==storage.character.pins,"clear guidance, keep saved pins")
 ready_to_finish=false
 handlers.gps("zone","241")
 frame()

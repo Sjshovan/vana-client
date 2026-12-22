@@ -9,12 +9,23 @@ local sampled,suspended
 local directions
 local app={}
 
+-- Only publish a changed field guide. Map browsing and previews never replace the live route.
+local published
+local function publish(zone,pin)
+  if not nav or not nav.minimap then return end
+  local active=pin and view or nil
+  if published and published.zone==zone and published.view==active and published.pin==pin then return end
+  nav.minimap(zone,active,pin,storage.character.pins)
+  published={zone=zone,view=active,pin=pin}
+end
+
 local function finish_route()
   if nav and nav.cancel then nav.cancel() end
   guide,view,near,dismissed,sampled=nil,nil,false,false,nil
 end
 
 function app.open(tab, pin, mode, page)
+  published=nil
   panel.reset()
   pending=nil
   local map=state and state.tab=="map" and tab=="map" and state
@@ -38,6 +49,7 @@ local function forget(pin)
 end
 
 local function save(pin)
+  published=nil
   local s=storage.character
   s.pins=s.pins or {}
   for i,old in ipairs(s.pins) do
@@ -317,7 +329,8 @@ events.on("frame",function(dt)
     panel.show(me,s,u,state,app,arrive)
     screen_key=key
   end
-  if state or arrive or not pin then return end
+  if state then return end
+  if arrive or not pin then publish(me.zone,pin) return end
   guide=guide or Guide.new(pin)
   elapsed=elapsed+dt
   local moved=not sampled or walk.distance(me.pos,sampled)>0.08 or math.abs(me.pos.y-sampled.y)>0.1
@@ -326,5 +339,6 @@ events.on("frame",function(dt)
     view=guide:update(me)
     elapsed=0
   end
+  publish(me.zone,pin)
   pointer.show(me,pin,view,panel.name,s,u,storage.character.guidance)
 end)

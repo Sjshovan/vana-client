@@ -4,6 +4,9 @@ use serde::{Deserialize, Serialize};
 use std::{collections::BTreeMap, path::Path};
 
 mod drawer;
+mod mini;
+use mini::MiniAction;
+pub use mini::{Marker, MiniFrame, MiniSettings};
 mod paint;
 pub use drawer::ToolRequest;
 
@@ -85,6 +88,7 @@ pub struct Settings {
     pub enabled: bool,
     pub hold: bool,
     pub classic: bool,
+    pub mini_map: MiniSettings,
     pub opacity: u8,
     size: u8,
     adjust: [Adjustment; 19],
@@ -104,6 +108,7 @@ impl Default for Settings {
             enabled: true,
             hold: false,
             classic: false,
+            mini_map: MiniSettings::default(),
             opacity: 75,
             size: 100,
             adjust: [Adjustment::default(); 19],
@@ -175,10 +180,13 @@ enum Page {
 enum Slider {
     Size,
     Opacity,
+    Zoom,
 }
 impl Slider {
-    fn range(self) -> (f32, f32) {
+    fn range(self, mini: bool) -> (f32, f32) {
         match self {
+            Self::Zoom => (50., 200.),
+            Self::Size if mini => (84., 220.),
             Self::Size => (60., 160.),
             Self::Opacity => (20., 100.),
         }
@@ -192,6 +200,8 @@ enum Action {
     Clear,
     Drawer,
     DrawerPanel,
+    Mini(MiniAction),
+    About,
     MapPower(bool),
     OpenMap,
     Restore,
@@ -221,6 +231,7 @@ struct Bar {
 enum Touch {
     Bar(Action),
     Panel(Vec2),
+    MoveMap(Vec2),
     Slide(Slider),
     Keyboard,
     Tools { action: Action, start: Pos2, at: Option<Pos2> },
@@ -232,6 +243,9 @@ enum Touch {
 pub struct Overlay {
     settings: Settings,
     draft: Option<Settings>,
+    mini_draft: Option<MiniSettings>,
+    mini_frame: Option<MiniFrame>,
+    about: bool,
     selected: usize,
     button: Option<u8>,
     page: Page,
@@ -263,6 +277,7 @@ impl Default for Overlay {
 
 impl Overlay {
     pub fn new(mut settings: Settings) -> Self {
+        settings.mini_map.normalize();
         settings.size = settings.size.clamp(60, 160);
         settings.opacity = settings.opacity.clamp(20, 100);
         for (i, b) in settings.bindings.iter_mut().enumerate() {
@@ -278,6 +293,9 @@ impl Overlay {
         Self {
             settings,
             draft: None,
+            mini_draft: None,
+            mini_frame: None,
+            about: false,
             selected: 0,
             button: None,
             page: Page::Layout,
@@ -337,7 +355,10 @@ impl Overlay {
     }
 
     fn visible(&self) -> bool {
-        self.keyboard.is_none() && (self.draft.is_some() || self.settings.enabled)
+        self.mini_draft.is_none()
+            && !self.about
+            && self.keyboard.is_none()
+            && (self.draft.is_some() || self.settings.enabled)
     }
 
     pub fn viewport(&mut self, pixels: [u32; 2], world: bool) {
@@ -347,6 +368,9 @@ impl Overlay {
         if self.screen != screen || self.unit != unit || self.world != world {
             self.release();
             if self.world != world {
+                self.mini_draft = None;
+                self.mini_frame = None;
+                self.about = false;
                 self.tool_request = None;
                 self.wayfinder = None;
                 self.map_ready = false;
@@ -500,13 +524,21 @@ impl Overlay {
         }
         add(-128., 248., 78., 34., Classic(true), "Classic");
         add(-46., 248., 78., 34., Classic(false), "Modern");
-        add(9., 248., 100., 34., Cancel, "Cancel");
-        add(118., 248., 100., 34., Save, "Save");
+        add(43., 248., 78., 34., Cancel, "Cancel");
+        add(128., 248., 78., 34., Save, "Save");
     }
 
     fn slider_value(&self, kind: Slider) -> u8 {
+        if let Some(d) = self.mini_draft {
+            return match kind {
+                Slider::Size => d.size,
+                Slider::Opacity => d.opacity,
+                Slider::Zoom => d.zoom,
+            };
+        }
         let d = self.layout();
         match (self.all, kind) {
+            (_, Slider::Zoom) => unreachable!(),
             (true, Slider::Size) => d.size,
             (true, Slider::Opacity) => d.opacity,
             (false, Slider::Size) => d.size_for(self.selected, self.button),
@@ -514,13 +546,22 @@ impl Overlay {
         }
     }
     fn slide(&mut self, kind: Slider, x: f32) {
-        let (min, max) = kind.range();
-        let f = ((x - self.panel().center().x + 86.) / 190.).clamp(0., 1.);
+        let mini = self.mini_draft.is_some();
+        let (min, max) = kind.range(mini);
+        let panel = if mini { self.mini_panel() } else { self.panel() };
+        let f = ((x - panel.center().x + 86.) / 190.).clamp(0., 1.);
         let value = (min + f * (max - min)).round() as u8;
-        if let Some(d) = self.draft.as_mut() {
+        if let Some(d) = &mut self.mini_draft {
+            match kind {
+                Slider::Size => d.size = value,
+                Slider::Opacity => d.opacity = value,
+                Slider::Zoom => d.zoom = value,
+            }
+        } else if let Some(d) = self.draft.as_mut() {
             let i = self.selected;
             let key = control_key(i, self.button);
             match (self.all, kind) {
+                (_, Slider::Zoom) => unreachable!(),
                 (true, Slider::Size) => d.size = value,
                 (true, Slider::Opacity) => d.opacity = value,
                 (false, Slider::Size) => d.adjust[key].scale = value as f32 / d.base_size(i),
@@ -561,7 +602,15 @@ impl Overlay {
             });
             return bars;
         }
-        if self.draft.is_some() {
+        if let Some(d) = self.mini_draft {
+            self.mini_bars(&mut bars, d);
+        } else if self.about {
+            bars.push(Bar {
+                area: Rect::from_center_size((self.screen * 0.5 + vec2(0., 99.)).to_pos2(), vec2(164., 36.)),
+                action: About,
+                label: "Close",
+            });
+        } else if self.draft.is_some() {
             self.editor_bars(&mut bars);
         } else {
             self.drawer_bars(&mut bars);
@@ -575,7 +624,7 @@ impl Overlay {
             self.expanded = !self.expanded;
             return;
         }
-        if matches!(action, Power | Edit | MapPower(_) | OpenMap) {
+        if matches!(action, Power | Edit | MapPower(_) | OpenMap | Mini(_) | About) {
             self.expanded = false;
         }
 
@@ -584,6 +633,8 @@ impl Overlay {
             *target = Touch::Blocked;
         }
         match action {
+            About => self.about = !self.about,
+            Mini(a) => self.mini_action(a),
             MapPower(on) => self.tool_request = Some(ToolRequest::WayfinderEnabled(on)),
             OpenMap => self.tool_request = Some(ToolRequest::OpenWayfinder),
             Clear => {
@@ -645,6 +696,7 @@ impl Overlay {
                             self.all = true;
                             *d = Settings {
                                 enabled: d.enabled,
+                                mini_map: d.mini_map,
                                 tools_right: d.tools_right,
                                 tools_y: d.tools_y,
                                 tools_x: d.tools_x,
@@ -666,66 +718,72 @@ impl Overlay {
         let point = pos2(xy[0] / self.unit, xy[1] / self.unit);
         let bar = || self.bars().iter().find(|b| b.area.contains(point)).map(|b| b.action);
         if phase == Phase::Down {
-            let target = if self.draft.is_some() && !self.contacts.is_empty() {
-                Touch::Blocked
-            } else if let Some(action) = bar() {
-                if matches!(
-                    action,
-                    Action::Drawer
-                        | Action::DrawerPanel
-                        | Action::Power
-                        | Action::Edit
-                        | Action::MapPower(_)
-                        | Action::OpenMap
-                ) {
-                    if self.contacts.values().any(|t| matches!(t, Touch::Tools { .. })) {
+            let target =
+                if (self.draft.is_some() || self.mini_draft.is_some() || self.about) && !self.contacts.is_empty() {
+                    Touch::Blocked
+                } else if let Some(action) = bar() {
+                    if matches!(
+                        action,
+                        Action::Drawer
+                            | Action::DrawerPanel
+                            | Action::Power
+                            | Action::Edit
+                            | Action::MapPower(_)
+                            | Action::OpenMap
+                    ) {
+                        if self.contacts.values().any(|t| matches!(t, Touch::Tools { .. })) {
+                            Touch::Blocked
+                        } else {
+                            Touch::Tools { action, start: point, at: None }
+                        }
+                    } else {
+                        match action {
+                            Action::MovePanel => Touch::Panel(point - self.panel().center()),
+                            Action::Slide(kind) => {
+                                self.slide(kind, point.x);
+                                Touch::Slide(kind)
+                            }
+                            _ => Touch::Bar(action),
+                        }
+                    }
+                } else if let Some(d) = self.mini_draft {
+                    let area = d.bounds(self.screen);
+                    if area.contains(point) { Touch::MoveMap(point - area.center()) } else { Touch::Blocked }
+                } else if self.about {
+                    Touch::Blocked
+                } else if self.draft.is_some() && (self.panel().contains(point) || self.page == Page::Reset) {
+                    Touch::Blocked
+                } else if self.visible()
+                    && let Some((i, b)) = self.hit(point)
+                {
+                    if self.draft.is_some() {
+                        self.selected = i;
+                        self.button = match i {
+                            0 => Some(b.unwrap_or(6)),
+                            1 => Some(b.unwrap_or(3)),
+                            _ => b,
+                        };
+                        self.all = false;
+                        if self.page != Page::Buttons || self.button.is_none() {
+                            self.page = Page::Layout;
+                        }
+
+                        Touch::Drag { group: i, offset: point - self.centre(i), start: point, moved: false }
+                    } else if i == KEYBOARD {
+                        Touch::Keyboard
+                    } else if matches!(i, 0 | 2 | 3)
+                        && self.contacts.values().any(|v| matches!(v, Touch::Play(n, _) if *n == i))
+                    {
                         Touch::Blocked
                     } else {
-                        Touch::Tools { action, start: point, at: None }
+                        self.fingers.start(id, self.control(i, b, point));
+                        Touch::Play(i, b)
                     }
-                } else {
-                    match action {
-                        Action::MovePanel => Touch::Panel(point - self.panel().center()),
-                        Action::Slide(kind) => {
-                            self.slide(kind, point.x);
-                            Touch::Slide(kind)
-                        }
-                        _ => Touch::Bar(action),
-                    }
-                }
-            } else if self.draft.is_some() && (self.panel().contains(point) || self.page == Page::Reset) {
-                Touch::Blocked
-            } else if self.visible()
-                && let Some((i, b)) = self.hit(point)
-            {
-                if self.draft.is_some() {
-                    self.selected = i;
-                    self.button = match i {
-                        0 => Some(b.unwrap_or(6)),
-                        1 => Some(b.unwrap_or(3)),
-                        _ => b,
-                    };
-                    self.all = false;
-                    if self.page != Page::Buttons || self.button.is_none() {
-                        self.page = Page::Layout;
-                    }
-
-                    Touch::Drag { group: i, offset: point - self.centre(i), start: point, moved: false }
-                } else if i == KEYBOARD {
-                    Touch::Keyboard
-                } else if matches!(i, 0 | 2 | 3)
-                    && self.contacts.values().any(|v| matches!(v, Touch::Play(n, _) if *n == i))
-                {
+                } else if self.draft.is_some() {
                     Touch::Blocked
                 } else {
-                    self.fingers.start(id, self.control(i, b, point));
-                    Touch::Play(i, b)
-                }
-            } else if self.draft.is_some() {
-                Touch::Blocked
-            } else {
-                return false;
-            };
+                    return false;
+                };
             self.lobby_keyboard = false;
             self.contacts.insert(id, target);
             return true;
@@ -754,6 +812,7 @@ impl Overlay {
         }
         if phase == Phase::Move {
             match target {
+                Touch::MoveMap(offset) => self.move_map(point - offset),
                 Touch::Panel(offset) => self.panel_at = Some(point - offset),
                 Touch::Slide(kind) => self.slide(kind, point.x),
                 Touch::Play(i, b) => {
@@ -778,6 +837,11 @@ impl Overlay {
             }
         } else {
             let click = matches!(target, Touch::Bar(a) if phase == Phase::Up && Some(a) == bar());
+            if let Touch::MoveMap(offset) = target
+                && phase == Phase::Up
+            {
+                self.move_map(point - offset);
+            }
             if let Touch::Slide(kind) = target
                 && phase == Phase::Up
             {

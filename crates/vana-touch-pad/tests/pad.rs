@@ -34,6 +34,45 @@ fn classic_buttons_preview_save_and_cancel_keep_the_same_inputs() {
 }
 
 #[test]
+fn mini_map_edits_survive_reload_and_do_not_toggle_other_tools() {
+    let mut pad = screen();
+    pad.wayfinder(Some(false), false);
+    tap(&mut pad, 20., 328.);
+    tap(&mut pad, 328., 349.);
+    assert!(pad.take_changed() && !pad.drawer_open());
+    assert!(pad.settings().enabled && pad.wants_mini_map());
+    assert_eq!(pad.take_tool_request(), None);
+    tap(&mut pad, 20., 328.);
+    tap(&mut pad, 328., 307.);
+    tap(&mut pad, 290., 87.); // square
+    tap(&mut pad, 292., 126.); // size
+    tap(&mut pad, 110., 164.); // opacity
+    tap(&mut pad, 292., 202.); // zoom
+    tap(&mut pad, 68., 283.); // NPCs
+    assert!(pad.touch(1, Down, [656., 84.]));
+    pad.touch(1, Move, [530., 225.]);
+    pad.touch(1, Up, [530., 225.]);
+    tap(&mut pad, 281., 351.);
+    assert!(pad.take_changed());
+    let m = pad.settings().mini_map;
+    assert!(!m.round && !m.npcs && m.players && m.mobs && m.party && m.pins);
+    assert!(m.size > 185 && m.opacity < 35 && m.zoom > 150);
+    assert!((m.x - 0.6625).abs() < 0.01 && m.y > 0.5);
+    let mut next = Overlay::new(serde_json::from_str(&serde_json::to_string(pad.settings()).unwrap()).unwrap());
+    next.viewport([800, 400], true);
+    assert_eq!(next.settings().mini_map, m);
+    tap(&mut next, 20., 328.);
+    tap(&mut next, 328., 307.);
+    tap(&mut next, 153., 87.);
+    tap(&mut next, 95., 351.);
+    assert_eq!(next.settings().mini_map, m);
+    assert!(!next.take_changed());
+    tap(&mut next, 20., 328.);
+    tap(&mut next, 328., 349.);
+    assert!(!next.wants_mini_map() && next.settings().enabled);
+}
+
+#[test]
 fn shared_drawer_keeps_switches_independent_and_opens_only_a_live_map() {
     use vana_touch_pad::ToolRequest::*;
     let mut pad = screen();
@@ -168,7 +207,9 @@ fn dock_is_flush_and_distinct_from_the_controller_in_the_neon_header() {
         .collect();
     assert_eq!(pictures.len(), 3, "drawer tab, controller and map must have different icons");
     assert!(open.iter().any(|item| matches!(&item.shape,Shape::Text(t) if t.galley.text()=="Navigator")));
-    tap(&mut pad, 580., 307.);
+    assert!(open.iter().any(|item| matches!(&item.shape,Shape::Text(t) if t.galley.text()=="Mini Map")));
+    // The third tool adds 108 units to the drawer on the right edge.
+    tap(&mut pad, 472., 307.);
     let shapes = render(&pad);
     assert!(shapes.iter().any(|item|matches!(&item.shape,Shape::Mesh(m) if m.texture_id!=TextureId::default() && Some(m.texture_id)!=dock && m.calc_bounds().center().y<50.)));
     for color in [Color32::from_rgb(54, 226, 255), Color32::from_rgb(179, 77, 255)] {

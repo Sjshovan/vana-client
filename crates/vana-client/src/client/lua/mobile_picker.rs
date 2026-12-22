@@ -37,7 +37,7 @@ impl Drop for Panel {
     }
 }
 
-fn panel(w: &World) -> Option<&Lua> {
+pub(in crate::client) fn panel(w: &World) -> Option<&Lua> {
     if w.lua.all_hidden.get() {
         return None;
     }
@@ -100,6 +100,7 @@ pub(in crate::client) fn tools(
 }
 
 pub(super) fn install(lua: &Lua, nav: &Table) -> mlua::Result<()> {
+    super::super::tools_map::install(lua, nav)?;
     lua.set_app_data(Panel::default());
     nav.set(
         "drawer",

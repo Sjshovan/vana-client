@@ -76,9 +76,9 @@ impl Overlay {
         if !self.expanded {
             return;
         }
-        let size = vec2(224., 166.);
+        let size = vec2(332., 166.);
         let origin = if side.x == 0. {
-            pos2(anchor.x - size.x / 2., if side.y > 0. { 54. } else { self.screen.y - 54. - size.y })
+            pos2(anchor.x - 112., if side.y > 0. { 54. } else { self.screen.y - 54. - size.y })
         } else {
             pos2(if side.x > 0. { 54. } else { self.screen.x - 54. - size.x }, anchor.y - 116.)
         }
@@ -89,6 +89,20 @@ impl Overlay {
             action,
             label,
         };
+        bars.push(Bar {
+            area: Rect::from_center_size(origin + vec2(288., 21.), vec2(70., 32.)),
+            action: About,
+            label: "About",
+        });
+        if self.world {
+            bars.push(button(274., 95., Mini(MiniAction::Edit), "Edit"));
+            bars.push(button(
+                274.,
+                137.,
+                Mini(MiniAction::Power),
+                if self.settings.mini_map.enabled { "Disable" } else { "Enable" },
+            ));
+        }
         if self.settings.enabled {
             bars.push(button(58., 95., Edit, "Edit"));
             bars.push(button(58., 137., Power, "Disable"));

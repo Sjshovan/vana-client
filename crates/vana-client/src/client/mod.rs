@@ -185,6 +185,8 @@ mod synth;
 mod textcmd;
 mod tilt;
 mod timers;
+#[cfg(any(target_os = "android", test))]
+mod tools_map;
 mod trade;
 mod treasure;
 mod trusts;
@@ -9322,6 +9324,8 @@ pub struct App {
     #[cfg(target_os = "android")]
     touch_pad: vana_touch_pad::Overlay,
     #[cfg(target_os = "android")]
+    tools_map: tools_map::ToolsMap,
+    #[cfg(target_os = "android")]
     pad_theme: Option<modern::Theme>,
     keep_awake: keepawake::KeepAwake,
     /// Keys Lua mods pressed this frame, as egui events.
@@ -9744,6 +9748,8 @@ impl App {
             gamepad: gamepad::Gamepad::default(),
             #[cfg(target_os = "android")]
             pad_theme: None,
+            #[cfg(target_os = "android")]
+            tools_map: Default::default(),
             #[cfg(target_os = "android")]
             touch_pad: vana_touch_pad::Overlay::new(vana_touch_pad::Settings::load(
                 &crate::config::data_dir().join("touch-pad.json"),
@@ -19822,6 +19828,17 @@ impl App {
                             }
                             selected
                         });
+                        let frame = if self.touch_pad.wants_mini_map()
+                            && let (Phase::World(w), Some(gu)) = (&self.phase, self.game_ui.as_ref())
+                        {
+                            self.tools_map.frame(ui.ctx(), w, gu.map_regions(), lua::mobile_picker::panel(w))
+                        } else {
+                            if !self.touch_pad.settings().mini_map.enabled || !matches!(self.phase, Phase::World(_)) {
+                                self.tools_map = Default::default();
+                            }
+                            None
+                        };
+                        self.touch_pad.set_mini_frame(frame);
                         self.touch_pad.paint(ui.ctx(), |key| theme.color(key));
                     }
                 })

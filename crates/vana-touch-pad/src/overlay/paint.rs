@@ -1,4 +1,5 @@
 use super::*;
+mod chart;
 use egui::{Align2, Color32 as C, FontId, Id, LayerId, Order, Shape, Stroke, StrokeKind};
 
 const INK: C = C::from_rgba_premultiplied(8, 16, 30, 204);
@@ -109,10 +110,13 @@ impl Overlay {
         let regular = |at, align, text: &str, size: f32, col| {
             ui.text(at, align, text, FontId::proportional(size * u), col);
         };
-        if self.draft.is_some() {
+        if self.draft.is_some() || self.mini_draft.is_some() || self.about {
             ui.rect_filled(Rect::from_min_size(Pos2::ZERO, self.screen * u), 0., C::from_black_alpha(58));
         }
 
+        if self.wants_mini_map() && (self.mini_frame.is_some() || self.mini_draft.is_some()) {
+            self.paint_chart(&ui, u, color("accent"), color("accent2"));
+        }
         let active = |n: u8| self.contacts.values().any(|v| matches!(v, Touch::Play(_, Some(b)) if *b == n));
         let classic = self.layout().classic;
         let (ink, key, rim) = if classic {
@@ -406,14 +410,53 @@ impl Overlay {
                 label(at(46., 29.), "No Confirm", 12., FACES[0]);
             }
         }
+        if let Some(d) = self.mini_draft {
+            let panel = self.mini_panel();
+            chrome(Rect::from_min_max(panel.min * u, panel.max * u));
+            let pt = |x, y: f32| (panel.center() + vec2(x, y - 200.)) * u;
+            chart::compass(&ui, pt(-153., 40.), u, gold);
+            label(pt(-93., 40.), "Mini Map", 18., text);
+            ui.line_segment([pt(-166., 64.), pt(166., 64.)], stroke(rim));
+            regular(pt(-167., 87.), Align2::LEFT_CENTER, "Shape", 14., text);
+            regular(pt(-167., 239.), Align2::LEFT_CENTER, "Show on map", 14., text);
+            regular(
+                pt(-167., 318.),
+                Align2::LEFT_CENTER,
+                if d.enabled { "Drag the map to move it." } else { "Preview only. Enable to show in game." },
+                12.5,
+                muted,
+            );
+        }
+        if self.about {
+            let centre = (self.screen * 0.5).to_pos2() * u;
+            let at = |y| centre + vec2(0., y * u);
+            chrome(box_at(centre, 412., 264.));
+            label(at(-101.), "LoTekkie’s Tools", 20., gold);
+            label(at(-74.), "By LoTekkie (Sjshovan)", 15., text);
+            ui.line_segment([at(-53.) - vec2(177. * u, 0.), at(-53.) + vec2(177. * u, 0.)], stroke(rim));
+            for (y, s) in [
+                (-32., "Gamepad and Mini Map  ·  Built into the app"),
+                (-9., "Navigator  ·  Bundled Lua mod and native routing"),
+                (23., "Vana Client by lenonk  ·  Android port by arusiasotto"),
+            ] {
+                regular(at(y), Align2::CENTER_CENTER, s, 13.5, text);
+            }
+            label(at(53.), "github.com/Sjshovan/vana-client", 14., accent);
+        }
         let bars = self.bars();
         if let Some(card) = bars.iter().find(|b| b.action == Action::DrawerPanel) {
             let origin = card.area.min * u;
             let pos = |x, y| origin + vec2(x, y) * u;
             chrome(Rect::from_min_max(origin, card.area.max * u));
-            label(pos(112., 21.), card.label, 16., text);
-            ui.line_segment([pos(12., 40.), pos(212., 40.)], stroke(rim));
+            label(pos(110., 21.), card.label, 16., text);
+            ui.line_segment([pos(12., 40.), pos(320., 40.)], stroke(rim));
             ui.line_segment([pos(112., 49.), pos(112., 154.)], stroke(rim.gamma_multiply(0.65)));
+            ui.line_segment([pos(220., 49.), pos(220., 154.)], stroke(rim.gamma_multiply(0.65)));
+            chart::compass(&ui, pos(240., 59.), u, gold);
+            label(pos(286., 59.), "Mini Map", 13., text);
+            if !self.world {
+                label(pos(274., 116.), "In game", 13., muted);
+            }
             for (x, picture, name) in [(58., Icon::Controller, "Gamepad"), (166., Icon::Map, "Navigator")] {
                 icon(&ui, picture, pos(x - 32., 59.), 21. * u, gold);
                 label(pos(x + 12., 59.), name, 13., text);
@@ -487,7 +530,9 @@ impl Overlay {
                 All(value) => self.all == value,
                 Classic(on) => self.layout().classic == on,
                 Mode(hold) => self.layout().hold == hold,
-                Save | Edit | OpenMap => true,
+                Mini(MiniAction::Shape(round)) => self.mini_draft.is_some_and(|d| d.round == round),
+                Mini(MiniAction::Filter(m)) => self.mini_draft.is_some_and(|d| d.shown(m)),
+                Save | Edit | OpenMap | Mini(MiniAction::Edit | MiniAction::Save) => true,
                 _ => false,
             };
             match b.action {
@@ -521,7 +566,7 @@ impl Overlay {
                     );
                 }
                 Slide(kind) => {
-                    let (min, max) = kind.range();
+                    let (min, max) = kind.range(self.mini_draft.is_some());
                     let value = self.slider_value(kind);
                     let f = (value as f32 - min) / (max - min);
                     regular(mid - vec2(176. * u, 0.), Align2::LEFT_CENTER, b.label, 14., text);
@@ -543,10 +588,14 @@ impl Overlay {
                         gold.gamma_multiply(0.4),
                     );
                     ui.circle_filled(knob, 8. * u, gold);
-                    regular(mid + vec2(158. * u, 0.), Align2::RIGHT_CENTER, &format!("{value}%"), 14., gold);
+                    let unit = if self.mini_draft.is_some() && kind == Slider::Size { "" } else { "%" };
+                    regular(mid + vec2(158. * u, 0.), Align2::RIGHT_CENTER, &format!("{value}{unit}"), 14., gold);
                 }
                 action => {
-                    let danger = matches!(action, Reset | MapPower(false)) || action == Power && self.settings.enabled;
+                    let danger = (action == Mini(MiniAction::Power)
+                        && self.mini_draft.unwrap_or(self.settings.mini_map).enabled)
+                        || matches!(action, Reset | MapPower(false))
+                        || action == Power && self.settings.enabled;
                     let (top, bottom, line) = if danger {
                         (C::from_rgb(182, 54, 80), C::from_rgb(131, 30, 54), C::from_rgb(255, 120, 137))
                     } else if selected {
@@ -562,7 +611,15 @@ impl Overlay {
                     } else {
                         text
                     };
-                    if let Mode(hold) = action {
+                    if let Mini(MiniAction::Filter(m)) = action {
+                        ui.circle(
+                            mid - vec2(0., 22. * u),
+                            4. * u,
+                            if selected { chart::tint(m) } else { C::TRANSPARENT },
+                            stroke(chart::tint(m)),
+                        );
+                        label(mid, b.label, 12., if selected { text } else { muted });
+                    } else if let Mode(hold) = action {
                         label(mid - vec2(0., 20. * u), b.label, 15., c);
                         let lines = if hold {
                             ["Hold to keep open.", "Release to close."]
