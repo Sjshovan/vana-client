@@ -24,9 +24,11 @@ end
 -- Android offers fingers to touch filters before converting them to game pointer events.
 -- Use the actual drawn rectangles. Mouse clicks still go through hud.on.
 local targets, held, pending = {}
+local moving,draw_controls
 
 function M.reset()
   targets, held, pending = {}, nil, nil
+  moving,draw_controls=nil,nil
 end
 
 local function inside(id, e)
@@ -49,6 +51,7 @@ function M.touch(e)
     local drag=held.item.drag
     if drag and e.x and e.y and (held.moved or (e.x-held.x)^2+(e.y-held.y)^2>=64) then
       held.moved=true
+      e.dx,e.dy=e.x-held.x,e.y-held.y
       if e.kind=="end" then pending=function() drag(e) end else drag(e) end
     elseif e.kind=="cancel" and drag then
       drag(e)
@@ -76,8 +79,8 @@ local function click(id, action, drag)
   targets[#targets+1] = {id=id, action=action, drag=drag}
   hud.on(id, function(_, e)
     if e.kind == "click" and e.button == "left" then action(e)
-    elseif drag and e.kind=="drag" then drag({kind="move",x=e.x,y=e.y})
-    elseif drag and e.kind=="drag_end" then drag({kind="end",x=e.x,y=e.y}) end
+    elseif drag and e.kind=="drag" then drag({kind="move",x=e.x,y=e.y,dx=e.dx,dy=e.dy})
+    elseif drag and e.kind=="drag_end" then drag({kind="end",x=e.x,y=e.y,dx=e.dx,dy=e.dy}) end
   end)
 end
 
@@ -123,7 +126,7 @@ local function kit(screen,u)
   local function button(id,x,y,w,h,label,fn,fill,fg,border)
     box(id,x,y,w,h,fill or blue,10,11,border)
     text(id.."Label",x+w/2,y+(h-22)/2,label,18,fg or pale,true,"center")
-    click(id,fn)
+    if fn then click(id,fn) end
   end
   return box,text,tri,line,button
 end
@@ -158,6 +161,34 @@ local function turn_icon(line,id,x,y,left,col)
   line(id.."d",x+8*d,y-3,-5*d,5,2.2,col)
 end
 
+-- Store fractions of the space the card can move through, not pixel offsets.
+local function position(screen,u,id,w,h)
+  local xmax,ymax=math.max(0,screen.width/u-w),math.max(0,screen.height/u-h)
+  local account=storage and storage.account
+  local place=moving and moving.id==id and moving.place or account and account[id]
+  if place then return place.x*xmax,place.y*ymax end
+  return math.min(20,xmax),math.min(ymax,id=="guiding" and math.max(0,ymax-19) or 20)
+end
+
+local function card_drag(screen,u,id,w,h)
+  return function(e)
+    if e.kind=="cancel" then moving=nil return end
+    if not moving then
+      local x,y=position(screen,u,id,w,h)
+      moving={id=id,x=x,y=y}
+    end
+    local function axis(pixel,space)
+      return math.min(1,math.max(0,pixel/math.max(1,space)))
+    end
+    moving.place={x=axis(moving.x+e.dx/u,screen.width/u-w),y=axis(moving.y+e.dy/u,screen.height/u-h)}
+    if e.kind=="end" then
+      storage.account[id]=moving.place
+      moving=nil
+      storage.save()
+    end
+  end
+end
+
 function M.guidance(screen,u,view,mode,x,y,label,line)
   local box,text,_,stroke=kit(screen,u)
   local width=math.min(390,34+9*(utf8.len(line) or #line))
@@ -166,17 +197,20 @@ function M.guidance(screen,u,view,mode,x,y,label,line)
   local turn=view.next_turn
   if turn and view.distance then
     local ahead=math.max(0,math.ceil(view.distance-turn.remaining))
-    box("turnCard",20,20,224,84,{17,48,78,250},10,16,teal)
-    turn_icon(stroke,"turnMark",54,62,turn.label=="Turn left",pale)
-    text("maneuver",82,34,turn.label,22,pale,true)
-    text("ahead",82,67,ahead.." yalms ahead",16,{180,226,223,255})
+    local left,top=position(screen,u,"turnCard",224,84)
+    box("turnCard",left,top,224,84,{17,48,78,250},10,16,teal)
+    turn_icon(stroke,"turnMark",left+34,top+42,turn.label=="Turn left",pale)
+    text("maneuver",left+62,top+14,turn.label,22,pale,true)
+    text("ahead",left+62,top+47,ahead.." yalms ahead",16,{180,226,223,255})
   else
     for _,id in ipairs({"turnCard","maneuver","ahead","turnMarka1","turnMarka2","turnMarkb1","turnMarkb2",
         "turnMarkc1","turnMarkc2","turnMarkd1","turnMarkd2"}) do hud.remove(id) end
   end
   local title=mode=="arrow" and "Arrow" or mode=="trail" and "Trail" or "Both"
   local remaining=view.distance and (math.ceil(view.distance).." y this zone") or view.status or label
-  text("stops",37,screen.height/u-53,title.." · "..short(remaining,17),16,muted)
+  local left,top=position(screen,u,"guiding",375,72)
+  if draw_controls then draw_controls(left,top) end
+  text("stops",left+17,top+38,title.." · "..short(remaining,17),16,muted)
 end
 
 function M.show(me,screen,u,state,app,arrive)
@@ -199,12 +233,23 @@ function M.show(me,screen,u,state,app,arrive)
       button("keep",x+16,y+58,154,46,"Keep",app.keep)
       button("delete",x+182,y+58,154,46,"Remove",function() app.remove(false) end,teal,dark)
     elseif active then
-      local x,y=20,H-91
-      box("guiding",x,y,375,72,ink,8,15,edge)
-      hud.image("accent",{path="accent.png",x=(x+15)*u,y=y*u,w=345*u,h=2*u,layer=9})
-      text("goal",x+17,y+12,short(active.label or M.name(active.zone),17),19,pale,true)
-      button("route",x+199,y+13,78,45,"Route",function() app.preview(active) end,blue,pale,edge)
-      button("end",x+296,y+13,61,45,"End",function() app.go(nil) end,blue,{255,144,156,255},edge)
+      local function idle() end
+      local drag=card_drag(screen,u,"guiding",375,72)
+      click("turnCard",idle,card_drag(screen,u,"turnCard",224,84))
+      click("guiding",idle,drag)
+      click("route",function() app.preview(active) end,drag)
+      click("end",function() app.go(nil) end,drag)
+      local last_x,last_y
+      draw_controls=function(x,y)
+        if x==last_x and y==last_y then return end
+        last_x,last_y=x,y
+        box("guiding",x,y,375,72,ink,8,15,edge)
+        hud.image("accent",{path="accent.png",x=(x+15)*u,y=y*u,w=345*u,h=2*u,layer=9})
+        text("goal",x+17,y+12,short(active.label or M.name(active.zone),17),19,pale,true)
+        button("route",x+199,y+13,78,45,"Route",nil,blue,pale,edge)
+        button("end",x+296,y+13,61,45,"End",nil,blue,{255,144,156,255},edge)
+      end
+      draw_controls(position(screen,u,"guiding",375,72))
     end
     return
   end

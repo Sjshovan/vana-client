@@ -32,7 +32,8 @@ the Lua files alone cannot add these features to an older client.
   The map shows the remaining route in this zone when a map is available. Later zones are provisional
   until their terrain loads. Distances are in yalms. Changes to the destination only take effect on **Start**.
 - Choose **Arrow**, **Trail** or **Both**. The arrow follows the next few yalms of the checked path up to the next turn.
-  The turn card shows how far it is to that turn. The game never moves for you.
+  Drag the turn card and the **Route / End** card independently. Navigator remembers both positions
+  for your account. A tap activates a button, while a drag moves the whole card. The game never moves for you.
 - **Start** replaces the single active destination. Tap **Route** to review the steps or change the display.
   Reopen Navigator to see the remaining route on the map in any guidance mode. The line follows your progress
   and dims while you place another pin. Each new zone gets its own route when the terrain loads.

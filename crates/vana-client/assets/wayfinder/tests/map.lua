@@ -321,3 +321,52 @@ hud.clear()
 require("panel").show(me,screen,2,{tab="map",mode="preview",pin={zone=241},view=waiting},{},false)
 assert(ui.route1 and ui.status and not ui.start,"retain route geometry while waiting")
 assert(not ui.route1_1, "the remaining route is straight and detached from the player")
+
+-- Move both cards from their actual touch surfaces. A drag starting on End must
+-- never count as a tap. Saved anchors survive a reload and a viewport change.
+local saves=0
+storage.save=function() saves=saves+1 end
+local goal={zone=116,x=12,z=10,label="Camp"}
+storage.character.destination=goal
+local bend={{x=0,y=0,z=0,remaining=22},{x=6,y=0,z=0,remaining=16},
+  {x=12,y=0,z=0,remaining=10},{x=12,y=0,z=5,remaining=5},{x=12,y=0,z=10,remaining=0}}
+nav.step=function() return true,bend end
+me.pos={x=0,y=0,z=0}
+local function reload()
+  hud.clear()
+  package.loaded.panel,package.loaded.pointer=nil,nil
+  load(TEST.source("init.lua"), "@init.lua")()
+  frame()
+end
+reload()
+local function move_card(id,dx,dy,finish)
+  local start=assert(ui[id],id)
+  local x,y=start.x+start.w/2,start.y+start.h/2
+  assert(touch(41,"start",x,y),"take "..id)
+  assert(touch(41,"move",x+dx,y+dy))
+  frame()
+  assert(touch(41,finish or "end",x+dx,y+dy))
+  frame()
+end
+local turn,bar=assert(ui.turnCard),assert(ui.guiding)
+move_card("turnCard",530,122)
+assert(math.abs(ui.turnCard.x-turn.x-530)<0.01 and ui.maneuver.x==ui.turnCard.x+124)
+assert(ui.guiding.x==bar.x and ui.turnMarka1.x>530)
+move_card("end",600,-220)
+assert(storage.character.destination==goal and not ui.map and saves==2)
+assert(math.abs(ui.guiding.x-bar.x-600)<0.01 and ui.stops.x==ui.guiding.x+34 and ui.route.x==ui.guiding.x+398)
+local ax,by=ui.turnCard.x,ui.guiding.y
+move_card("guiding",-400,-301,"cancel")
+assert(ui.guiding.y==by and saves==2)
+reload()
+assert(ui.turnCard.x==ax and ui.guiding.y==by and storage.character.destination==goal)
+move_card("route",4000,4000)
+assert(not ui.map and ui.guiding.x+ui.guiding.w<=screen.width and ui.guiding.y+ui.guiding.h<=screen.height)
+screen.width,screen.height=800,400
+frame()
+assert(ui.guiding.x+ui.guiding.w<=800.01 and ui.guiding.y+ui.guiding.h<=400.01)
+tap("route")
+assert(ui.map and ui.start)
+tap("close")
+tap("end")
+assert(not storage.character.destination and not ui.guiding and not ui.turnCard)
