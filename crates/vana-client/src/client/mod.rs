@@ -9321,6 +9321,8 @@ pub struct App {
     gamepad: gamepad::Gamepad,
     #[cfg(target_os = "android")]
     touch_pad: vana_touch_pad::Overlay,
+    #[cfg(target_os = "android")]
+    pad_theme: Option<(String, modern::Theme)>,
     keep_awake: keepawake::KeepAwake,
     /// Keys Lua mods pressed this frame, as egui events.
     synth_events: Vec<egui::Event>,
@@ -9740,6 +9742,8 @@ impl App {
             voice_key: false,
             input: input::Input::default(),
             gamepad: gamepad::Gamepad::default(),
+            #[cfg(target_os = "android")]
+            pad_theme: None,
             #[cfg(target_os = "android")]
             touch_pad: vana_touch_pad::Overlay::new(vana_touch_pad::Settings::load(
                 &crate::config::data_dir().join("touch-pad.json"),
@@ -19804,7 +19808,17 @@ impl App {
                         && self.opening.is_none()
                         && !matches!(&self.phase,Phase::World(w) if lua::mobile_picker::open(w))
                     {
-                        self.touch_pad.paint(ui.ctx());
+                        // Classic has no Modern windows. Cache only the selected palette in that case.
+                        let theme = if let Some(m) = self.modern.as_ref().filter(|_| self.cfg.modern_ui) {
+                            &m.theme
+                        } else {
+                            let name = &self.cfg.modern_theme;
+                            if self.pad_theme.as_ref().is_none_or(|(old, _)| old != name) {
+                                self.pad_theme = Some((name.clone(), modern::Theme::named(name)));
+                            }
+                            &self.pad_theme.as_ref().unwrap().1
+                        };
+                        self.touch_pad.paint(ui.ctx(), |key| theme.color(key));
                     }
                 })
             },

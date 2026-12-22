@@ -12,7 +12,7 @@ const FACES: [C; 4] =
 
 impl Overlay {
     /// Draw and hit test in the same coordinate system, independent of Vana's UI scaling.
-    pub fn paint(&self, ctx: &egui::Context) {
+    pub fn paint(&self, ctx: &egui::Context, color: impl Fn(&str) -> C) {
         if self.screen.x < 799. {
             return;
         }
@@ -27,22 +27,31 @@ impl Overlay {
         if self.draft.is_some() {
             ui.rect_filled(Rect::from_min_size(Pos2::ZERO, self.screen * u), 0., C::from_black_alpha(174));
         }
-        p.set_opacity(self.layout().opacity as f32 / 100.);
+
         let active = |n: u8| self.contacts.values().any(|v| matches!(v, Touch::Play(_, Some(b)) if *b == n));
         if self.visible() {
             for i in self.groups() {
                 let at = centre(i);
+                p.set_opacity(self.layout().opacity_for(i, None) as f32 / 100.);
                 let s = u * self.scale(i);
                 let edge = |c| Stroke::new(1.35 * s, c);
-                if self.draft.is_some() && self.selected == i {
+                if self.draft.is_some() && !self.all && self.selected == i && self.page != Page::Macros {
                     let size = match i {
-                        0 | 1 => vec2(144., 144.),
+                        0 | 1 => Vec2::splat(0.),
                         2 | 3 => vec2(120., 120.),
                         KEYBOARD => Vec2::splat(40.),
                         _ => vec2(84., 47.),
                     };
+                    let (focus, extent) = if i < 2 {
+                        let b = self.button.unwrap_or(3);
+                        let dir = DIRS[(b % 4) as usize];
+                        let shift = if i == 0 { 31. } else { 42. };
+                        (at + dir * (shift * s), Vec2::splat(52. * self.button_scale(i, Some(b)) * u))
+                    } else {
+                        (at, size * s)
+                    };
                     ui.rect_stroke(
-                        Rect::from_center_size(at, size * s),
+                        Rect::from_center_size(focus, extent),
                         9. * u,
                         Stroke::new(1.6 * u, ICE),
                         StrokeKind::Inside,
@@ -50,11 +59,16 @@ impl Overlay {
                 }
                 match i {
                     0 => {
+                        p.set_opacity(self.layout().opacity as f32 / 100.);
                         p.circle(at, 62. * s, INK, edge(KEY));
                         for (j, d) in DIRS.iter().copied().enumerate() {
                             let pressed = active(4 + j as u8);
                             let v = d.rot90();
-                            let point = |x, y| at + (d * x + v * y) * s;
+                            let b = Some(4 + j as u8);
+                            p.set_opacity(self.layout().opacity_for(i, b) as f32 / 100.);
+                            let scale = self.button_scale(i, b) * u;
+                            let point =
+                                |x: f32, y: f32| at + d * (31. * s + (x - 31.) * scale).max(2. * u) + v * y * scale;
                             let path =
                                 [(5., 0.), (18., -15.), (52., -15.), (56., -11.), (56., 11.), (52., 15.), (18., 15.)];
                             p.add(Shape::convex_polygon(
@@ -72,6 +86,9 @@ impl Overlay {
                     1 => {
                         for (j, d) in DIRS.iter().enumerate() {
                             let a = at + *d * (42. * s);
+                            let b = Some(j as u8);
+                            let s = self.button_scale(i, b) * u;
+                            p.set_opacity(self.layout().opacity_for(i, b) as f32 / 100.);
                             let pressed = active(j as u8);
                             let col = FACES[j];
                             p.circle_filled(a + vec2(0., 2. * s), 22. * s, INK);
@@ -170,11 +187,56 @@ impl Overlay {
                 }
             }
         }
-        let x = self.screen.x * 0.5 * u;
-        if self.picking && self.draft.is_some() {
-            let frame = box_at(pos2(x, 156. * u), 411., 218.);
-            ui.rect_filled(frame, 12. * u, INK);
-            ui.rect_stroke(frame, 12. * u, Stroke::new(u, KEY), StrokeKind::Inside);
+        let gold = color("gold");
+        let text = color("text");
+        let rim = color("bronze");
+        let surface = color("surface");
+        let stroke = |c| Stroke::new(u, c);
+        let panel = self.panel();
+        let at = |x: f32, y: f32| (panel.center() + vec2(x, y - 140.)) * u;
+        if let Some(d) = &self.draft {
+            let bounds = Rect::from_min_max(panel.min * u, panel.max * u);
+            ui.rect_filled(bounds, 10. * u, color("panel_bottom"));
+            ui.rect_filled(bounds.shrink(2. * u), 9. * u, color("panel_top").gamma_multiply(0.64));
+            ui.rect_stroke(bounds, 10. * u, stroke(rim), StrokeKind::Inside);
+            ui.line_segment([at(-145., 9.), at(145., 9.)], stroke(gold));
+            let note = |y, s: &str| label(at(0., y), s, 12., text);
+            match self.page {
+                Page::Layout => {
+                    let msg = if self.all {
+                        "Tap a control to select it. Drag it to move."
+                    } else if self.selected < 2 {
+                        "Drag the group. Sliders affect only the selected button."
+                    } else {
+                        "Drag to move. Sliders affect only this control."
+                    };
+                    note(210., msg);
+                }
+                Page::Buttons => {
+                    if let Some(button) = self.button {
+                        let action = d.bindings[button as usize];
+                        label(
+                            at(-28., 99.),
+                            &format!("{}   /   {}", LABELS[button as usize], ACTIONS[action as usize]),
+                            13.,
+                            gold,
+                        );
+                    } else {
+                        note(143., "Tap a button on the pad to change its action.");
+                    }
+                }
+                Page::Macros => {
+                    note(196., "Default triggers     L2   Ctrl macros      R2   Alt macros");
+                    note(214., "Use the D-pad to select and Cross to run a macro.");
+                }
+                Page::Reset => {
+                    note(90., "Restore default positions, sizes, opacity and actions?");
+                    note(112., "Changes take effect when you save.");
+                }
+            }
+            if !d.bindings.contains(&3) {
+                label(at(-102., 248.), "No Confirm button", 12., FACES[0]);
+            }
         }
         for b in self.bars() {
             let r = Rect::from_min_max(b.area.min * u, b.area.max * u);
@@ -191,63 +253,118 @@ impl Overlay {
             }
             if b.action == Action::Drawer {
                 let side = if self.settings.tools_right { -1. } else { 1. };
-                let tab = Rect::from_center_size(r.center() - vec2(side * 4. * u, 0.), vec2(33. * u, 39. * u));
-                ui.rect_filled(tab, 10. * u, C::from_rgba_unmultiplied(14, 20, 31, 175));
-                let a = tab.center() + vec2(side * 1.5 * u, 0.);
+                let tab = r.translate(vec2(-side * 2. * u, 0.));
+                ui.rect_filled(tab, 10. * u, color("panel_bottom"));
+                ui.rect_stroke(tab, 10. * u, stroke(rim), StrokeKind::Inside);
+                let mid = tab.center() - vec2(side * 5. * u, 0.);
+                // The grips (positive y in icon space) face the docked edge.
+                let pt = |x: f32, y: f32| mid + vec2(-y * side, x * side) * u;
+                let outline = [
+                    (-13., 8.),
+                    (-10., -7.),
+                    (-7., -9.),
+                    (7., -9.),
+                    (10., -7.),
+                    (13., 8.),
+                    (10., 10.),
+                    (5., 5.),
+                    (-5., 5.),
+                    (-10., 10.),
+                ];
+                let line = Stroke::new(1.7 * u, gold);
+                ui.add(Shape::closed_line(outline.map(|(x, y)| pt(x, y)).to_vec(), line));
+                ui.line_segment([pt(-9., -2.), pt(-3., -2.)], line);
+                ui.line_segment([pt(-6., -5.), pt(-6., 1.)], line);
+                for (x, y) in [(5., 0.), (8., -4.)] {
+                    ui.circle_filled(pt(x, y), 1.55 * u, gold);
+                }
+                let a = tab.center() + vec2(side * 15. * u, 0.);
                 let dx = if self.expanded { -3. } else { 3. } * u * side;
-                ui.line_segment([a + vec2(-dx, -6. * u), a + vec2(dx, 0.)], Stroke::new(2. * u, ICE));
-                ui.line_segment([a + vec2(-dx, 6. * u), a + vec2(dx, 0.)], Stroke::new(2. * u, ICE));
+                ui.add(Shape::line(vec![a + vec2(-dx, -6. * u), a + vec2(dx, 0.), a + vec2(-dx, 6. * u)], line));
                 continue;
             }
-            let choice = matches!(b.action, Action::Bind(_));
-            let selected = matches!(b.action, Action::Bind(n) if self.button.is_some_and(|i| self.layout().bindings[i as usize]==n));
-            let highlight = selected || b.action == Action::Save || b.action == Action::Power && self.settings.enabled;
-            let fill = if selected {
-                ICE
-            } else if highlight {
-                DOWN
-            } else if choice {
-                KEY
-            } else {
-                INK
+            use Action::*;
+            let mid = r.center();
+            let selected = match b.action {
+                Tab(page) => self.page == page,
+                Bind(n) => self.button.is_some_and(|i| self.layout().bindings[i as usize] == n),
+                All(value) => self.all == value,
+                Mode(hold) => self.layout().hold == hold,
+                Save => true,
+                _ => false,
             };
-            ui.rect_filled(r, 8. * u, fill);
-            if !choice {
-                ui.rect_stroke(r, 8. * u, Stroke::new(u, if highlight { ICE } else { RIM }), StrokeKind::Inside);
-            }
-            label(r.center(), b.label, if choice { 11.5 } else { 12. }, if selected { INK } else { WHITE });
-        }
-        if let Some(d) = self.draft.as_ref() {
-            if let Some(n) = self.button {
-                let to = d.bindings[n as usize] as usize;
-                ui.rect_filled(box_at(pos2(x, 69. * u), 175., 36.), 8. * u, INK);
-                label(pos2(x, 69. * u), &format!("{}  /  {}", LABELS[n as usize], ACTIONS[to]), 12., ICE);
-            }
-            if self.picking {
-                return;
-            }
-            let at = pos2(x, 105. * u);
-            ui.rect_filled(box_at(at, 275., 23.), 6. * u, INK);
-            label(
-                at,
-                &format!(
-                    "{}   {}%     Opacity {}%     L2/R2 {}",
-                    GROUPS[self.selected],
-                    d.place(self.selected).size,
-                    d.opacity,
-                    if d.hold { "Hold" } else { "Tap" }
-                ),
-                11.5,
-                WHITE,
-            );
-            if !d.bindings.contains(&3) {
-                label(pos2(x, 132. * u), "No Confirm button. Select Cross and tap Default.", 12., FACES[0]);
-            } else {
-                label(pos2(x, 132. * u), "Drag to move   /   Tap a button to reassign", 12., WHITE);
+            match b.action {
+                MovePanel => {
+                    for x in [-119., -114.] {
+                        for y in [-5., 0., 5.] {
+                            ui.circle_filled(mid + vec2(x, y) * u, 1.3 * u, color("muted"));
+                        }
+                    }
+                    label(mid - vec2(65. * u, 0.), b.label, 17., text);
+                }
+                Tab(_) if self.page != Page::Reset => {
+                    let c = if selected { gold } else { text };
+                    label(mid, b.label, 14., c);
+                    ui.line_segment(
+                        [r.left_bottom(), r.right_bottom()],
+                        Stroke::new(if selected { 2. * u } else { u }, if selected { gold } else { rim }),
+                    );
+                }
+                Slide(kind) => {
+                    let (min, max) = kind.range();
+                    let value = self.slider_value(kind);
+                    let f = (value as f32 - min) / (max - min);
+                    label(mid - vec2(144. * u, 0.), b.label, 13., text);
+                    let l = r.left_center();
+                    let knob = l + vec2(r.width() * f, 0.);
+                    ui.line_segment([l, r.right_center()], Stroke::new(7. * u, color("charcoal")));
+                    ui.line_segment([l, knob], Stroke::new(7. * u, rim));
+                    ui.circle_filled(knob, 8. * u, gold);
+                    label(mid + vec2(130. * u, 0.), &format!("{value}%"), 13., gold);
+                }
+                action => {
+                    let danger = action == Reset || action == Power && self.settings.enabled;
+                    let fill = if danger {
+                        C::from_rgb(147, 31, 56)
+                    } else if selected {
+                        rim.gamma_multiply(0.75)
+                    } else {
+                        surface
+                    };
+                    let line = if danger {
+                        color("alert")
+                    } else if selected {
+                        gold
+                    } else {
+                        rim
+                    };
+                    ui.rect_filled(r, 7. * u, fill);
+                    ui.rect_stroke(r, 7. * u, stroke(line), StrokeKind::Inside);
+                    let c = if danger {
+                        WHITE
+                    } else if selected {
+                        gold
+                    } else {
+                        text
+                    };
+                    if let Mode(hold) = action {
+                        label(mid - vec2(0., 20. * u), b.label, 15., c);
+                        let lines = if hold {
+                            ["Hold to keep open.", "Release to close."]
+                        } else {
+                            ["Tap to open.", "Tap again to close."]
+                        };
+                        for (i, line) in lines.into_iter().enumerate() {
+                            label(mid + vec2(0., (4. + i as f32 * 16.) * u), line, 12., text);
+                        }
+                    } else {
+                        label(mid, b.label, if matches!(action, Bind(_)) { 11.5 } else { 13.5 }, c);
+                    }
+                }
             }
         }
         if self.save_failed {
-            label(pos2(x, 155. * u), "Could not save controls", 13., FACES[0]);
+            label(pos2(self.screen.x * 0.5 * u, 22. * u), "Could not save controls", 13., FACES[0]);
         }
     }
 }

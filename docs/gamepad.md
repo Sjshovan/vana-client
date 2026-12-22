@@ -6,25 +6,26 @@ This build includes the native `vana-touch-pad` crate. It starts with the US PS2
 **Gamepad** on. In Classic and Modern the controls work over the login form, character selection and game.
 Use the D-pad or left stick for menus, Cross to confirm and Circle to cancel. Cross can submit the login form.
 Tap an editable field or the keyboard button with a field focused to open Android's keyboard. Login has no dictation.
-Tap the small arrow near the lower left edge to reveal **Pad on/off** and **Edit**. Tap it again to fold them
-away. Drag the tab or either button to a screen edge and release. The tab folds against the nearer edge and
-remembers its height and side. Moving the tab leaves the controller layout alone.
+Tap the controller at either edge to reveal **Edit** and **Disable**. Drag the tab or either button to
+dock it at the nearest edge. The grips face that edge. Moving the tab leaves the controls in place.
 
 - Drag the left stick to move and the right one to look around. L3 and R3 have separate buttons so you can press
   them with the sticks moving. Use the D-pad for selection. Cross confirms and Circle cancels.
-- Tap L2 for Ctrl macros or R2 for Alt macros. Tap the same trigger again to close the palette. In **Edit**, change
-  **Toggle** to **Hold** and save to close it on release. The D-pad selects a macro and Cross runs it. In a menu the triggers
-  still work as page modifiers.
-- Tap **Edit**. Drag a control to move it and use **–** or **+** to resize it from 60% to 160%. The four face
-  buttons move and scale as a group, as do the D-pad directions. Each stick and shoulder button adjusts separately.
-  **Dim** and **Bright** change opacity. Tap a button to see all 16 actions. Its current action is highlighted.
-  Tap another action to assign it, or **Close** to leave it unchanged. Tap **Default**
-  to restore only the selected button. If Cross moves the cursor, select Cross, tap **Default**, then **Save**. The action
-  labels assume Vana's default controller map. A custom map in Settings > Controller also applies to touch input.
-- **Save** keeps the layout for this device across logins and server changes. **Back** discards edits.
-  **Reset** followed by **Save** restores the default positions, sizes, opacity, bindings and tap mode.
-- Tap **Pad on** to turn the overlay off. Vana resumes the original Touch Controls mod if enabled in Mods.
-  Tap **Pad off** to bring the native controls back. No mod download or permission grant is needed for the native pad.
+- **Edit → Layout** opens a floating panel. Drag its title to reach controls underneath it. The editor
+  uses the Modern theme palette in both Classic and Modern. Choose **All controls** to change size
+  (60–160%) and opacity (20–100%) with sliders. Tap any control to adjust it alone. Whole-pad changes
+  retain individual adjustments within those limits. Drag a control to move it. The four face buttons
+  move as a group, as do the D-pad directions. Their individual sizes and opacity can still differ.
+- **Buttons** lists all 16 actions. Tap a button on the pad, then choose an action. **Default** restores
+  the selected button only. Labels assume the default controller map. Changes in **Settings → Controller**
+  also apply to touch input.
+- **Macros** offers **Toggle** (the default) and **Hold**. L2 opens Ctrl macros and R2 opens Alt macros
+  with the default bindings. In Toggle, tap again to close. In Hold, release to close. The D-pad selects
+  a macro and Cross runs it. In a menu the triggers still work as page modifiers.
+- **Save** keeps your layout across logins and server changes. **Cancel** discards edits. **Reset → Restore
+  defaults** previews the original layout, bindings and macro mode before saving.
+- **Disable** hides the pad. Vana resumes the original Touch Controls mod if enabled in Mods.
+  Tap the controller tab and **Enable** to bring the native controls back.
 
 Settings are stored in the app data directory in `touch-pad.json`, separately from the game files and login settings.
 

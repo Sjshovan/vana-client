@@ -55,12 +55,36 @@ struct Place {
     size: u8,
 }
 
+// Keep old group sizes and the global opacity. Relative adjustments survive changes to All controls.
+#[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize)]
+struct Adjustment {
+    scale: f32,
+    opacity: i16,
+}
+impl Default for Adjustment {
+    fn default() -> Self {
+        Self { scale: 1., opacity: 0 }
+    }
+}
+
+fn control_key(group: usize, button: Option<u8>) -> usize {
+    match group {
+        0 => button.unwrap_or(6) as usize,
+        1 => button.unwrap_or(3) as usize,
+        2 | 3 => 14 + group,
+        KEYBOARD => 18,
+        _ => BUTTONS[group - 4] as usize,
+    }
+}
+
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct Settings {
     pub enabled: bool,
     pub hold: bool,
     pub opacity: u8,
+    size: u8,
+    adjust: [Adjustment; 19],
     pub bindings: [u8; 16],
     places: [Place; 12],
     // Keep the original fixed-length array readable in saved layouts.
@@ -75,6 +99,8 @@ impl Default for Settings {
             enabled: true,
             hold: false,
             opacity: 75,
+            size: 100,
+            adjust: [Adjustment::default(); 19],
             bindings: std::array::from_fn(|i| i as u8),
             tools_right: false,
             tools_y: 0.82,
@@ -85,6 +111,15 @@ impl Default for Settings {
 }
 
 impl Settings {
+    fn base_size(&self, i: usize) -> f32 {
+        (self.place(i).size as f32 * self.size as f32 / 100.).clamp(60., 160.)
+    }
+    fn size_for(&self, i: usize, b: Option<u8>) -> u8 {
+        (self.base_size(i) * self.adjust[control_key(i, b)].scale).round().clamp(60., 160.) as u8
+    }
+    fn opacity_for(&self, i: usize, b: Option<u8>) -> u8 {
+        (self.opacity as i32 + self.adjust[control_key(i, b)].opacity as i32).clamp(20, 100) as u8
+    }
     fn place(&self, i: usize) -> &Place {
         if i == KEYBOARD { &self.keyboard } else { &self.places[i] }
     }
@@ -122,6 +157,27 @@ pub enum Request {
 }
 
 #[derive(Clone, Copy, PartialEq)]
+enum Page {
+    Layout,
+    Buttons,
+    Macros,
+    Reset,
+}
+#[derive(Clone, Copy, PartialEq)]
+enum Slider {
+    Size,
+    Opacity,
+}
+impl Slider {
+    fn range(self) -> (f32, f32) {
+        match self {
+            Self::Size => (60., 160.),
+            Self::Opacity => (20., 100.),
+        }
+    }
+}
+
+#[derive(Clone, Copy, PartialEq)]
 enum Action {
     Keyboard,
     Speak,
@@ -129,16 +185,16 @@ enum Action {
     Restore,
     Power,
     Edit,
-    Smaller,
-    Larger,
-    Dim,
-    Bright,
-    Macro,
+    Tab(Page),
+    All(bool),
+    MovePanel,
+    Slide(Slider),
+    Mode(bool),
+    AskReset,
     Save,
     Cancel,
     Reset,
     Bind(u8),
-    Dismiss,
 }
 
 #[derive(Clone, Copy)]
@@ -151,6 +207,8 @@ struct Bar {
 #[derive(Clone, Copy)]
 enum Touch {
     Bar(Action),
+    Panel(Vec2),
+    Slide(Slider),
     Keyboard,
     Tools { action: Action, start: Pos2, at: Option<Pos2> },
     Play(usize, Option<u8>),
@@ -163,7 +221,9 @@ pub struct Overlay {
     draft: Option<Settings>,
     selected: usize,
     button: Option<u8>,
-    picking: bool,
+    page: Page,
+    all: bool,
+    panel_at: Option<Pos2>,
     unit: f32,
     screen: Vec2,
     world: bool,
@@ -186,6 +246,7 @@ impl Default for Overlay {
 
 impl Overlay {
     pub fn new(mut settings: Settings) -> Self {
+        settings.size = settings.size.clamp(60, 160);
         settings.opacity = settings.opacity.clamp(20, 100);
         for (i, b) in settings.bindings.iter_mut().enumerate() {
             if *b >= 16 {
@@ -202,7 +263,9 @@ impl Overlay {
             draft: None,
             selected: 0,
             button: None,
-            picking: false,
+            page: Page::Layout,
+            all: true,
+            panel_at: None,
             unit: 1.,
             screen: Vec2::ZERO,
             world: false,
@@ -246,7 +309,6 @@ impl Overlay {
             self.draft = None;
             self.expanded = false;
             self.button = None;
-            self.picking = false;
         }
         self.keyboard = bounds;
     }
@@ -281,31 +343,42 @@ impl Overlay {
     }
 
     fn scale(&self, i: usize) -> f32 {
-        self.layout().place(i).size as f32 / 100.
+        if i < 2 { self.layout().base_size(i) / 100. } else { self.button_scale(i, None) }
+    }
+    fn button_scale(&self, i: usize, b: Option<u8>) -> f32 {
+        self.layout().size_for(i, b) as f32 / 100.
     }
 
     fn centre(&self, i: usize) -> Pos2 {
         let p = self.layout().place(i);
         let margin = match i {
-            0 | 1 => vec2(68., 68.),
+            0 | 1 => {
+                let pad = (0..4).map(|j| self.button_scale(i, Some(j + if i == 0 { 4 } else { 0 }))).fold(0., f32::max);
+                Vec2::splat(68f32.max(42. + 23. * pad / self.scale(i)))
+            }
             2 | 3 => vec2(56., 56.),
             KEYBOARD => Vec2::splat(17.),
             _ => vec2(39., 21.),
         } * self.scale(i)
             + Vec2::splat(5.);
         let at = vec2(p.x * self.screen.x, p.y * self.screen.y);
-        let top = if (at.x - self.screen.x * 0.5).abs() < 215. + margin.x { 96. } else { 0. };
-        at.clamp(margin + vec2(0., top), self.screen - margin).to_pos2()
+        at.clamp(margin, self.screen - margin).to_pos2()
     }
 
     fn hit(&self, point: Pos2) -> Option<(usize, Option<u8>)> {
         for i in self.groups().rev() {
             let v = (point - self.centre(i)) / self.scale(i);
             match i {
-                0 if v.length() <= 69. => return Some((0, direction(v))),
+                0 => {
+                    let b = direction(v);
+                    let reach = (40. + 29. * self.button_scale(0, b) / self.scale(0)).max(52.);
+                    if v.length() <= reach {
+                        return Some((0, b));
+                    }
+                }
                 1 => {
                     for (b, d) in DIRS.into_iter().enumerate() {
-                        if (v - d * 42.).length() <= 25. {
+                        if (v - d * 42.).length() * self.scale(i) <= 25. * self.button_scale(i, Some(b as u8)) {
                             return Some((1, Some(b as u8)));
                         }
                     }
@@ -339,8 +412,98 @@ impl Overlay {
     }
 
     fn tool_anchor(&self) -> Pos2 {
-        let x = if self.settings.tools_right { self.screen.x - 19. } else { 19. };
+        let x = if self.settings.tools_right { self.screen.x - 24. } else { 24. };
         pos2(x, (self.settings.tools_y * self.screen.y).clamp(44., self.screen.y - 44.))
+    }
+
+    fn panel(&self) -> Rect {
+        let size = vec2(364., 264.);
+        let at = self.panel_at.unwrap_or_else(|| pos2(self.screen.x * 0.5, 140.));
+        let half = size * 0.5;
+        Rect::from_center_size(at.clamp(half.to_pos2(), (self.screen - half).to_pos2()), size)
+    }
+
+    fn editor_bars(&self, bars: &mut Vec<Bar>) {
+        use Action::*;
+        let origin = self.panel().center();
+        let mut add = |x: f32, y: f32, w: f32, h: f32, action, label| {
+            bars.push(Bar { area: Rect::from_center_size(origin + vec2(x, y - 140.), vec2(w, h)), action, label });
+        };
+        add(-38., 29., 258., 36., MovePanel, "Gamepad");
+        add(135., 29., 68., 32., AskReset, "Reset");
+        if self.page == Page::Reset {
+            add(-85., 165., 162., 40., Tab(Page::Layout), "Keep edits");
+            add(85., 165., 162., 40., Reset, "Restore defaults");
+            return;
+        }
+        for (i, (page, title)) in
+            [(Page::Layout, "Layout"), (Page::Buttons, "Buttons"), (Page::Macros, "Macros")].into_iter().enumerate()
+        {
+            add((i as f32 - 1.) * 112., 62., 111., 32., Tab(page), title);
+        }
+        match self.page {
+            Page::Layout => {
+                add(-85., 101., 164., 34., All(true), "All controls");
+                add(
+                    85.,
+                    101.,
+                    164.,
+                    34.,
+                    All(false),
+                    self.button.map_or(GROUPS[self.selected], |b| LABELS[b as usize]),
+                );
+                add(9., 141., 190., 36., Slide(Slider::Size), "Size");
+                add(9., 179., 190., 36., Slide(Slider::Opacity), "Opacity");
+            }
+            Page::Buttons => {
+                if self.button.is_some() {
+                    add(136., 99., 68., 32., Restore, "Default");
+                    let order = [3, 0, 1, 2, 6, 7, 5, 4, 8, 11, 9, 12, 10, 13, 15, 14];
+                    for (i, b) in order.into_iter().enumerate() {
+                        add(
+                            -126. + (i % 4) as f32 * 84.,
+                            130. + (i / 4) as f32 * 28.,
+                            81.,
+                            26.,
+                            Bind(b),
+                            ACTIONS[b as usize],
+                        );
+                    }
+                }
+            }
+            Page::Macros => {
+                add(-85., 132., 164., 82., Mode(false), "Toggle");
+                add(85., 132., 164., 82., Mode(true), "Hold");
+            }
+            Page::Reset => unreachable!(),
+        }
+        add(9., 248., 100., 34., Cancel, "Cancel");
+        add(118., 248., 100., 34., Save, "Save");
+    }
+
+    fn slider_value(&self, kind: Slider) -> u8 {
+        let d = self.layout();
+        match (self.all, kind) {
+            (true, Slider::Size) => d.size,
+            (true, Slider::Opacity) => d.opacity,
+            (false, Slider::Size) => d.size_for(self.selected, self.button),
+            (false, Slider::Opacity) => d.opacity_for(self.selected, self.button),
+        }
+    }
+    fn slide(&mut self, kind: Slider, x: f32) {
+        let (min, max) = kind.range();
+        let f = ((x - self.panel().center().x + 86.) / 190.).clamp(0., 1.);
+        let value = (min + f * (max - min)).round() as u8;
+        if let Some(d) = self.draft.as_mut() {
+            let i = self.selected;
+            let key = control_key(i, self.button);
+            match (self.all, kind) {
+                (true, Slider::Size) => d.size = value,
+                (true, Slider::Opacity) => d.opacity = value,
+                (false, Slider::Size) => d.adjust[key].scale = value as f32 / d.base_size(i),
+                (false, Slider::Opacity) => d.adjust[key].opacity = value as i16 - d.opacity as i16,
+            }
+        }
     }
 
     fn bars(&self) -> Vec<Bar> {
@@ -368,38 +531,8 @@ impl Overlay {
             });
             return bars;
         }
-        let mut add = |x: f32, y: f32, w: f32, action, label| {
-            bars.push(Bar {
-                area: Rect::from_center_size(pos2(self.screen.x * 0.5 + x, y), vec2(w, 36.)),
-                action,
-                label,
-            })
-        };
         if self.draft.is_some() {
-            add(-190., 23., 58., Cancel, "Back");
-            add(-142., 23., 32., Smaller, "-");
-            add(-105., 23., 32., Larger, "+");
-            add(-59., 23., 48., Dim, "Dim");
-            add(-4., 23., 54., Bright, "Bright");
-            add(64., 23., 72., Macro, if self.layout().hold { "Hold" } else { "Toggle" });
-            add(133., 23., 58., Reset, "Reset");
-            add(195., 23., 58., Save, "Save");
-            if self.button.is_some() {
-                add(168., 69., 68., Restore, "Default");
-                if self.picking {
-                    add(-150., 69., 78., Dismiss, "Close");
-                    let order = [3, 0, 1, 2, 6, 7, 5, 4, 8, 11, 9, 12, 10, 13, 15, 14];
-                    for (i, n) in order.into_iter().enumerate() {
-                        add(
-                            -147. + (i % 4) as f32 * 98.,
-                            115. + (i / 4) as f32 * 41.,
-                            93.,
-                            Bind(n),
-                            ACTIONS[n as usize],
-                        );
-                    }
-                }
-            }
+            self.editor_bars(&mut bars);
         } else {
             let anchor = self
                 .contacts
@@ -409,17 +542,19 @@ impl Overlay {
                     _ => None,
                 })
                 .unwrap_or_else(|| self.tool_anchor());
-            bars.push(Bar { area: Rect::from_center_size(anchor, vec2(38., 50.)), action: Drawer, label: "" });
+            bars.push(Bar { area: Rect::from_center_size(anchor, vec2(48., 54.)), action: Drawer, label: "" });
             if self.expanded {
-                let x = anchor.x + if self.settings.tools_right { -63. } else { 63. };
+                let x = anchor.x + if self.settings.tools_right { -72. } else { 72. };
                 let button = |dy, action, label| Bar {
-                    area: Rect::from_center_size(pos2(x, anchor.y + dy), vec2(78., 38.)),
+                    area: Rect::from_center_size(pos2(x, anchor.y + dy), vec2(86., 38.)),
                     action,
                     label,
                 };
-                bars.push(button(-21., Power, if self.settings.enabled { "Pad on" } else { "Pad off" }));
                 if self.settings.enabled {
-                    bars.push(button(21., Edit, "Edit"));
+                    bars.push(button(-21., Edit, "Edit"));
+                    bars.push(button(21., Power, "Disable"));
+                } else {
+                    bars.push(button(0., Power, "Enable"));
                 }
             }
         }
@@ -435,7 +570,7 @@ impl Overlay {
         if matches!(action, Power | Edit) {
             self.expanded = false;
         }
-        self.picking = false;
+
         self.fingers = Fingers::default();
         for target in self.contacts.values_mut() {
             *target = Touch::Blocked;
@@ -454,7 +589,11 @@ impl Overlay {
             }
             Edit => {
                 self.draft = Some(self.settings.clone());
-                self.button = None;
+                self.selected = 1;
+                self.button = Some(3);
+                self.page = Page::Layout;
+                self.panel_at = None;
+                self.all = true;
             }
             Cancel => self.draft = None,
             Save => {
@@ -465,13 +604,16 @@ impl Overlay {
             }
             other => {
                 if let Some(d) = &mut self.draft {
-                    let size = &mut d.place_mut(self.selected).size;
                     match other {
-                        Macro => d.hold = !d.hold,
-                        Smaller => *size = (*size - 10).max(60),
-                        Larger => *size = (*size + 10).min(160),
-                        Dim => d.opacity = (d.opacity - 5).max(20),
-                        Bright => d.opacity = (d.opacity + 5).min(100),
+                        Tab(page) => {
+                            self.page = page;
+                            if page == Page::Buttons {
+                                self.all = false;
+                            }
+                        }
+                        AskReset => self.page = Page::Reset,
+                        All(all) => self.all = all,
+                        Mode(hold) => d.hold = hold,
                         Bind(value) => {
                             if let Some(b) = self.button {
                                 d.bindings[b as usize] = value;
@@ -483,6 +625,8 @@ impl Overlay {
                             }
                         }
                         Reset => {
+                            self.page = Page::Layout;
+                            self.all = true;
                             *d = Settings {
                                 enabled: d.enabled,
                                 tools_right: d.tools_right,
@@ -505,7 +649,9 @@ impl Overlay {
         let point = pos2(xy[0] / self.unit, xy[1] / self.unit);
         let bar = || self.bars().iter().find(|b| b.area.contains(point)).map(|b| b.action);
         if phase == Phase::Down {
-            let target = if let Some(action) = bar() {
+            let target = if self.draft.is_some() && !self.contacts.is_empty() {
+                Touch::Blocked
+            } else if let Some(action) = bar() {
                 if matches!(action, Action::Drawer | Action::Power | Action::Edit) {
                     if self.contacts.values().any(|t| matches!(t, Touch::Tools { .. })) {
                         Touch::Blocked
@@ -513,15 +659,32 @@ impl Overlay {
                         Touch::Tools { action, start: point, at: None }
                     }
                 } else {
-                    Touch::Bar(action)
+                    match action {
+                        Action::MovePanel => Touch::Panel(point - self.panel().center()),
+                        Action::Slide(kind) => {
+                            self.slide(kind, point.x);
+                            Touch::Slide(kind)
+                        }
+                        _ => Touch::Bar(action),
+                    }
                 }
+            } else if self.draft.is_some() && (self.panel().contains(point) || self.page == Page::Reset) {
+                Touch::Blocked
             } else if self.visible()
                 && let Some((i, b)) = self.hit(point)
             {
                 if self.draft.is_some() {
                     self.selected = i;
-                    self.button = b;
-                    self.picking = false;
+                    self.button = match i {
+                        0 => Some(b.unwrap_or(6)),
+                        1 => Some(b.unwrap_or(3)),
+                        _ => b,
+                    };
+                    self.all = false;
+                    if self.page != Page::Buttons || self.button.is_none() {
+                        self.page = Page::Layout;
+                    }
+
                     Touch::Drag { group: i, offset: point - self.centre(i), start: point, moved: false }
                 } else if i == KEYBOARD {
                     Touch::Keyboard
@@ -534,7 +697,6 @@ impl Overlay {
                     Touch::Play(i, b)
                 }
             } else if self.draft.is_some() {
-                self.picking = false;
                 Touch::Blocked
             } else {
                 return false;
@@ -552,7 +714,7 @@ impl Overlay {
             let moved = at.is_some() || point.distance(start) >= 5.;
             let mut anchor = self.tool_anchor() + (point - start);
             anchor.y = anchor.y.clamp(44., self.screen.y - 44.);
-            anchor.x = anchor.x.clamp(19., self.screen.x - 19.);
+            anchor.x = anchor.x.clamp(24., self.screen.x - 24.);
             if phase == Phase::Move {
                 self.contacts.insert(id, Touch::Tools { action, start, at: moved.then_some(anchor) });
             } else {
@@ -570,6 +732,8 @@ impl Overlay {
         }
         if phase == Phase::Move {
             match target {
+                Touch::Panel(offset) => self.panel_at = Some(point - offset),
+                Touch::Slide(kind) => self.slide(kind, point.x),
                 Touch::Play(i, b) => {
                     self.fingers.update(id, self.control(i, b, point));
                     if i == 0 {
@@ -592,6 +756,11 @@ impl Overlay {
             }
         } else {
             let click = matches!(target, Touch::Bar(a) if phase == Phase::Up && Some(a) == bar());
+            if let Touch::Slide(kind) = target
+                && phase == Phase::Up
+            {
+                self.slide(kind, point.x);
+            }
             self.contacts.remove(&id);
             self.fingers.end(id, phase == Phase::Cancel);
             if click && let Touch::Bar(a) = target {
@@ -601,12 +770,6 @@ impl Overlay {
                 && matches!(self.hit(point), Some((KEYBOARD, _)))
             {
                 self.action(Action::Keyboard);
-            } else if let Touch::Drag { group, start, moved: false, .. } = target
-                && phase == Phase::Up
-                && point.distance(start) < 4.
-                && group == self.selected
-            {
-                self.picking = self.button.is_some();
             }
         }
         true

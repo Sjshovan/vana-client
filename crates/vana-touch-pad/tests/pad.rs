@@ -7,6 +7,63 @@ fn screen() -> Overlay {
 }
 
 #[test]
+fn floating_panel_moves_without_moving_controls_or_losing_the_draft() {
+    let mut pad = screen();
+    tap(&mut pad, 24., 328.);
+    tap(&mut pad, 96., 307.);
+    tap(&mut pad, 512., 62.);
+    tap(&mut pad, 485., 132.); // Hold
+    pad.touch(1, Down, [330., 25.]);
+    pad.touch(1, Move, [200., 125.]);
+    pad.touch(1, Up, [200., 125.]);
+    tap(&mut pad, 388., 348.); // Save on the relocated panel.
+    let mut expected = vana_touch_pad::Settings::default();
+    expected.hold = true;
+    assert_eq!(pad.settings(), &expected);
+}
+
+#[test]
+fn drawer_edit_is_above_disable_and_enable_stays_available() {
+    let mut pad = screen();
+    tap(&mut pad, 22., 328.);
+    tap(&mut pad, 92., 349.);
+    assert!(!pad.settings().enabled);
+    tap(&mut pad, 22., 328.);
+    tap(&mut pad, 92., 328.);
+    assert!(pad.settings().enabled);
+    tap(&mut pad, 22., 328.);
+    tap(&mut pad, 92., 307.);
+    assert!(pad.touch(1, Down, [400., 200.])); // Editor owns the surface.
+    assert_eq!(pad.poll().buttons, 0);
+}
+
+#[test]
+fn slider_edits_survive_reopening_and_keep_cross_independent() {
+    let mut pad = screen();
+    tap(&mut pad, 24., 328.);
+    tap(&mut pad, 96., 307.);
+    tap(&mut pad, 710., 250.);
+    pad.touch(1, Down, [390., 141.]);
+    pad.touch(1, Move, [490., 141.]);
+    pad.touch(1, Up, [490., 141.]);
+    tap(&mut pad, 375., 179.); // Lower Cross opacity.
+    tap(&mut pad, 310., 101.); // All controls.
+    tap(&mut pad, 410., 179.);
+    tap(&mut pad, 519., 247.);
+    assert!(pad.take_changed());
+    assert_eq!(pad.settings().opacity, 60);
+    let json = serde_json::to_string(pad.settings()).unwrap();
+    let mut again = Overlay::new(serde_json::from_str(&json).unwrap());
+    again.viewport([800, 400], true);
+    tap(&mut again, 710., 282.);
+    assert_eq!(again.poll().buttons, 1 << 3);
+    assert!(!again.touch(3, Down, [710., 134.]));
+    let saved = serde_json::to_value(again.settings()).unwrap();
+    assert_eq!(saved["adjust"][3]["opacity"], -29);
+    assert_eq!(saved["adjust"][2]["opacity"], 0);
+}
+
+#[test]
 fn default_layout_drives_both_sticks_and_a_short_cross_tap() {
     let mut pad = screen();
     assert!(!pad.touch(5, Down, [400., 200.]));
@@ -36,18 +93,22 @@ fn editor_saves_button_binding_position_scale_opacity_and_trigger_mode() {
         pad.touch(9, Up, [x, y]);
     };
     tap(20., 328.); // Side tab
-    tap(82., 349.); // Edit
+    tap(96., 307.); // Edit
     tap(710., 250.); // Cross
-    tap(351., 115.); // Choose Cancel
-    tap(295., 22.); // Larger
-    tap(341., 22.); // Less opaque
-    tap(480., 22.); // Hold
+    tap(400., 62.); // Buttons
+    tap(358., 130.); // Choose Cancel
+    tap(288., 62.); // Layout
+    tap(410., 141.); // Larger
+    tap(310., 101.); // All controls
+    tap(380., 179.); // Less opaque
+    tap(512., 62.); // Macros
+    tap(485., 132.); // Hold
     pad.touch(1, Down, [710., 208.]);
     pad.touch(1, Move, [650., 220.]);
     pad.touch(1, Up, [650., 220.]);
     assert_eq!(pad.poll().buttons, 0);
-    pad.touch(1, Down, [595., 22.]); // Save
-    pad.touch(1, Up, [595., 22.]);
+    pad.touch(1, Down, [518., 248.]); // Save
+    pad.touch(1, Up, [518., 248.]);
     let saved = pad.settings().clone();
     assert!(saved.hold);
     assert_eq!(saved.bindings[3], 0);
@@ -89,23 +150,24 @@ fn lobby_pad_drives_menus_without_blocking_the_form_or_carrying_presses_into_the
 fn cancelling_changes_and_disabling_do_not_leave_stuck_keys() {
     let mut pad = screen();
     tap(&mut pad, 20., 328.);
-    tap(&mut pad, 82., 349.);
+    tap(&mut pad, 96., 307.);
     tap(&mut pad, 710., 250.);
-    tap(&mut pad, 351., 115.);
-    tap(&mut pad, 210., 23.);
+    tap(&mut pad, 400., 62.);
+    tap(&mut pad, 358., 130.);
+    tap(&mut pad, 409., 248.);
     assert!(!pad.take_changed());
     assert_eq!(*pad.settings(), Default::default());
     pad.touch(1, Down, [90., 51.]);
     assert_eq!(pad.poll().buttons, 1 << 9);
     tap(&mut pad, 20., 328.);
-    tap(&mut pad, 82., 307.);
+    tap(&mut pad, 96., 349.);
     assert!(pad.take_changed());
     assert!(!pad.settings().enabled);
     assert_eq!(pad.poll().buttons, 0);
     assert!(!pad.touch(2, Down, [710., 250.]));
     assert!(pad.touch(1, Up, [90., 51.]));
     tap(&mut pad, 20., 328.);
-    tap(&mut pad, 82., 307.);
+    tap(&mut pad, 96., 328.);
     assert!(pad.settings().enabled);
     assert_eq!(pad.poll().buttons, 0);
 }
@@ -144,9 +206,9 @@ fn dragging_the_tool_buttons_docks_only_the_tab_and_remembers_the_edge() {
     let mut pad = screen();
     tap(&mut pad, 19., 328.);
     // Grab Edit, move across the screen, and dock it on the right without opening the editor.
-    assert!(pad.touch(7, Down, [82., 349.]));
-    pad.touch(7, Move, [785., 175.]);
-    pad.touch(7, Up, [785., 175.]);
+    assert!(pad.touch(7, Down, [96., 307.]));
+    pad.touch(7, Move, [785., 133.]);
+    pad.touch(7, Up, [785., 133.]);
     assert!(pad.take_changed());
     assert!(pad.settings().enabled);
     let saved = serde_json::to_string(pad.settings()).unwrap();
@@ -156,15 +218,15 @@ fn dragging_the_tool_buttons_docks_only_the_tab_and_remembers_the_edge() {
     tap(&mut pad, 710., 250.);
     assert_eq!(pad.poll().buttons, 1 << 3);
     tap(&mut pad, 781., 154.);
-    assert!(pad.touch(7, Down, [718., 133.])); // Drag the power button without toggling it.
-    pad.touch(7, Move, [5., 62.]);
-    pad.touch(7, Up, [5., 62.]);
+    assert!(pad.touch(7, Down, [704., 175.])); // Drag the power button without toggling it.
+    pad.touch(7, Move, [5., 104.]);
+    pad.touch(7, Up, [5., 104.]);
     assert!(pad.settings().enabled && pad.take_changed());
     tap(&mut pad, 19., 83.);
-    tap(&mut pad, 82., 104.);
+    tap(&mut pad, 96., 62.);
     tap(&mut pad, 710., 250.);
     assert_eq!(pad.poll().buttons, 0);
-    tap(&mut pad, 210., 23.);
+    tap(&mut pad, 409., 248.);
     assert!(!pad.take_changed());
 }
 
@@ -174,12 +236,13 @@ fn picker_offers_every_action_in_one_tap_without_changing_other_buttons() {
     for (i, action) in actions.into_iter().enumerate() {
         let mut pad = screen();
         tap(&mut pad, 20., 328.);
-        tap(&mut pad, 82., 349.);
+        tap(&mut pad, 96., 307.);
         tap(&mut pad, 668., 208.); // Square
-        tap(&mut pad, 253. + (i % 4) as f32 * 98., 115. + (i / 4) as f32 * 41.);
+        tap(&mut pad, 400., 62.); // Buttons
+        tap(&mut pad, 274. + (i % 4) as f32 * 84., 130. + (i / 4) as f32 * 28.);
         assert_eq!(pad.poll().buttons, 0);
         assert!(!pad.take_changed());
-        tap(&mut pad, 595., 23.);
+        tap(&mut pad, 518., 248.);
         let mut expected = vana_touch_pad::Settings::default();
         expected.bindings[1] = action;
         assert_eq!(*pad.settings(), expected);
@@ -192,15 +255,16 @@ fn picker_offers_every_action_in_one_tap_without_changing_other_buttons() {
 fn dragging_a_button_and_dismissing_a_picker_keep_the_binding() {
     let mut pad = screen();
     tap(&mut pad, 20., 328.);
-    tap(&mut pad, 82., 349.);
+    tap(&mut pad, 96., 307.);
     tap(&mut pad, 710., 250.);
-    tap(&mut pad, 250., 69.); // Close the picker
-    tap(&mut pad, 351., 115.); // Previous Cancel location
+    tap(&mut pad, 400., 62.); // Buttons
+    tap(&mut pad, 288., 62.); // Close the picker
+    tap(&mut pad, 358., 130.); // Previous Cancel location
     pad.touch(1, Down, [710., 250.]);
     pad.touch(1, Move, [667., 220.]);
     pad.touch(1, Up, [667., 220.]);
-    tap(&mut pad, 351., 115.);
-    tap(&mut pad, 595., 23.);
+    tap(&mut pad, 358., 130.);
+    tap(&mut pad, 518., 248.);
     assert_eq!(pad.settings().bindings[3], 3);
     tap(&mut pad, 667., 220.);
     assert_eq!(pad.poll().buttons, 1 << 3);
@@ -216,11 +280,12 @@ fn restore_only_cross_after_a_saved_directional_assignment() {
     tap(&mut pad, 710., 250.);
     assert_eq!(pad.poll().buttons, 1 << 4);
     tap(&mut pad, 20., 328.);
-    tap(&mut pad, 82., 349.);
+    tap(&mut pad, 96., 307.);
     tap(&mut pad, 710., 250.);
-    tap(&mut pad, 570., 69.); // Restore this button only
-    tap(&mut pad, 400., 69.); // Reading the label must not cycle the action
-    tap(&mut pad, 595., 23.);
+    tap(&mut pad, 400., 62.);
+    tap(&mut pad, 536., 99.); // Restore this button only
+    tap(&mut pad, 400., 99.); // Reading the label must not cycle the action
+    tap(&mut pad, 518., 248.);
     saved.bindings[3] = 3;
     assert_eq!(*pad.settings(), saved);
     tap(&mut pad, 710., 250.);
@@ -268,14 +333,13 @@ fn keyboard_moves_and_resizes_independently_and_reset_centres_it_again() {
     use vana_touch_pad::Request;
     let mut pad = screen();
     tap(&mut pad, 20., 328.);
-    tap(&mut pad, 82., 349.);
+    tap(&mut pad, 96., 307.);
     assert!(pad.touch(1, Down, [400., 295.]));
     pad.touch(1, Move, [540., 185.]);
     pad.touch(1, Up, [540., 185.]);
-    tap(&mut pad, 295., 23.); // Larger
-    tap(&mut pad, 295., 23.);
+    tap(&mut pad, 435., 141.); // Larger
     assert_eq!(pad.request(), None);
-    tap(&mut pad, 595., 23.); // Save
+    tap(&mut pad, 518., 248.); // Save
     let saved = serde_json::to_string(pad.settings()).unwrap();
     let mut pad = Overlay::new(serde_json::from_str(&saved).unwrap());
     pad.viewport([800, 400], true);
@@ -289,9 +353,10 @@ fn keyboard_moves_and_resizes_independently_and_reset_centres_it_again() {
     assert_eq!(pad.poll().buttons, 1 << 14);
 
     tap(&mut pad, 20., 328.);
-    tap(&mut pad, 82., 349.);
-    tap(&mut pad, 533., 23.); // Reset
-    tap(&mut pad, 595., 23.);
+    tap(&mut pad, 96., 307.);
+    tap(&mut pad, 535., 29.); // Reset
+    tap(&mut pad, 485., 165.); // Restore defaults
+    tap(&mut pad, 518., 248.);
     assert_eq!(*pad.settings(), Default::default());
     tap(&mut pad, 400., 295.);
     assert_eq!(pad.request(), Some(Request::Keyboard));
@@ -307,22 +372,22 @@ fn keyboard_stays_put_when_start_moves_and_is_editable_in_the_lobby() {
     pad.viewport([800, 400], false);
     assert!(!pad.touch(1, Down, [400., 295.])); // No field focused
     tap(&mut pad, 20., 328.);
-    tap(&mut pad, 82., 349.);
+    tap(&mut pad, 96., 307.);
     pad.touch(1, Down, [449., 295.]);
     pad.touch(1, Move, [500., 180.]);
     pad.touch(1, Up, [500., 180.]);
-    tap(&mut pad, 595., 23.);
+    tap(&mut pad, 518., 248.);
     assert_eq!(pad.settings().opacity, 55);
     assert!(!pad.lobby_ime(true, false));
     tap(&mut pad, 400., 295.);
     assert!(pad.lobby_ime(true, false));
     pad.lobby_ime(false, false);
     tap(&mut pad, 20., 328.);
-    tap(&mut pad, 82., 349.);
+    tap(&mut pad, 96., 307.);
     pad.touch(1, Down, [400., 295.]);
     pad.touch(1, Move, [330., 200.]);
     pad.touch(1, Up, [330., 200.]);
-    tap(&mut pad, 595., 23.);
+    tap(&mut pad, 518., 248.);
     assert!(!pad.touch(1, Down, [330., 200.]));
     assert!(!pad.lobby_ime(true, false));
     tap(&mut pad, 330., 200.);
