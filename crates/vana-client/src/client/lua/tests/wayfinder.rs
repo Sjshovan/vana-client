@@ -19,7 +19,8 @@ fn android_adds_wayfinder_disabled_and_keeps_player_choices() {
     assert!(android_defaults_at(&mods, &data, &mut cfg));
     let dir = mods.join("wayfinder");
     let m = manifest::read(&dir).unwrap();
-    assert_eq!(m.name, "Wayfinder");
+    assert_eq!(m.name, "Navigator");
+    assert_eq!(m.id, "wayfinder");
     assert_eq!(m.permissions, ["input.capture"]);
     assert!(cfg.mods.iter().any(|r| r.name == m.id && !r.enabled));
     let mut granted = read_json(&grants);

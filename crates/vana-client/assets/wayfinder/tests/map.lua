@@ -56,7 +56,7 @@ touch(3,"end",x,y,true)
 frame()
 local box = assert(ui.map)
 assert(box.h>=395 and box.w>=510 and box.y>=0 and box.y+box.h<=400, "use the whole left pane")
-assert(ui.brand.text=="Wayfinder" and ui.brand.size*14>=17, "scale title with the split panel")
+assert(ui.brand.text=="Navigator" and ui.brand.size*14>=17, "scale title with the split panel")
 assert(ui.compass and ui.here and ui.location and ui.mapHint,"preview map labels and location dot")
 local mx,my = box.x+box.w*266/512,box.y+box.h/2
 assert(touch(4,"start",mx,my))

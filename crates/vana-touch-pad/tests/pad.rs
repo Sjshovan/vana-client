@@ -65,9 +65,9 @@ fn top_and_bottom_docks_survive_reload_and_keep_controls_in_place() {
     }
 }
 
-// Inspect the actual egui shapes sent to the GPU, including the rotated texture coordinates.
+// Inspect the actual egui shapes sent to the GPU, including the dock and both tool icons.
 #[test]
-fn dock_is_flush_on_both_edges_and_reuses_the_icon_in_the_neon_header() {
+fn dock_is_flush_and_distinct_from_the_controller_in_the_neon_header() {
     use egui::{Color32, Context, Shape, TextureId};
     let ctx = Context::default();
     let render = |pad: &Overlay| {
@@ -86,6 +86,7 @@ fn dock_is_flush_on_both_edges_and_reuses_the_icon_in_the_neon_header() {
         frame.shapes
     };
     let mut pad = screen();
+    let mut dock = None;
     for right in [false, true] {
         let shapes = render(&pad);
         let icon = shapes
@@ -94,18 +95,27 @@ fn dock_is_flush_on_both_edges_and_reuses_the_icon_in_the_neon_header() {
                 Shape::Mesh(m) if m.texture_id != TextureId::default() => Some(m),
                 _ => None,
             })
-            .expect("use a controller texture");
-        let x = |v: f32| icon.vertices.iter().filter(|p| p.uv.y == v).map(|p| p.pos.x).sum::<f32>() / 2.;
-        assert_eq!(x(1.) > x(0.), right, "grips face the dock edge");
+            .expect("use a drawer texture");
+        assert_eq!(*dock.get_or_insert(icon.texture_id), icon.texture_id);
         assert!(icon.vertices.iter().all(|p| if right { p.pos.x > 770. } else { p.pos.x < 30. }));
         let edge = if right { 796. } else { 4. };
         assert!(pad.touch(13, Down, [edge, 328.]));
         pad.touch(13, Move, [796., 328.]);
         pad.touch(13, Up, [796., 328.]);
     }
+    let open = render(&pad);
+    let pictures: std::collections::HashSet<_> = open
+        .iter()
+        .filter_map(|item| match &item.shape {
+            Shape::Mesh(m) if m.texture_id != TextureId::default() => Some(m.texture_id),
+            _ => None,
+        })
+        .collect();
+    assert_eq!(pictures.len(), 3, "drawer tab, controller and map must have different icons");
+    assert!(open.iter().any(|item| matches!(&item.shape,Shape::Text(t) if t.galley.text()=="Navigator")));
     tap(&mut pad, 580., 307.);
     let shapes = render(&pad);
-    assert!(shapes.iter().any(|item|matches!(&item.shape,Shape::Mesh(m) if m.texture_id!=TextureId::default() && m.calc_bounds().center().y<50.)));
+    assert!(shapes.iter().any(|item|matches!(&item.shape,Shape::Mesh(m) if m.texture_id!=TextureId::default() && Some(m.texture_id)!=dock && m.calc_bounds().center().y<50.)));
     for color in [Color32::from_rgb(54, 226, 255), Color32::from_rgb(179, 77, 255)] {
         assert!(shapes.iter().any(
             |item| matches!(&item.shape,Shape::Mesh(m) if m.vertices.iter().any(|p|p.color==color && p.pos.y<16.))

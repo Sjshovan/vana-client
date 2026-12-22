@@ -1,22 +1,22 @@
-# Wayfinder
+# Navigator
 
-Wayfinder is an optional bundled Lua mod with native routing and world drawing in this Vana Client build.
+Navigator is an optional bundled Lua mod with native routing and world drawing in this Vana Client build.
 It never moves the player or sends game commands. Check your server's addon rules before connecting.
 [HorizonXI publishes its own list](https://horizonxi.com/addons).
 
 ## Android
 
-Wayfinder is included and off by default. In the field, tap the controller tab to open
-**LoTekkie’s Tools** and choose **Enable** under **Wayfinder**. Reopen the drawer and tap **Open**
-to plan a route. The drawer uses the same switch as **Settings → Mods → Wayfinder**, including
+Navigator is included and off by default. In the field, tap the grid tab to open
+**LoTekkie’s Tools** and choose **Enable** under **Navigator**. Reopen the drawer and tap **Open**
+to plan a route. The drawer uses the same switch as **Settings → Mods → Navigator**, including
 any per-character or per-job settings. Gamepad can stay disabled.
 
-The only permission Wayfinder receives on first install is
+The only permission Navigator receives on first install is
 `input.capture`, which lets it claim touches starting on its own controls. The mod does not need network access.
 
 APK updates refresh an unchanged bundled copy and keep your preferences and saved pins. A manual installation
 or a folder with local edits keeps its own files and switches. If you previously installed the ZIP yourself,
-check that **Wayfinder** and its touch permission are enabled in **Mods**.
+check that **Navigator** and its touch permission are enabled in **Mods**.
 
 The PS2 pad gets out of the way while the map is open. Closing the map restores your usual controls.
 Use the matching client build for the terrain checks, filled arrow, trail and Android picker. Installing
@@ -56,17 +56,17 @@ searches again with the full walking check at each step. It uses that full check
 The worker straightens grid steps only after sweeping each shortcut against the terrain. It keeps samples
 along the line for reconnecting, and retains the checked bends around obstacles.
 Changing the destination or zoning cancels the old search.
-Minor deviations change only the connection to the existing leg. If necessary Wayfinder searches for
+Minor deviations change only the connection to the existing leg. If necessary Navigator searches for
 a short route to rejoin it. A failed repair or large departure triggers a full search. The Lua fallback uses floor samples and raycasts.
 Searches have limits and can miss narrow passages, moving obstacles, steep surfaces and connections between
-floors. Wayfinder stops showing the arrow when it cannot find a path. Walk to a different spot
+floors. Navigator stops showing the arrow when it cannot find a path. Walk to a different spot
 to retry. A map tap uses the available floor near the player's height. Save a named pin while standing at
 the destination to record an exact floor.
 
 Other mods can set a verified objective with
 `mods.call("wayfinder", "destination", {zone=zone_id, x=x, z=z, y=y, map=page, label=step_name})`.
 Use Vana entity coordinates, with Y increasing down. Only zone, X and Z are required. The call returns whether
-Wayfinder accepted the destination. It does not establish that the objective exists or that a path is available.
+Navigator accepted the destination. It does not establish that the objective exists or that a path is available.
 No mission text, NPC or monster database is bundled.
 
 The source lives in [assets/wayfinder](../crates/vana-client/assets/wayfinder). Package the folder as

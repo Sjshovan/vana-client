@@ -17,13 +17,13 @@ play on a phone without a controller or keyboard.
 
 ![PS2-style touch controls and the Classic menu in East Sarutabaruta on a Galaxy S24 Ultra](docs/screenshots/android/touch-controller.png)
 
-| Speech-to-text | Wayfinder GPS · Experimental, off by default |
+| Speech-to-text | Navigator GPS · Experimental, off by default |
 |---|---|
 | [![In-game keyboard with the Speak button above the keys](docs/screenshots/android/speech-keyboard.png)](docs/screenshots/android/speech-keyboard.png) | [![Route to Tahrongi Canyon with a turquoise trail, direction arrow and 470 yalms remaining](docs/screenshots/android/wayfinder-route.png)](docs/screenshots/android/wayfinder-route.png) |
 
 ## What this fork adds
 
-- **LoTekkie’s Tools** puts Gamepad and Wayfinder in one drawer. Tap the little controller tab to
+- **LoTekkie’s Tools** puts Gamepad and Navigator in one drawer. Tap the little grid tab to
   open it, or drag it to any edge. Each tool has its own switch.
 - **[PS2-style touch controls](docs/gamepad.md#android-touch-controller)** include two analogue sticks, a D-pad,
   face buttons and shoulder buttons. Move, resize or remap controls and adjust their opacity. Tap L2 or R2
@@ -31,9 +31,9 @@ play on a phone without a controller or keyboard.
 - **[Speech-to-text](docs/gamepad.md#keyboard-and-dictation-on-android)** turns “party hello” into
   `/party hello` and “emote wave” into `/wave`. Vana uses the game's commands and zone names to correct
   some recognition errors. Review the draft before pressing Enter to send it.
-- **[Wayfinder GPS](docs/wayfinder.md)** is experimental and **off by default**. It shows directions to a
+- **[Navigator GPS](docs/wayfinder.md)** is experimental and **off by default**. It shows directions to a
   pin or another zone while you control your character. Check your server's rules before enabling it
-  in the drawer or under **Settings → Mods → Wayfinder**.
+  in the drawer or under **Settings → Mods → Navigator**.
 
 ## What’s next
 
@@ -47,7 +47,7 @@ servers as simple as picking a profile at login.
 - **Smarter voice input.** I’m improving how speech-to-text recognises FFXI phrases, commands, emotes,
   chat channels and zone names, even when your phone mishears a word. You’ll still review the message
   before sending it.
-- **Wayfinder GPS.** I want to improve routes through tricky terrain and across zones, then add
+- **Navigator GPS.** I want to improve routes through tricky terrain and across zones, then add
   directions to specific NPCs and mission objectives.
 
 I’ve got more planned, too. I’ll keep refining what’s already there, fixing bugs, and adding new
@@ -71,7 +71,7 @@ cause a typed command or macro to run a different action.
 - **[Arusiasotto](https://github.com/arusiasotto)** brought Vana Client to Android and developed the
   [Android port](https://github.com/arusiasotto/vana-client) this fork builds on.
 - **[Sjshovan](https://github.com/Sjshovan)** maintains this fork, including the PS2-style controller overlay,
-  speech-to-text, per-server game folders and Wayfinder GPS.
+  speech-to-text, per-server game folders and Navigator GPS.
 
 ## About the original client
 

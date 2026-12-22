@@ -247,7 +247,7 @@ function M.show(me,screen,u,state,app,arrive)
     end,true)
     text("brand",a+189,24,detail and "Steps" or "Directions",25,pale,true,"center")
   else
-    text("brand",left,24,"Wayfinder",25,teal,true)
+    text("brand",left,24,"Navigator",25,teal,true)
   end
 
   if state.tab~="map" then
@@ -313,7 +313,7 @@ function M.show(me,screen,u,state,app,arrive)
       if px<0 or px>=512 or py<0 or py>=512 then return end
       local wx,wz=(px+o.x)/k,-(py+o.y)/k
       local h=game.floor(wx,wz,game.player().pos.y)
-      if not h then chat.add("Wayfinder: Pick a point on the ground.") return end
+      if not h then chat.add("Navigator: Pick a point on the ground.") return end
       local title=(state.mode=="move" or e.dragged) and pin and pin.label or "Map pin"
       app.open("map",{zone=map.zone,x=wx,y=h,z=wz,map=map.number,label=title},"draft")
     end

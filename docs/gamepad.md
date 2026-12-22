@@ -7,9 +7,9 @@ This build includes the native `vana-touch-pad` crate. It starts with the US PS2
 Use the D-pad or left stick for menus, Cross to confirm and Circle to cancel. Cross can submit the login form.
 Tap an editable field or the keyboard button with a field focused to open Android's keyboard. Login has no dictation.
 
-Tap the controller tab to open **LoTekkie’s Tools**. Drag the tab to the left, right, top or bottom.
+Tap the grid tab to open **LoTekkie’s Tools**. Drag the tab to the left, right, top or bottom.
 It snaps to the nearest edge and remembers its position without moving the controls. Tap it again to
-tuck the drawer away. **Gamepad** works at login. **Wayfinder** becomes available in game and has
+tuck the drawer away. **Gamepad** works at login. **Navigator** becomes available in game and has
 its own switch. Hiding the drawer leaves active guidance running.
 
 - Drag the left stick to move and the right one to look around. L3 and R3 have separate buttons so you can press
@@ -28,7 +28,7 @@ its own switch. Hiding the drawer leaves active guidance running.
 - **Save** keeps your layout across logins and server changes. **Cancel** discards edits. **Reset → Restore
   defaults** previews the original layout, bindings and macro mode before saving.
 - **Disable** hides the pad. Vana resumes the original Touch Controls mod if enabled in Mods.
-  Tap the controller tab and **Enable** to bring the native controls back.
+  Tap the grid tab and **Enable** to bring the native controls back.
 
 Settings are stored in the app data directory in `touch-pad.json`, separately from the game files and login settings.
 

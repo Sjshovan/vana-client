@@ -58,13 +58,15 @@ fn highlight(p: &Painter, bounds: Rect, u: f32, cyan: C, violet: C) {
 
 #[derive(Clone, Copy)]
 enum Icon {
+    Drawer,
     Controller,
     Map,
 }
-fn icon(p: &Painter, which: Icon, centre: Pos2, size: f32, rotation: f32, colour: C) {
+fn icon(p: &Painter, which: Icon, centre: Pos2, size: f32, colour: C) {
     let (name, mask): (&'static str, &[u8; 96 * 96]) = match which {
+        Icon::Drawer => ("Tools grid", include_bytes!("../../assets/layout-grid.a8")),
         Icon::Controller => ("Gamepad 2", include_bytes!("../../assets/gamepad-2.a8")),
-        Icon::Map => ("Wayfinder map", include_bytes!("../../assets/map.a8")),
+        Icon::Map => ("Navigator map", include_bytes!("../../assets/map.a8")),
     };
     let key = Id::unique(name);
     let ctx = p.ctx();
@@ -81,7 +83,6 @@ fn icon(p: &Painter, which: Icon, centre: Pos2, size: f32, rotation: f32, colour
         Rect::from_min_max(Pos2::ZERO, pos2(1., 1.)),
         colour,
     );
-    m.rotate(egui::emath::Rot2::from_angle(rotation), centre);
     p.add(Shape::mesh(m));
 }
 
@@ -330,8 +331,8 @@ impl Overlay {
             label(pos(112., 21.), card.label, 16., text);
             ui.line_segment([pos(12., 40.), pos(212., 40.)], stroke(rim));
             ui.line_segment([pos(112., 49.), pos(112., 154.)], stroke(rim.gamma_multiply(0.65)));
-            for (x, picture, name) in [(58., Icon::Controller, "Gamepad"), (166., Icon::Map, "Wayfinder")] {
-                icon(&ui, picture, pos(x - 32., 59.), 21. * u, 0., gold);
+            for (x, picture, name) in [(58., Icon::Controller, "Gamepad"), (166., Icon::Map, "Navigator")] {
+                icon(&ui, picture, pos(x - 32., 59.), 21. * u, gold);
                 label(pos(x + 12., 59.), name, 13., text);
             }
             let info = if !self.world {
@@ -382,7 +383,7 @@ impl Overlay {
                     stroke(rim.lerp_to_gamma(accent, 0.42)),
                 );
                 let (at, size, chevron) = if self.expanded { (16., 28., 37.) } else { (11., 22., 24.5) };
-                icon(&ui, Icon::Controller, x(at), size * u, side.angle() + std::f32::consts::FRAC_PI_2, gold);
+                icon(&ui, Icon::Drawer, x(at), size * u, gold);
                 let a = x(chevron);
                 let dx = if self.expanded { -2.7 } else { 2.3 } * u * side;
                 let h = if self.expanded { 6. } else { 4.5 } * u * across;
@@ -406,7 +407,7 @@ impl Overlay {
                             ui.circle_filled(mid + vec2(x, y) * u, 1.3 * u, color("muted"));
                         }
                     }
-                    icon(&ui, Icon::Controller, mid - vec2(91. * u, 0.), 23. * u, 0., gold);
+                    icon(&ui, Icon::Controller, mid - vec2(91. * u, 0.), 23. * u, gold);
                     ui.text(
                         mid - vec2(72. * u, 0.),
                         Align2::LEFT_CENTER,
