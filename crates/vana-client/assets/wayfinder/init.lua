@@ -77,11 +77,13 @@ end
 
 function app.relocate(pin,undo)
   local previous=storage.character.destination
+  local line=state.previous_line or state.view
   forget(previous)
   save(pin)
   storage.character.destination=pin
   finish_route()
   app.open("map",pin,"selected")
+  state.previous_line=line
   if not undo then state.previous=previous end
 end
 
@@ -248,6 +250,7 @@ events.on("frame",function(dt)
       local old=state.view
       view=guide:update(me)
       state.view=view
+      if not guide.search then state.previous_line=nil end
       state.from={x=pos.x,y=pos.y,z=pos.z}
       if moved or not old or old.path~=view.path or old.leg~=view.leg or old.status~=view.status or old.first~=view.first
           or math.floor(old.distance or 0)~=math.floor(view.distance or 0) then

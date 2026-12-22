@@ -100,7 +100,13 @@ assert(ui.route1,"selecting the active pin retains the line")
 -- An active pin moves immediately. Undo restores the original location.
 tap("move")
 tap("map",mx+10,my)
-assert(storage.character.destination.x>13 and ui.route1 and ui.cancelLabel.text=="Undo")
+assert(storage.character.destination.x>13 and ui.cancelLabel.text=="Undo")
+for i=1,15 do
+  if ui.route1 then break end
+  assert(ui.activeRoute1, "the old line stays visible while waiting for the new route")
+  frame()
+end
+assert(ui.route1 and not ui.activeRoute1)
 tap("cancel")
 assert(storage.character.destination.x==13)
 tap("selected")
@@ -335,8 +341,18 @@ nav.step=function() return true,bend end
 me.pos={x=0,y=0,z=0}
 local function reload()
   hud.clear()
-  package.loaded.panel,package.loaded.pointer=nil,nil
+  -- Reload the modules with the mod sandbox's source API, which has no package table.
+  local original_require=require
+  local panel=load(TEST.source("panel.lua"),"@panel.lua")()
+  local pointer
+  require=function(name)
+    if name=="panel" then return panel end
+    if name=="pointer" then return pointer end
+    return original_require(name)
+  end
+  pointer=load(TEST.source("pointer.lua"),"@pointer.lua")()
   load(TEST.source("init.lua"), "@init.lua")()
+  require=original_require
   frame()
 end
 reload()
@@ -423,11 +439,31 @@ local function nudge(dx,dy)
   assert(touch(74,"end",x+dx,y+dy))
   frame()
 end
+local walk=require("walk")
+local search=walk.search
+local plans=0
+walk.search=function(...)
+  local step=search(...)
+  plans=plans+1
+  local wait=3
+  return function()
+    if wait>0 then wait=wait-1 return false end
+    return step()
+  end
+end
 nudge(4,3)
+assert(plans==1 and ui.activeRoute1 and not ui.route1 and ui.hintLine.text:find("Updating route"),
+  "start one new route on release and keep drawing")
+walk.search=search
 local updated=storage.character.destination
 local scale=64/(old.w*2)
 assert(math.abs(updated.x-original.x-4*scale)<0.001 and math.abs(updated.z-original.z+3*scale)<0.001,
   "small drag preserves the grab offset from the tip")
+for i=1,15 do
+  if ui.route1 then break end
+  assert(ui.activeRoute1 and ui.map.span==64)
+  frame()
+end
 assert(ui.map.span==64 and ui.route1 and not ui.start and #storage.character.pins==1,"replan on release in the same view")
 game.floor=function() return nil end
 nudge(10,10)

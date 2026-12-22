@@ -300,7 +300,7 @@ function M.show(me,screen,u,state,app,arrive)
   end
 
   local preview,detail=state.mode=="preview",state.steps
-  local view=state.view
+  local view=state.previous_line or state.view
   local pin=state.pin or active
   local a=W-378
   local left=a+20
@@ -446,7 +446,7 @@ function M.show(me,screen,u,state,app,arrive)
     local tx,ty
     if route then
       -- A proposed pin has no directions yet. Keep the current route subdued behind it.
-      local draft=state.mode=="draft" or state.mode=="move"
+      local draft=state.previous_line or state.mode=="draft" or state.mode=="move"
       local colour=draft and {98,163,185,210} or {70,210,244,255}
       local id=draft and "activeRoute" or "route"
       local ax,ay=project(view.path and me.pos or route[view.first])
@@ -607,6 +607,8 @@ function M.show(me,screen,u,state,app,arrive)
     local hops=require("routes").zones(me.zone,pin.zone,game.zone_lines())
     hint=hops and hops[3] and "Via "..M.name(hops[2]) or "To the zone entrance"
   end
+  if state.previous_line then hint="Updating route…"
+  elseif state.previous and view and view.status then hint=view.status end
   text("hintLine",left+38,286,short(hint,32),17,muted)
   local function small(id,col,row,label,fn,colour) link(id,left+38+col*143,316+row*53,134,label,fn,colour) end
   if state.mode=="remove" then
