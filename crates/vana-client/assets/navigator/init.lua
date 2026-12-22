@@ -31,7 +31,8 @@ function app.open(tab, pin, mode, page)
   local map=state and state.tab=="map" and tab=="map" and state
   state=tab and {tab=tab,pin=pin,mode=mode,page=page or 1}
   if map then state.camera,state.overview=map.camera,map.overview end
-  if nav and nav.visible then nav.visible(state~=nil) end
+  -- A request is not a visible panel. Claim the screen only after a successful draw.
+  if not state and nav and nav.visible then nav.visible(false) end
   screen_key=nil
   hud.clear()
   pointer.clear()
@@ -270,7 +271,7 @@ local function reset()
 end
 events.on("zone_change",reset)
 input.on_touch(panel.touch)
-events.on("frame",function(dt)
+local function frame(dt)
   local me,info=game.player(),game.info()
   local available=me and me.pos and me.zone and not (info.event or info.menu_open or info.chat_open)
   local requested,entry
@@ -288,7 +289,28 @@ events.on("frame",function(dt)
   poll_choice()
   local s=hud.screen()
   local u=math.min(s.width/1024,s.height/540)
-  if u<=0 then return end
+  if u<=0 then
+    if state and nav and nav.visible then
+      nav.visible(false)
+      state.presented,screen_key=nil,nil
+    end
+    return
+  end
+  -- The host reports hit rectangles from the last rendered frame. Don't trap
+  -- input if a mode change or a missing surface prevents the panel appearing.
+  if state and state.presented and not pending then
+    local close=hud.bounds("close")
+    if close and close.w>0 and close.h>0 then
+      state.misses=0
+    else
+      state.misses=(state.misses or 0)+1
+      if state.misses>=3 then
+        app.close()
+        chat.add("Navigator: Could not open the map. Try opening it again.")
+        return
+      end
+    end
+  end
   local pin=storage.character.destination
   local map=(state or pin and pin.map) and game.map()
   if state and state.pin and state.pin.zone==me.zone and state.pin.map and map and map.number~=state.pin.map then
@@ -333,7 +355,11 @@ events.on("frame",function(dt)
   if key~=screen_key then
     hud.clear()
     pointer.clear()
-    panel.show(me,s,u,state,app,arrive)
+    panel.show(me,s,u,state,app,arrive,map or false)
+    if state and not state.presented and nav and nav.visible then
+      state.presented=true
+      nav.visible(true)
+    end
     screen_key=key
   end
   if state then panel.update_location(me) return end
@@ -348,4 +374,14 @@ events.on("frame",function(dt)
   end
   publish(me.zone,pin)
   pointer.show(me,pin,view,panel.name,s,u,storage.character.guidance)
+end
+
+events.on("frame",function(dt)
+  local ok,problem=pcall(frame,dt)
+  if ok then return end
+  if not state then error(problem,0) end
+  -- A broken map or failed UI element must not leave a transparent touch layer.
+  app.close()
+  chat.add("Navigator: Could not open the map. Your route is saved.")
+  print("Navigator panel error: "..tostring(problem))
 end)

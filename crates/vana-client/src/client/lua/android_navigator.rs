@@ -21,6 +21,19 @@ const FILES: &[(&str, &[u8])] = &[
     ("lucide-license.txt", include_bytes!("../../../assets/navigator/lucide-license.txt")),
 ];
 
+/// A panel request alone can't suppress the pad. Require a rendered, reachable
+/// exit from this mod, even while the surface is resizing.
+pub(super) fn can_take_input(rects: &[(String, String, [f32; 4])], window: [f32; 2]) -> bool {
+    rects.iter().any(|(owner, id, [x, y, w, h])| {
+        owner == ID
+            && id == "close"
+            && *w > 0.
+            && *h > 0.
+            && (0.0..window[0]).contains(&(x + w * 0.5))
+            && (0.0..window[1]).contains(&(y + h * 0.5))
+    })
+}
+
 /// Use Vana's scoped switch. A missing job must never change the account-wide default.
 pub(super) fn switch(mods: &mut [ModRef], character: &str, job: Option<&str>, on: bool) -> bool {
     mods.iter_mut().find(|m| m.name == ID).is_some_and(|m| m.switch(Some(character), job, on))
@@ -172,6 +185,17 @@ fn install(mods: &Path, data: &Path, cfg: &mut Config, files: &[(&str, &[u8])]) 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn navigator_needs_a_reachable_close_button_to_take_input() {
+        let win = [1280., 600.];
+        let target = |owner: &str, id: &str, x: f32| (owner.to_owned(), id.to_owned(), [x, 24., 40., 40.]);
+        assert!(!can_take_input(&[], win));
+        assert!(!can_take_input(&[target(ID, "shade", 0.), target("other", "close", 20.)], win));
+        assert!(!can_take_input(&[target(ID, "close", 1290.)], win));
+        assert!(!can_take_input(&[target(ID, "close", 1200.)], [0., 0.]));
+        assert!(can_take_input(&[target(ID, "close", 1200.)], win));
+    }
 
     #[test]
     fn upgrade_preserves_scoped_switch_pins_and_revocations() -> Result<()> {

@@ -1037,7 +1037,7 @@ fn game_drawn(e: &Elem) -> bool {
 /// The Android map takes the whole screen. Keep its hit rectangles in the foreground pass.
 pub(in crate::client) fn modal(_w: &World) -> Option<&'static str> {
     #[cfg(target_os = "android")]
-    if super::mobile_picker::open(_w) {
+    if super::mobile_picker::presenting(_w) {
         return Some("navigator");
     }
     None
@@ -1065,7 +1065,11 @@ pub(super) fn draw(gu: &mut super::super::game_ui::GameUi, w: &World, top: bool)
     {
         let Some((px, py)) = place(&e, &panels, win) else { continue };
         // Its HUD window's opacity, over everything it draws.
-        let o = host.window_opacity(&w.window_opacity, &format!("hud:{mod_id}:{}", e.window));
+        let o = if panel == Some(mod_id.as_str()) {
+            1.
+        } else {
+            host.window_opacity(&w.window_opacity, &format!("hud:{mod_id}:{}", e.window))
+        };
         gu.opacity((o < 1.0).then_some(o));
         let (x, y) = (px * k.0, py * k.1);
         let r = match &e.kind {

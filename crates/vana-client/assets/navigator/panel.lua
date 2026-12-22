@@ -343,7 +343,7 @@ local function clip(x,y,dx,dy,w,h)
   end
 end
 
-function M.show(me,screen,u,state,app,arrive)
+function M.show(me,screen,u,state,app,arrive,map)
   M.reset(state and state.tab=="map" and (pinch or held and held.item.id=="map" and held.moved))
   local box,text,tri,line,button=kit(screen,u)
   local W,H=screen.width/u,screen.height/u
@@ -461,7 +461,7 @@ function M.show(me,screen,u,state,app,arrive)
     return
   end
 
-  local map=game.map()
+  if map==nil then map=game.map() end
   local valid=map and map.owned and map.kind=="map" and map.zone==me.zone and map.px_per_unit>0
   local function dot(id,x,y,r,c,outline,layer)
     box(id,x-r,y-r,r*2,r*2,c,layer or 10,r,outline)
@@ -570,8 +570,15 @@ function M.show(me,screen,u,state,app,arrive)
     end
     if local_pin then tx,ty=project(pin) end
     -- Update only the marker while turning in place. Rebuilding the panel cancels map gestures.
-    local last_x,last_y,last_heading
+    local last_x,last_y,last_heading,loading
     location=function(player)
+      -- Map textures are decoded asynchronously. Keep the controls usable in the meantime.
+      local waiting=not hud.bounds("map")
+      if waiting~=loading then
+        if waiting then text("loadingMap",a/2,H/2-60,"Loading map…",19,pale,true,"center")
+        elseif loading then hud.remove("loadingMap") end
+        loading=waiting
+      end
       local px,py=project(player.pos)
       local angle=player.heading
       if px==last_x and py==last_y and angle==last_heading then return end

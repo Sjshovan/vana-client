@@ -30,7 +30,8 @@ static NEXT: AtomicI64 = AtomicI64::new(1);
 struct Panel {
     visible: bool,
     available: bool,
-    requested: bool,
+    requested: Option<std::time::Instant>,
+    opening: Option<std::time::Instant>,
     entry: Option<String>,
     directory: Option<Arc<OnceLock<Directory>>>,
     request: Option<i64>,
@@ -62,6 +63,15 @@ pub(in crate::client) fn panel(w: &World) -> Option<&Lua> {
 }
 
 pub(in crate::client) fn open(w: &World) -> bool {
+    if w.ui_hidden || super::super::event::cinema(w) || !presenting(w) {
+        return false;
+    }
+    let frame = w.lua.info.borrow();
+    super::android_navigator::can_take_input(&frame.hud_rects, frame.window)
+}
+
+// The first draw must go to the foreground before the host has its hit rectangles.
+pub(super) fn presenting(w: &World) -> bool {
     panel(w).is_some_and(|lua| lua.app_data_ref::<Panel>().is_some_and(|p| p.visible))
 }
 
@@ -80,7 +90,9 @@ pub(in crate::client) fn tools(
     let (name, job) = super::super::uiconf::at(w);
     let job = job.as_deref();
     let state = mods.iter().find(|m| m.name == "navigator").and_then(|m| m.active(Some(&name), job));
-    let ready = panel(w).is_some_and(|lua| lua.app_data_ref::<Panel>().is_some_and(|p| p.available));
+    let ready = !w.ui_hidden
+        && !super::super::event::cinema(w)
+        && panel(w).is_some_and(|lua| lua.app_data_ref::<Panel>().is_some_and(|p| p.available));
     pad.navigator(state, ready);
     match request? {
         ToolRequest::OpenNavigator => {
@@ -88,7 +100,8 @@ pub(in crate::client) fn tools(
                 && ready
                 && let Some(mut p) = panel(w)?.app_data_mut::<Panel>()
             {
-                p.requested = true;
+                log::info!("Navigator drawer requested map");
+                p.requested = Some(std::time::Instant::now());
             }
             None
         }
@@ -153,13 +166,20 @@ pub(super) fn install(lua: &Lua, nav: &Table) -> mlua::Result<()> {
             let Some(mut p) = lua.app_data_mut::<Panel>() else { return Ok((false, None)) };
             p.available = available;
             let entry = p.entry.take().filter(|_| available);
-            Ok(((std::mem::take(&mut p.requested) || entry.is_some()) && available, entry))
+            if let Some(start) = p.requested.take().filter(|_| available) {
+                p.opening = Some(start);
+                return Ok((true, entry));
+            }
+            Ok((entry.is_some(), entry))
         })?,
     )?;
     nav.set(
         "visible",
         lua.create_function(|lua, visible: bool| {
             if let Some(mut p) = lua.app_data_mut::<Panel>() {
+                if let Some(start) = p.opening.take() {
+                    log::info!("Navigator panel prepared={visible} after {} ms", start.elapsed().as_millis());
+                }
                 p.visible = visible;
             }
             Ok(())

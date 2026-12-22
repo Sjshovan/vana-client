@@ -55,14 +55,18 @@ pub(super) fn draw(
         let at = pos2(pt(px), pt(py));
         // Its HUD window's opacity and the UI mode's (/uimodes), over everything it draws.
         let key = format!("hud:{mod_id}:{}", e.window);
+        // A full-screen interactive map must remain reachable even when passive HUDs fade out.
+        let modal = panel == Some(mod_id.as_str());
         let fade = vis.get(&key).copied().unwrap_or(1.0);
-        if fade <= 0.01 {
+        if !modal && fade <= 0.01 {
             continue;
         }
         // Over every window (a drag's ghost): the tooltips' layer, and no hit rect, so the pointer reaches what is under.
-        let above = e.top || panel == Some(mod_id.as_str());
+        let above = e.top || modal;
         let mut painter = if above { top.clone() } else { painter.clone() };
-        painter.multiply_opacity(host.window_opacity(&w.window_opacity, &key) * fade);
+        if !modal {
+            painter.multiply_opacity(host.window_opacity(&w.window_opacity, &key) * fade);
+        }
         let Some(r) = element(m, ctx, gu, w, &painter, &e, at, ppp) else { continue };
         groups.entry(key).and_modify(|g| *g = g.union(r)).or_insert(r);
         if e.top {

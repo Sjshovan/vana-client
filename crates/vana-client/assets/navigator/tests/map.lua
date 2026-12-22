@@ -652,3 +652,65 @@ assert(ui.arrived and ui.otherSteps and storage.character.destination==target,"c
 nav.choice=function() return -1,"" end
 tap("otherSteps")
 assert(focus==target.entry and storage.character.destination==target)
+
+-- Opening a drawer tool must not claim the controller before a usable view exists.
+do
+  storage.character={pins={{zone=100,x=0,z=0,label="Camp"}}}
+  local request,modal,early=false,false,false
+  nav={
+    drawer=function(available)
+      local open=request
+      request=false
+      return available and open
+    end,
+    visible=function(on)
+      if on and (not ui.close or not ui.shade) then early=true end
+      modal=on
+    end,
+    picker=function() error("drawer Open must not load search") end
+  }
+  me.zone,map.zone=100,100
+  me.pos={x=0,y=0,z=0}
+  game.info=function() return {} end
+  game.map=function() return map end
+  reload()
+  request=true
+  frame()
+  assert(not early,"drawer hid the controls before drawing the map and its Close control")
+  assert(modal and ui.close and ui.find and ui.pins,"a normal drawer open must be ready in one frame")
+  tap("close")
+  assert(not modal and not ui.shade)
+  local oldWidth=screen.width
+  screen.width=0
+  request=true
+  frame()
+  assert(not modal,"never hide the controls during a zero-size surface transition")
+  screen.width=oldWidth
+  frame()
+  assert(modal and ui.close)
+  tap("close")
+  local original=game.map
+  game.map=function() error("map is unavailable") end
+  request=true
+  frame()
+  assert(not modal and not ui.shade and warning and warning:find("open"),"a failed open must give control back")
+  game.map=original
+  request=true
+  frame()
+  assert(modal and ui.find,"open again after failure")
+  local bounds=hud.bounds
+  hud.bounds=function(id) if id~="map" then return bounds(id) end end
+  frame()
+  assert(modal and ui.close and ui.loadingMap,"the panel should stay usable while the texture loads")
+  hud.bounds=bounds
+  frame()
+  assert(not ui.loadingMap and modal)
+  hud.bounds=function() return nil end
+  for i=1,10 do frame() end
+  assert(not modal and not ui.shade,"release a panel that never received a Close hit target")
+  hud.bounds=bounds
+  request=true
+  frame()
+  assert(modal and ui.close and ui.find)
+  tap("close")
+end
