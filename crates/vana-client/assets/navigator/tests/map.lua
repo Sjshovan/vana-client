@@ -779,3 +779,40 @@ do
   tap("pins")
   assert(ui.row3 and not ui.row4)
 end
+
+-- A chart is for the voyage, not a world projection of the deck. Crew and
+-- passengers remain selectable even when the chart hasn't loaded.
+do
+  local voyage={zone=245,label="Lower Jeuno",travel="ship",landing=246}
+  storage.character={destination=voyage}
+  me.zone,me.pos=225,{x=0,y=0,z=0}
+  local chart={zone=225,number=0,kind="no_map_needed",owned=false,origin={x=-100,y=-120},px_per_unit=2}
+  local sailor={id=5,name="Crew",kind="npc",pos={x=8,y=0,z=2},targetable=true,distance=8}
+  local passenger={id=6,name="Passenger",kind="player",pos={x=12,y=0,z=0},targetable=true,distance=12}
+  game.map=function() return chart end
+  game.entities=function() return {passenger,sailor,{me=true,name="Self",kind="player"},
+    {name="Hidden",hidden=true,kind="npc",targetable=true,pos=sailor.pos}} end
+  game.entity=function(id) return id==5 and sailor or id==6 and passenger or nil end
+  nav=nil
+  reload()
+  tap("gps")
+  assert(ui.chart and ui.chart.me==false and ui.chart.span==512 and not ui.map and ui.close)
+  assert(ui.near1Label.text=="Crew" and ui.near2Label.text=="Passenger" and not ui.near3)
+  tap("near1")
+  for i=1,8 do frame() end
+  assert(ui.goal.text=="Crew" and storage.character.destination==voyage)
+  tap("end")
+  chart=nil
+  tap("gps")
+  assert(ui.near2 and ui.close and not ui.chart,"no map must not block onboard guidance")
+  tap("near2")
+  for i=1,8 do frame() end
+  assert(ui.goal.text=="Passenger" and storage.character.destination==voyage)
+  passenger=nil
+  for i=1,10 do frame() end
+  assert(ui.goal.text=="Lower Jeuno" and storage.character.destination==voyage)
+  me.zone=246
+  handlers.zone_change()
+  frame()
+  assert(storage.character.destination==voyage and voyage.onFoot)
+end

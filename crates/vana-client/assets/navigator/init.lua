@@ -3,6 +3,17 @@ local panel = require("panel")
 local pointer = require("pointer")
 local walk = require("walk")
 local state, guide, view, screen_key, pending
+local transit=require("transit")
+local deck,refresh
+
+local function map_here(me)
+  if transit.aboard(me.zone) then
+    local ok,map=pcall(game.map)
+    if ok then return map end
+    return nil
+  end
+  return game.map()
+end
 local elapsed, near, dismissed = 0,false,false
 local sampled,suspended
 -- nil follows an active destination, false means the player chose Back.
@@ -75,7 +86,29 @@ local function save(pin)
   table.insert(s.pins,1,pin)
 end
 
+-- A temporary deck target never replaces the saved, cross-zone trip.
+function app.active()
+  return deck or storage.character.destination
+end
+
+function app.locate(entity)
+  local me=game.player()
+  if not me or not transit.aboard(me.zone) then return end
+  local p=entity.pos
+  deck={zone=me.zone,x=p.x,y=p.y,z=p.z,label=entity.name,entity=entity.id}
+  refresh=0
+  finish_route()
+  app.open(nil)
+end
+
 function app.go(pin)
+  if deck and not pin then
+    deck=nil
+    finish_route()
+    app.open(nil)
+    return
+  end
+  deck=nil
   directions=nil
   storage.character.destination=pin
   finish_route()
@@ -122,6 +155,7 @@ function app.close()
 end
 
 function app.reopen(route)
+  if deck then app.open("map") return end
   local active=storage.character.destination
   local saved=directions
   if saved and (not active or same(saved.pin,active)) then
@@ -215,7 +249,7 @@ function app.bookmark(pin)
   local me=game.player()
   if not me or not me.pos then return end
   if not pin then
-    local map=game.map()
+    local map=map_here(me)
     pin={zone=me.zone,x=me.pos.x,y=me.pos.y,z=me.pos.z,
          map=map and map.zone==me.zone and map.number or nil,label=panel.name(me.zone)}
   end
@@ -304,6 +338,7 @@ commands.register("gps",function(cmd,...)
 end)
 
 local function reset()
+  deck=nil
   if state and state.mode=="preview" then app.close() end
   if directions then
     directions.cached,directions.camera,directions.page=nil,nil,1
@@ -354,8 +389,24 @@ local function frame(dt)
       end
     end
   end
-  local pin=storage.character.destination
-  local map=(state or pin and pin.map) and game.map()
+  if deck then
+    refresh=refresh-dt
+    if refresh<=0 then
+      refresh=0.75
+      local e=game.entity(deck.entity)
+      if not e or e.hidden or not e.targetable or not e.pos or e.name~=deck.label or me.zone~=deck.zone then
+        deck=nil
+        finish_route()
+        screen_key=nil
+      elseif walk.distance(e.pos,deck)>2 or math.abs(e.pos.y-deck.y)>1.5 then
+        deck.x,deck.y,deck.z=e.pos.x,e.pos.y,e.pos.z
+        finish_route()
+        screen_key=nil
+      end
+    end
+  end
+  local pin=app.active()
+  local map=(state or pin and pin.map) and map_here(me)
   if state and state.pin and state.pin.zone==me.zone and state.pin.map and map and map.number~=state.pin.map then
     app.open("map")
     state.camera=nil
@@ -388,13 +439,17 @@ local function frame(dt)
       end
     end
   end
-  local close=pin and pin.x and pin.zone==me.zone and (not pin.map or map and map.number==pin.map)
+  local close=pin and not deck and pin.x and pin.zone==me.zone and (not pin.map or map and map.number==pin.map)
     and walk.distance(me.pos,pin)<=4 and (not pin.y or math.abs(me.pos.y-pin.y)<1.5)
   if close and not near then near=walk.reaches(me.pos,pin) end
   if not close then near,dismissed=false,false end
   local arrive=near and not dismissed
   local key=table.concat({s.width,s.height,s.ui_scale,s.text_em or 0,me.zone,map and map.number or 0,
                          map and map.kind or "-",tostring(arrive)},":")
+  if state and transit.aboard(me.zone) and state.tab=="map" and not panel.touching() then
+    state.deck_age=(state.deck_age or 0)+dt
+    if state.deck_age>=2 then state.deck_age,screen_key=0,nil end
+  end
   if key~=screen_key then
     hud.clear()
     pointer.clear()

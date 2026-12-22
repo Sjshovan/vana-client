@@ -359,7 +359,7 @@ function M.show(me,screen,u,state,app,arrive,map)
   M.reset(state and state.tab=="map" and (pinch or held and held.item.id=="map" and held.moved))
   local box,text,tri,line,button=kit(screen,u)
   local W,H=screen.width/u,screen.height/u
-  local active=storage.character.destination
+  local active=app.active and app.active() or storage.character.destination
   if not state then
     if not (nav and nav.drawer) then
       local x,y=W-85,22
@@ -649,7 +649,45 @@ function M.show(me,screen,u,state,app,arrive,map)
     box("tip",18,H-55,260,40,ink,12,12,edge)
     text("mapHint",32,H-46,hint,17,pale)
   else
-    text("hint",a/2,H/2-13,"No owned map for this area",20,muted,false,"center")
+    if require("transit").aboard(me.zone) then
+      local chart=map and map.kind=="no_map_needed" and map.zone==me.zone and map.origin
+         and (map.px_per_unit or 0)>0
+      local x=chart and a-249 or (a-330)/2
+      local w=chart and 226 or 330
+      if chart then
+        local side=math.min(a-276,H-48)
+        local k=map.px_per_unit
+        hud.map("chart",{x=(a-258-side)/2*u,y=(H-side)/2*u,w=side*u,h=side*u,
+          centre={x=(map.origin.x+256)/k,z=-(map.origin.y+256)/k},span=512,me=false,alpha=1,layer=5})
+      end
+      text("deck",x,28,"On board",22,pale,true)
+      text("aboard",x,61,"Players and NPCs",16,teal)
+      local list={}
+      for _,e in ipairs(game.entities({kinds={"player","npc"}}) or {}) do
+        if (e.kind=="player" or e.kind=="npc") and e.id and e.pos and e.targetable and not e.me
+            and not e.hidden and e.name and e.name~="" then list[#list+1]=e end
+      end
+      table.sort(list,function(a,b)
+        if a.distance==b.distance then return a.id<b.id end
+        return a.distance<b.distance
+      end)
+      local page=math.max(1,math.min(state.deck_page or 1,math.ceil(#list/6)))
+      for i=1,6 do
+        local e=list[6*(page-1)+i]
+        if not e then break end
+        local y=102+(i-1)*61
+        local id="near"..i
+        button(id,x,y,w-67,48,short(e.name,14),function() app.locate(e) end,blue,pale,edge)
+        text(id.."Kind",x+w-56,y+3,e.kind=="npc" and "NPC" or "Player",15,teal)
+        text(id.."Dist",x+w-56,y+24,math.ceil(e.distance).." y",15,muted)
+      end
+      if #list==0 then text("deckEmpty",x,115,"No one in range",17,muted) end
+      local function change(n) state.deck_page,state.deck_age=n,2 end
+      if page>1 then button("deckPrev",x,H-61,98,44,"Prev",function()change(page-1)end) end
+      if page*6<#list then button("deckNext",x+w-98,H-61,98,44,"Next",function()change(page+1)end) end
+    else
+      text("hint",a/2,H/2-13,"No owned map for this area",20,muted,false,"center")
+    end
   end
 
   local function primary(id,label,fn,start,is_active)
