@@ -55,9 +55,21 @@ features as I go.
 
 ## Getting started on Android
 
-This fork currently provides source code. To try these changes, [build the ARM64 APK](android/README.md#building)
-and install it on a Vulkan-capable Android device. Then follow the [Android setup guide](docs/installing-android.md#2-grant-all-files-access)
-to grant storage access and select your own FINAL FANTASY XI game files.
+Download **`vana-client-android-aarch64.apk`** from [this fork’s GitHub releases](https://github.com/Sjshovan/vana-client/releases)
+or [build the ARM64 APK](android/README.md#building). You’ll need a Vulkan-capable Android device and
+your own FINAL FANTASY XI game files. The APK contains no game data.
+
+Follow the [Android setup guide](docs/installing-android.md#2-grant-all-files-access) to grant storage access.
+If you already have the files, choose **Existing install** and select the folder that contains
+`FINAL FANTASY XI`. You can also use this option if the built-in installer fails to unpack the archives.
+
+## Acknowledgements
+
+- **[Lenonk](https://github.com/lenonk)** created the original [Vana Client](https://github.com/lenonk/vana-client).
+- **[Arusiasotto](https://github.com/arusiasotto)** brought Vana Client to Android and developed the
+  [Android port](https://github.com/arusiasotto/vana-client) this fork builds on.
+- **[Sjshovan](https://github.com/Sjshovan)** maintains this fork, including the PS2-style controller overlay,
+  speech-to-text, command compatibility fixes and Wayfinder GPS.
 
 ## About the original client
 
