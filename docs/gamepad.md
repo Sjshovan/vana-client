@@ -61,8 +61,13 @@ The active game's command table and Auto-Translate dictionary supply the matches
 Vana keeps the words and asks the usual completion list for suggestions. Saying “wave” alone types ordinary
 text. Other fields always receive plain text.
 
-Android's installed speech service handles the recording and may process audio online. Vana receives the
-transcript. Cancel recognition to keep your draft unchanged.
+At the beginning of a draft, Vana can recognise some misheard English cues. For example, “link shelt
+ready?” can become `/linkshell ready?`. If Android offers several readings of an explicit emote,
+Vana can use a single matching game emote when the first reading fails. Conflicting matches leave
+the words in the draft. Review the channel and text before pressing Enter.
+
+Android's speech service handles the recording and may process audio online. Vana checks the returned
+words locally. Cancel recognition to keep your draft unchanged.
 
 
 ## Controller assignments
