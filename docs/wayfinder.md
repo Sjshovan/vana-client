@@ -6,8 +6,8 @@ It never moves the player or sends game commands. Check your server's addon rule
 
 ## Android
 
-This APK includes Wayfinder. On first launch it installs the mod and turns it on. Tap **GPS** in the field.
-Use **Settings → Mods → Wayfinder** to turn it off or on. The only permission it receives on first install is
+Wayfinder is included and off by default. To use it, turn it on in **Settings → Mods → Wayfinder**
+and tap **GPS** in the field. The only permission it receives on first install is
 `input.capture`, which lets it claim touches starting on its own controls. The mod does not need network access.
 
 APK updates refresh an unchanged bundled copy and keep your preferences and saved pins. A manual installation
