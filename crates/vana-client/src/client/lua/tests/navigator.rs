@@ -1,3 +1,5 @@
+mod audit;
+
 use super::repo_mod_vm;
 use crate::client::ground::Ground;
 use crate::dat::zone;
@@ -63,6 +65,23 @@ fn zone_links_match_the_clients_walking_exits() {
     assert_eq!(rows, want);
 }
 
+#[test]
+#[ignore = "requires a local FFXI installation"]
+fn port_jeuno_direct_exits() {
+    for start in [[52.5, -1.58, 0.], [0., 0., 0.], [-13., 8., -36.]] {
+        eprintln!("Lower Jeuno from {start:?}");
+        check_crossing_at(246, 245, "z6u2", start);
+    }
+    check_crossing_at(246, 126, "z6u4", [-13., 8., -36.]);
+}
+
+#[test]
+#[ignore = "requires a local FFXI installation"]
+fn qufim_to_lower_delkfutts_from_port_jeuno() {
+    // Zone-in point from Port Jeuno, on the tunnel floor below the island.
+    check_crossing_at(126, 184, "z3i4", [139.997, 8.903, -476.956]);
+}
+
 /// An offline crossing with the player's own collision files. No game session or movement input.
 #[test]
 #[ignore = "requires a local FFXI installation"]
@@ -107,11 +126,133 @@ fn destinations_in_installed_region_groups() {
     }
 }
 
-fn check_crossing(from: u16, to: u16, token: &str, origin: Option<[f32; 2]>) {
+/// Both city entrances must reach the public side of the Windurst airship gate
+/// using the installed collision mesh. The destination is beyond Port Jeuno.
+#[test]
+#[ignore = "requires a local FFXI installation"]
+fn port_windurst_airship_to_rolanberry() -> mlua::Result<()> {
+    check_airship_stops(
+        240,
+        &[
+            ([219.815, -10.453, 176.514], [203.7, -6.2, 128.3], "Enter departures"),
+            ([-117.255, -9.874, 208.127], [203.7, -6.2, 128.3], "Enter departures"),
+            ([206.7, -5.6, 125.2], [220.671, -5.898, 114.196], "Get ticket"),
+            ([222.1, -6.2, 110.], [229.2, -2.5, 74.9], "Board Airship"),
+        ],
+    )?;
+    check_airship_stops(
+        240,
+        &[
+            ([229.228, -2.523, 74.884], [211.45, -6.25, 97.86], "Enter arrivals"),
+            ([208., -6.25, 101.], [196.25, -6.25, 113.1], "Exit arrivals"),
+        ],
+    )?;
+    check_airship_stops(
+        246,
+        &[
+            ([16., 12., -117.], [-13., 8., -60.], "Enter arrivals"),
+            ([-13., 8., -56.], [-13., 8., -40.], "Exit arrivals"),
+        ],
+    )
+}
+
+fn check_airship_stops(zone_id: u16, legs: &[([f32; 3], [f32; 3], &str)]) -> mlua::Result<()> {
     let dir = crate::config::Config::load().ffxi_dir();
     let index = crate::dat::DatIndex::open(&dir).unwrap();
     let keys = zone::Keys::from_ffximain(&std::fs::read(crate::dat::ffximain(&dir)).unwrap()).unwrap();
-    let scene = zone::load_scene(&keys, &index.read(zone::file_id(from.into())).unwrap()).unwrap();
+    let scene = zone::load_scene(&keys, &index.read(zone::file_id(zone_id.into())).unwrap()).unwrap();
+    let ground = Ground::build(&scene);
+    let vm = repo_mod_vm(&Path::new(env!("CARGO_MANIFEST_DIR")).join("assets/navigator"));
+    let lua = &vm.lua;
+    let game = lua.globals().get::<Table>("game")?;
+    let nav = lua.globals().get::<Table>("nav")?;
+    let point = |t: Table| -> mlua::Result<Vec3> { Ok(Vec3::new(t.get("x")?, t.get("y")?, t.get("z")?)) };
+    lua.scope(|scope| {
+        let mut planner = super::super::navigation::Planner::default();
+        let terrain = &ground;
+        nav.set(
+            "step",
+            scope.create_function_mut(move |lua, (a, b): (Option<Table>, Option<Table>)| {
+                let result = planner.step(lua, terrain, a, b, false)?;
+                if !result.0 {
+                    std::thread::sleep(std::time::Duration::from_millis(1));
+                }
+                Ok(result)
+            })?,
+        )?;
+        game.set("floor", scope.create_function(|_, (x, z, y): (f32, f32, f32)| Ok(ground.settle(x, z, y)))?)?;
+        nav.set(
+            "reaches",
+            scope.create_function(|_, (a, b): (Table, Table)| {
+                use vana_navigation::Terrain;
+                Ok(ground.traverse(point(a)?, point(b)?).is_some())
+            })?,
+        )?;
+        game.set(
+            "raycast",
+            scope.create_function(|_, (a, b): (Table, Table)| Ok(ground.raycast(point(a)?, point(b)?)))?,
+        )?;
+        lua.globals().set("port", zone_id)?;
+        for &([x, y, z], target, action) in legs {
+            let mut p = Vec3::new(x, ground.settle(x, z, y).unwrap(), z);
+            eprintln!("Approach {action} from {p:?}");
+            lua.globals().set("action", action)?;
+            lua.globals().set("pos", lua.create_table_from([("x", x), ("y", p.y), ("z", z)])?)?;
+            let path = lua
+                .load(
+                    r#"
+                game.key_items=function() return {8} end
+                game.zone_lines=function()
+                    if port==246 then return {{name="z6u2",centre={x=0,y=0,z=0},size={y=5},corners={}}} end
+                    return {{name="z6o0"},{name="z6o2"},{name="z6o4"}}
+                end
+                local me={zone=port,pos=pos}
+                local outbound=port==240 and action~="Enter arrivals" and action~="Exit arrivals"
+                local pin=port==240 and not outbound and {zone=184} or {zone=110,travel="ship",landing=246}
+                local g=require("guide").new(pin)
+                for i=1,30000 do
+                    local v=g:update(me)
+                    if not g.search then
+                        assert(g.path,v.status or "no gate path")
+                        if outbound then assert(v.zones[2]==246 and v.zones.rides[1].label=="Airship") end
+                        assert(v.point and v.trail,"missing turn guidance")
+                        me.pos=g.path[#g.path]
+                        local arrived=g:update(me)
+                        assert(arrived.status==action,arrived.status or "no stop prompt")
+                        return g.path
+                    end
+                end
+                error("airship search did not finish")
+            "#,
+                )
+                .eval::<Table>()?;
+            for i in 1..=path.raw_len() {
+                let b = point(path.get(i)?)?;
+                assert!(ground.walk(p, b, 1.2).distance(b) < 0.2, "blocked approach {p:?} to {b:?}");
+                p = b;
+            }
+            eprintln!("Approach ends at {p:?}, toward {target:?}");
+            assert!(p.distance(Vec3::from_array(target)) < 4., "wrong side of gate");
+        }
+        Ok(())
+    })
+}
+
+fn check_crossing(from: u16, to: u16, token: &str, origin: Option<[f32; 2]>) {
+    verify_crossing(from, to, token, origin, None);
+}
+
+fn check_crossing_at(from: u16, to: u16, token: &str, [x, y, z]: [f32; 3]) {
+    verify_crossing(from, to, token, Some([x, z]), Some(y));
+}
+
+fn verify_crossing(from: u16, to: u16, token: &str, origin: Option<[f32; 2]>, height: Option<f32>) {
+    let dir = crate::config::Config::load().ffxi_dir();
+    let index = crate::dat::DatIndex::open(&dir).unwrap();
+    let keys = zone::Keys::from_ffximain(&std::fs::read(crate::dat::ffximain(&dir)).unwrap()).unwrap();
+    let scene =
+        zone::load_scene(&keys, &index.read(zone::file_id(crate::client::preload::map_of(from).into())).unwrap())
+            .unwrap();
     let ground = Ground::build(&scene);
     let exit = scene.regions.iter().find(|r| r.name.starts_with(token)).unwrap();
     let vm = repo_mod_vm(&Path::new(env!("CARGO_MANIFEST_DIR")).join("assets/navigator"));
@@ -121,7 +262,7 @@ fn check_crossing(from: u16, to: u16, token: &str, origin: Option<[f32; 2]>) {
     let [w, h, d] = exit.scale.map(f32::abs);
     // For the second leg start on the East Sarutabaruta side of the Tahrongi crossing.
     let [sx, sy, sz] = match origin {
-        Some([x, z]) => [x, y, z],
+        Some([x, z]) => [x, height.unwrap_or(y), z],
         None if from == 116 => {
             let entry = scene.regions.iter().find(|r| r.name.starts_with("z386")).unwrap();
             let [px, py, pz] = entry.pos;
