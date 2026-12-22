@@ -215,6 +215,18 @@ fn dock_is_flush_and_distinct_from_the_controller_in_the_neon_header() {
         pad.touch(14, Up, to);
         let expected = if to[0] == 400. { egui::vec2(1., 0.5) } else { egui::vec2(0.5, 1.) };
         assert_eq!(visible_grid(&pad), expected, "two squares at {to:?}");
+        // Both ends of the neon gradient must be visible even when the tab is half tucked.
+        let cyan = Color32::from_rgb(54, 226, 255);
+        let violet = Color32::from_rgb(179, 77, 255);
+        assert!(
+            render(&pad).iter().any(|item| {
+                let Shape::Mesh(m) = &item.shape else { return false };
+                let visible = |color| m.vertices.iter().any(|v| v.color == color && item.clip_rect.contains(v.pos));
+                let bounds = m.calc_bounds().intersect(item.clip_rect);
+                bounds.contains(egui::pos2(to[0], to[1])) && visible(cyan) && visible(violet)
+            }),
+            "missing neon rim at {to:?}"
+        );
         tap(&mut pad, to[0], to[1]);
         assert!(pad.drawer_open());
         assert_eq!(visible_grid(&pad), egui::vec2(1., 1.));

@@ -15,17 +15,25 @@ use egui::{FontFamily, Mesh, Painter, TextureHandle};
 
 /// Preserve the rounded silhouette while interpolating from the top rim to the base.
 fn surface(p: &Painter, r: Rect, radius: f32, top: C, bottom: C, border: Stroke) {
-    let mut mesh = Mesh::default();
     let radius = radius.min(r.width().min(r.height()) * 0.5);
+    rounded_gradient(p, r, radius, top, bottom, false);
+    if border.width > 0. {
+        p.rect_stroke(r, radius, border, StrokeKind::Inside);
+    }
+}
+
+fn rounded_gradient(p: &Painter, r: Rect, radius: f32, start: C, end: C, horizontal: bool) {
+    let mut mesh = Mesh::default();
     let inner = r.shrink(radius);
-    mesh.colored_vertex(r.center(), top.lerp_to_gamma(bottom, 0.5));
+    mesh.colored_vertex(r.center(), start.lerp_to_gamma(end, 0.5));
     for (corner, centre) in
         [inner.left_top(), inner.right_top(), inner.right_bottom(), inner.left_bottom()].into_iter().enumerate()
     {
         for i in 0..=6 {
             let angle = std::f32::consts::FRAC_PI_2 * (2.0 + corner as f32 + i as f32 / 6.);
             let point = centre + Vec2::angled(angle) * radius;
-            let c = top.lerp_to_gamma(bottom, ((point.y - r.top()) / r.height()).clamp(0., 1.));
+            let t = if horizontal { (point.x - r.left()) / r.width() } else { (point.y - r.top()) / r.height() };
+            let c = start.lerp_to_gamma(end, t.clamp(0., 1.));
             mesh.colored_vertex(point, c);
         }
     }
@@ -34,9 +42,6 @@ fn surface(p: &Painter, r: Rect, radius: f32, top: C, bottom: C, border: Stroke)
         mesh.add_triangle(0, i, i % n + 1);
     }
     p.add(Shape::mesh(mesh));
-    if border.width > 0. {
-        p.rect_stroke(r, radius, border, StrokeKind::Inside);
-    }
 }
 
 fn glow(p: &Painter, r: Rect, radius: f32, blur: f32, colour: C) {
@@ -507,13 +512,17 @@ impl Overlay {
                 let tab =
                     Rect::from_center_size(x((width - 11.) * 0.5), (side * (width + 11.) + across * along).abs() * u);
                 glow(&ui, tab, 10. * u, 10. * u, C::from_black_alpha(118));
+                // Follow the screen edge so both colours survive clipping on every dock.
+                let rim_width = 1.6 * u;
+                glow(&ui, tab, 10. * u, 7. * u, color("glow").gamma_multiply(0.32));
+                rounded_gradient(&ui, tab, 10. * u, accent, color("accent2"), side.x == 0.);
                 surface(
                     &ui,
-                    tab,
-                    10. * u,
+                    tab.shrink(rim_width),
+                    10. * u - rim_width,
                     color("panel_top"),
                     color("panel_bottom"),
-                    stroke(rim.lerp_to_gamma(accent, 0.42)),
+                    Stroke::NONE,
                 );
                 icon(&ui, Icon::Drawer, x(at), size * u, gold);
                 let a = x(chevron);
