@@ -15,6 +15,12 @@ play on a phone without a controller or keyboard.
   </a>
 </p>
 
+![PS2-style touch controls and the Classic menu in East Sarutabaruta on a Galaxy S24 Ultra](docs/screenshots/android/touch-controller.png)
+
+| Speech-to-text | Wayfinder GPS · Experimental, off by default |
+|---|---|
+| [![In-game keyboard with the Speak button above the keys](docs/screenshots/android/speech-keyboard.png)](docs/screenshots/android/speech-keyboard.png) | [![Route to Tahrongi Canyon with a turquoise trail, direction arrow and 470 yalms remaining](docs/screenshots/android/wayfinder-route.png)](docs/screenshots/android/wayfinder-route.png) |
+
 ## What this fork adds
 
 - **[PS2-style touch controls](docs/gamepad.md#android-touch-controller)** include two analogue sticks, a D-pad,
