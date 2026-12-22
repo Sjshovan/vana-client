@@ -1308,13 +1308,7 @@ fn page(
         // The head: name, version, the state buttons; the description.
         ui.horizontal(|ui| {
             ui.label(egui::RichText::new(&sel.name).size(m.theme.ui + 4.0).color(m.theme.color("gold")));
-            let mut v = if sel.info.version.is_empty() { String::new() } else { sel.info.version.clone() };
-            if v.is_empty() {
-                v = sel.id.clone();
-            } else {
-                v = format!("{v} · {}", sel.id);
-            }
-            ui.label(egui::RichText::new(v).size(m.theme.small).color(m.theme.color("muted")));
+            ui.label(egui::RichText::new(&sel.info.version).size(m.theme.small).color(m.theme.color("muted")));
             let state = mm.s.mods_state();
             let news = match (state.and_then(|s| s.progress(&sel.id)), &sel.update) {
                 (Some(pm), _) => Some(format!("updating: {}%", pm / 10)),
@@ -1340,6 +1334,16 @@ fn page(
                         click.push(Click::Press(0, b));
                     }
                 }
+            });
+        });
+        ui.horizontal_wrapped(|ui| {
+            if let Some(by) = sel.info.byline() {
+                ui.label(egui::RichText::new(by).size(m.theme.small).color(m.theme.color("text")));
+            }
+            ui.push_id(&sel.id, |ui| {
+                ui.collapsing("Technical details", |ui| {
+                    ui.monospace(format!("Mod ID  {}", sel.id));
+                });
             });
         });
         if !sel.info.description.is_empty() {

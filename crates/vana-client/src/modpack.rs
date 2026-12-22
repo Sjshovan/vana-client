@@ -60,6 +60,10 @@ pub struct LuaInfo {
     pub description: String,
     #[serde(default)]
     pub version: String,
+    #[serde(default)]
+    pub authors: Vec<String>,
+    #[serde(skip)]
+    pub bundled: bool,
     /// Its `[commands.<name>]` (client/lua/manifest.rs Command).
     #[serde(default)]
     pub commands: indexmap::IndexMap<String, LuaCommand>,
@@ -106,9 +110,25 @@ impl LuaCommand {
 }
 
 impl LuaInfo {
-    /// The description, then its commands (commands_text).
+    pub fn byline(&self) -> Option<String> {
+        let names = self.authors.iter().map(|a| a.trim()).filter(|a| !a.is_empty()).collect::<Vec<_>>();
+        let mut parts = Vec::new();
+        if !names.is_empty() {
+            parts.push(format!("By {}", names.join(", ")));
+        }
+        if self.bundled {
+            parts.push("Bundled".to_string());
+        }
+        (!parts.is_empty()).then(|| parts.join(" · "))
+    }
+
     pub fn details(&self) -> String {
-        with_commands(&self.description, &self.commands)
+        let body = with_commands(&self.description, &self.commands);
+        match self.byline() {
+            Some(by) if body.is_empty() => by,
+            Some(by) => format!("{by}\n\n{body}"),
+            None => body,
+        }
     }
 }
 
@@ -138,6 +158,7 @@ pub fn lua_info() -> std::collections::HashMap<String, LuaInfo> {
                 .ok()
                 .and_then(|t| toml::from_str::<LuaInfo>(&t).ok())
                 .unwrap_or_default();
+            i.bundled = root.join(&f).join(".vana-bundle").is_file();
             if i.name.is_empty() {
                 i.name = f.clone();
             }
@@ -723,6 +744,21 @@ pub fn install_dir(src: &Path, root: &Path) -> Result<String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn installed_mod_attribution() {
+        let info: LuaInfo = toml::from_str(
+            "name = 'Example'\nauthors = ['Ada', '  ', 'Ben']\nbundled = true\ndescription = 'Example mod'",
+        )
+        .unwrap();
+        assert_eq!(info.details(), "By Ada, Ben\n\nExample mod");
+        let anonymous: LuaInfo = toml::from_str("description = 'Local mod'").unwrap();
+        assert_eq!(anonymous.details(), "Local mod");
+        let nav: LuaInfo = toml::from_str(include_str!("../assets/wayfinder/mod.toml")).unwrap();
+        assert!(nav.details().starts_with("By LoTekkie (Sjshovan)"));
+        assert!(nav.details().contains("//gps"));
+        assert_eq!(LuaInfo { bundled: true, ..nav }.byline().unwrap(), "By LoTekkie (Sjshovan) · Bundled");
+    }
 
     /// The published material pack's parts (VANA_MATERIAL_PARTS: their folder) unpack into a pack material.rs opens.
     #[test]
