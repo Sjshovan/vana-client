@@ -4,7 +4,10 @@
 
 This is my fork of [arusiasotto’s Android port](https://github.com/arusiasotto/vana-client) of
 [lenonk’s Vana Client](https://github.com/lenonk/vana-client), a native FINAL FANTASY XI client written
-in Rust. My goal is to make XI comfortable to play on a phone without carrying a controller or keyboard.
+in Rust.
+
+My goal is to continue their work by fixing bugs, adding features, and making XI more comfortable to
+play on a phone without a controller or keyboard.
 
 <p align="center">
   <a href="https://ko-fi.com/T8V12CVV2B" target="_blank" rel="noopener noreferrer">
