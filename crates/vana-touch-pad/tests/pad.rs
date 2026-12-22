@@ -6,6 +6,54 @@ fn screen() -> Overlay {
     pad
 }
 
+// Inspect the actual egui shapes sent to the GPU, including the rotated texture coordinates.
+#[test]
+fn dock_is_flush_on_both_edges_and_reuses_the_icon_in_the_neon_header() {
+    use egui::{Color32, Context, Shape, TextureId};
+    let ctx = Context::default();
+    let render = |pad: &Overlay| {
+        let input = egui::RawInput {
+            screen_rect: Some(egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(800., 400.))),
+            ..Default::default()
+        };
+        let mut frame = ctx.run_ui(input, |ui| {
+            pad.paint(ui.ctx(), |name| match name {
+                "accent" => Color32::from_rgb(54, 226, 255),
+                "accent2" => Color32::from_rgb(179, 77, 255),
+                _ => Color32::WHITE,
+            });
+        });
+        frame.textures_delta.clear();
+        frame.shapes
+    };
+    let mut pad = screen();
+    for right in [false, true] {
+        let shapes = render(&pad);
+        let icon = shapes
+            .iter()
+            .find_map(|item| match &item.shape {
+                Shape::Mesh(m) if m.texture_id != TextureId::default() => Some(m),
+                _ => None,
+            })
+            .expect("use a controller texture");
+        let x = |v: f32| icon.vertices.iter().filter(|p| p.uv.y == v).map(|p| p.pos.x).sum::<f32>() / 2.;
+        assert_eq!(x(1.) > x(0.), right, "grips face the dock edge");
+        assert!(icon.vertices.iter().all(|p| if right { p.pos.x > 770. } else { p.pos.x < 30. }));
+        let edge = if right { 796. } else { 4. };
+        assert!(pad.touch(13, Down, [edge, 328.]));
+        pad.touch(13, Move, [796., 328.]);
+        pad.touch(13, Up, [796., 328.]);
+    }
+    tap(&mut pad, 704., 307.);
+    let shapes = render(&pad);
+    assert!(shapes.iter().any(|item|matches!(&item.shape,Shape::Mesh(m) if m.texture_id!=TextureId::default() && m.calc_bounds().center().y<50.)));
+    for color in [Color32::from_rgb(54, 226, 255), Color32::from_rgb(179, 77, 255)] {
+        assert!(shapes.iter().any(
+            |item| matches!(&item.shape,Shape::Mesh(m) if m.vertices.iter().any(|p|p.color==color && p.pos.y<16.))
+        ));
+    }
+}
+
 #[test]
 fn one_tap_clears_only_the_chat_draft_and_keeps_the_keyboard_open() {
     use vana_touch_pad::Request;

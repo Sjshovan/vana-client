@@ -1,14 +1,82 @@
 use super::*;
 use egui::{Align2, Color32 as C, FontId, Id, LayerId, Order, Shape, Stroke, StrokeKind};
 
-const INK: C = C::from_rgb(14, 20, 31);
-const KEY: C = C::from_rgb(32, 42, 59);
-const RIM: C = C::from_rgb(139, 158, 182);
+const INK: C = C::from_rgba_premultiplied(8, 16, 30, 204);
+const KEY: C = C::from_rgba_premultiplied(12, 20, 34, 217);
+const RIM: C = C::from_rgba_premultiplied(107, 119, 132, 152);
 const ICE: C = C::from_rgb(116, 226, 250);
 const WHITE: C = C::from_rgb(236, 244, 252);
 const DOWN: C = C::from_rgb(33, 98, 128);
 const FACES: [C; 4] =
     [C::from_rgb(255, 107, 114), C::from_rgb(255, 158, 216), C::from_rgb(88, 240, 188), C::from_rgb(113, 182, 255)];
+
+use egui::{FontFamily, Mesh, Painter, TextureHandle};
+
+/// Preserve the rounded silhouette while interpolating from the top rim to the base.
+fn surface(p: &Painter, r: Rect, radius: f32, top: C, bottom: C, border: Stroke) {
+    let mut mesh = Mesh::default();
+    let radius = radius.min(r.width().min(r.height()) * 0.5);
+    let inner = r.shrink(radius);
+    mesh.colored_vertex(r.center(), top.lerp_to_gamma(bottom, 0.5));
+    for (corner, centre) in
+        [inner.left_top(), inner.right_top(), inner.right_bottom(), inner.left_bottom()].into_iter().enumerate()
+    {
+        for i in 0..=6 {
+            let angle = std::f32::consts::FRAC_PI_2 * (2.0 + corner as f32 + i as f32 / 6.);
+            let point = centre + Vec2::angled(angle) * radius;
+            let c = top.lerp_to_gamma(bottom, ((point.y - r.top()) / r.height()).clamp(0., 1.));
+            mesh.colored_vertex(point, c);
+        }
+    }
+    let n = mesh.vertices.len() as u32 - 1;
+    for i in 1..=n {
+        mesh.add_triangle(0, i, i % n + 1);
+    }
+    p.add(Shape::mesh(mesh));
+    if border.width > 0. {
+        p.rect_stroke(r, radius, border, StrokeKind::Inside);
+    }
+}
+
+fn glow(p: &Painter, r: Rect, radius: f32, blur: f32, colour: C) {
+    p.add(egui::epaint::RectShape::filled(r, radius, colour).with_blur_width(blur));
+}
+
+fn highlight(p: &Painter, bounds: Rect, u: f32, cyan: C, violet: C) {
+    let mut mesh = Mesh::default();
+    for (x, c) in [(0.08, C::TRANSPARENT), (0.37, cyan), (0.64, violet), (0.92, C::TRANSPARENT)] {
+        let x = bounds.left() + x * bounds.width();
+        mesh.colored_vertex(pos2(x, bounds.top()), c);
+        mesh.colored_vertex(pos2(x, bounds.top() + 2. * u), c);
+    }
+    for i in [0, 2, 4] {
+        mesh.add_triangle(i, i + 1, i + 2);
+        mesh.add_triangle(i + 1, i + 2, i + 3);
+    }
+    p.add(Shape::mesh(mesh));
+}
+
+/// Lucide Gamepad 2. One alpha mask for the title and either dock orientation.
+fn controller(p: &Painter, centre: Pos2, size: f32, rotation: f32, colour: C) {
+    const MASK: &[u8; 96 * 96] = include_bytes!("../../assets/gamepad-2.a8");
+    let key = Id::unique("touch-pad.gamepad-2");
+    let ctx = p.ctx();
+    let texture = ctx.data(|d| d.get_temp::<TextureHandle>(key)).unwrap_or_else(|| {
+        let pixels = MASK.iter().copied().map(C::from_white_alpha).collect();
+        let img = egui::ColorImage::new([96, 96], pixels);
+        let t = ctx.load_texture("Gamepad 2", img, egui::TextureOptions::LINEAR);
+        ctx.data_mut(|d| d.insert_temp(key, t.clone()));
+        t
+    });
+    let mut m = Mesh::with_texture(texture.id());
+    m.add_rect_with_uv(
+        Rect::from_center_size(centre, Vec2::splat(size)),
+        Rect::from_min_max(Pos2::ZERO, pos2(1., 1.)),
+        colour,
+    );
+    m.rotate(egui::emath::Rot2::from_angle(rotation), centre);
+    p.add(Shape::mesh(m));
+}
 
 impl Overlay {
     /// Draw and hit test in the same coordinate system, independent of Vana's UI scaling.
@@ -21,11 +89,20 @@ impl Overlay {
         let u = self.unit / ctx.pixels_per_point();
         let centre = |i| self.centre(i) * u;
         let box_at = |at, w, h| Rect::from_center_size(at, vec2(w * u, h * u));
+        let strong = FontFamily::Name("strong".into());
+        let strong = if ctx.fonts(|f| f.definitions().families.contains_key(&strong)) {
+            strong
+        } else {
+            FontFamily::Proportional
+        };
         let label = |at, text: &str, size: f32, col| {
-            ui.text(at, Align2::CENTER_CENTER, text, FontId::proportional(size * u), col);
+            ui.text(at, Align2::CENTER_CENTER, text, FontId::new(size * u, strong.clone()), col);
+        };
+        let regular = |at, align, text: &str, size: f32, col| {
+            ui.text(at, align, text, FontId::proportional(size * u), col);
         };
         if self.draft.is_some() {
-            ui.rect_filled(Rect::from_min_size(Pos2::ZERO, self.screen * u), 0., C::from_black_alpha(174));
+            ui.rect_filled(Rect::from_min_size(Pos2::ZERO, self.screen * u), 0., C::from_black_alpha(58));
         }
 
         let active = |n: u8| self.contacts.values().any(|v| matches!(v, Touch::Play(_, Some(b)) if *b == n));
@@ -45,7 +122,7 @@ impl Overlay {
                     let (focus, extent) = if i < 2 {
                         let b = self.button.unwrap_or(3);
                         let dir = DIRS[(b % 4) as usize];
-                        let shift = if i == 0 { 31. } else { 42. };
+                        let shift = if i == 0 { 34. } else { 42. };
                         (at + dir * (shift * s), Vec2::splat(52. * self.button_scale(i, Some(b)) * u))
                     } else {
                         (at, size * s)
@@ -59,25 +136,24 @@ impl Overlay {
                 }
                 match i {
                     0 => {
-                        p.set_opacity(self.layout().opacity as f32 / 100.);
-                        p.circle(at, 62. * s, INK, edge(KEY));
                         for (j, d) in DIRS.iter().copied().enumerate() {
                             let pressed = active(4 + j as u8);
                             let v = d.rot90();
                             let b = Some(4 + j as u8);
                             p.set_opacity(self.layout().opacity_for(i, b) as f32 / 100.);
                             let scale = self.button_scale(i, b) * u;
-                            let point =
-                                |x: f32, y: f32| at + d * (31. * s + (x - 31.) * scale).max(2. * u) + v * y * scale;
-                            let path =
-                                [(5., 0.), (18., -15.), (52., -15.), (56., -11.), (56., 11.), (52., 15.), (18., 15.)];
-                            p.add(Shape::convex_polygon(
-                                path.map(|(x, y)| point(x, y)).to_vec(),
+                            let centre = at + d * (34. * s);
+                            let key = Rect::from_center_size(centre, Vec2::splat(33. * scale));
+                            p.rect(
+                                key,
+                                8. * scale,
                                 if pressed { DOWN } else { KEY },
                                 edge(if pressed { ICE } else { RIM }),
-                            ));
+                                StrokeKind::Middle,
+                            );
+                            let point = |x: f32, y: f32| centre + (d * x + v * y) * scale;
                             p.add(Shape::convex_polygon(
-                                vec![point(45., 0.), point(33., 8.), point(33., -8.)],
+                                vec![point(6., 0.), point(-5., 7.5), point(-5., -7.5)],
                                 if pressed { ICE } else { WHITE },
                                 Stroke::NONE,
                             ));
@@ -91,22 +167,21 @@ impl Overlay {
                             p.set_opacity(self.layout().opacity_for(i, b) as f32 / 100.);
                             let pressed = active(j as u8);
                             let col = FACES[j];
-                            p.circle_filled(a + vec2(0., 2. * s), 22. * s, INK);
                             p.circle(
                                 a,
-                                21. * s,
+                                19. * s,
                                 if pressed { DOWN } else { KEY },
                                 edge(if pressed { col } else { RIM }),
                             );
-                            let line = Stroke::new(2.9 * s, col);
+                            let line = Stroke::new(1.95 * s, col);
                             let point = |x, y| a + vec2(x, y) * s;
                             match j {
                                 0 => {
-                                    p.circle_stroke(a, 11. * s, line);
+                                    p.circle_stroke(a, 9.5 * s, line);
                                 }
                                 1 => {
                                     p.rect_stroke(
-                                        Rect::from_center_size(a, Vec2::splat(19. * s)),
+                                        Rect::from_center_size(a, Vec2::splat(16. * s)),
                                         s,
                                         line,
                                         StrokeKind::Middle,
@@ -114,7 +189,7 @@ impl Overlay {
                                 }
                                 2 => {
                                     p.add(Shape::closed_line(
-                                        vec![point(0., -12.), point(12., 9.), point(-12., 9.)],
+                                        vec![point(0., -10.), point(10., 8.), point(-10., 8.)],
                                         line,
                                     ));
                                 }
@@ -138,18 +213,14 @@ impl Overlay {
                             }
                         }
                         let ring = if held { ICE } else { RIM };
-                        p.circle(at, 53. * s, INK, edge(ring));
-                        p.circle_stroke(at, 43. * s, edge(KEY));
-                        for d in DIRS {
-                            p.line_segment([at + d * 44. * s, at + d * 49. * s], edge(ring));
-                        }
+                        p.circle(at, 50. * s, INK, edge(ring));
+                        p.circle_stroke(at, 41. * s, Stroke::new(s, ring.gamma_multiply(0.65)));
                         let a = at + offset;
-                        p.circle_filled(a + vec2(0., 3. * s), 27. * s, C::BLACK);
-                        p.circle(a, 26. * s, if held { DOWN } else { KEY }, edge(ring));
-                        p.circle_stroke(a, 20. * s, edge(INK));
+                        p.circle(a, 25. * s, if held { DOWN } else { C::from_rgb(35, 50, 70) }, Stroke::new(s, ring));
+                        p.circle_stroke(a, 18. * s, edge(INK));
                         for x in -1..=1 {
                             for y in -1..=1 {
-                                p.circle_filled(a + vec2(x as f32, y as f32) * 6. * s, 1.2 * s, ring);
+                                p.circle_filled(a + vec2(x as f32, y as f32) * 6. * s, 1.6 * s, ring);
                             }
                         }
                     }
@@ -173,16 +244,9 @@ impl Overlay {
                         let b = BUTTONS[i - 4];
                         let pressed = active(b);
                         let rect = Rect::from_center_size(at, if i <= 7 { vec2(76., 38.) } else { vec2(66., 33.) } * s);
-                        p.rect_filled(rect.translate(vec2(0., 2. * s)), 11. * s, INK);
-                        p.rect_filled(rect, 11. * s, if pressed { DOWN } else { KEY });
-                        p.rect_stroke(rect, 11. * s, edge(if pressed { ICE } else { RIM }), StrokeKind::Inside);
-                        p.text(
-                            at,
-                            Align2::CENTER_CENTER,
-                            if i >= 10 { LABELS[b as usize].to_uppercase() } else { GROUPS[i].to_owned() },
-                            FontId::proportional(if i >= 10 { 11. } else { 16. } * s),
-                            WHITE,
-                        );
+                        p.rect_filled(rect, 9. * s, if pressed { DOWN } else { KEY });
+                        p.rect_stroke(rect, 9. * s, edge(if pressed { ICE } else { RIM }), StrokeKind::Inside);
+                        p.text(at, Align2::CENTER_CENTER, GROUPS[i], FontId::new(14.5 * s, strong.clone()), WHITE);
                     }
                 }
             }
@@ -190,23 +254,34 @@ impl Overlay {
         let gold = color("gold");
         let text = color("text");
         let rim = color("bronze");
-        let surface = color("surface");
+        let accent = color("accent");
+        let muted = color("muted").lerp_to_gamma(text, 0.35);
         let stroke = |c| Stroke::new(u, c);
         let panel = self.panel();
         let at = |x: f32, y: f32| (panel.center() + vec2(x, y - 140.)) * u;
         if let Some(d) = &self.draft {
             let bounds = Rect::from_min_max(panel.min * u, panel.max * u);
-            ui.rect_filled(bounds, 10. * u, color("panel_bottom"));
-            ui.rect_filled(bounds.shrink(2. * u), 9. * u, color("panel_top").gamma_multiply(0.64));
-            ui.rect_stroke(bounds, 10. * u, stroke(rim), StrokeKind::Inside);
-            ui.line_segment([at(-145., 9.), at(145., 9.)], stroke(gold));
-            let note = |y, s: &str| label(at(0., y), s, 12., text);
+            glow(&ui, bounds.translate(vec2(0., 7. * u)).expand(3. * u), 11. * u, 20. * u, C::from_black_alpha(135));
+            glow(&ui, bounds.expand(2. * u), 11. * u, 10. * u, color("glow").gamma_multiply(0.20));
+            surface(
+                &ui,
+                bounds,
+                11. * u,
+                color("panel_top"),
+                color("panel_bottom"),
+                stroke(rim.lerp_to_gamma(accent, 0.46)),
+            );
+            highlight(&ui, bounds, u, accent, color("accent2"));
+            let note = |y, s: &str| regular(at(-167., y), Align2::LEFT_CENTER, s, 12.5, muted);
+            if self.page != Page::Reset {
+                ui.line_segment([at(-167., 225.), at(167., 225.)], stroke(rim.gamma_multiply(0.48)));
+            }
             match self.page {
                 Page::Layout => {
                     let msg = if self.all {
-                        "Tap a control to select it. Drag it to move."
+                        "Tap a control to adjust it. Drag to move it."
                     } else if self.selected < 2 {
-                        "Drag the group. Sliders affect only the selected button."
+                        "Drag the group. Sliders adjust this button only."
                     } else {
                         "Drag to move. Sliders affect only this control."
                     };
@@ -252,35 +327,26 @@ impl Overlay {
                 continue;
             }
             if b.action == Action::Drawer {
-                let side = if self.settings.tools_right { -1. } else { 1. };
-                let tab = r.translate(vec2(-side * 2. * u, 0.));
-                ui.rect_filled(tab, 10. * u, color("panel_bottom"));
-                ui.rect_stroke(tab, 10. * u, stroke(rim), StrokeKind::Inside);
-                let mid = tab.center() - vec2(side * 5. * u, 0.);
-                // The grips (positive y in icon space) face the docked edge.
-                let pt = |x: f32, y: f32| mid + vec2(-y * side, x * side) * u;
-                let outline = [
-                    (-13., 8.),
-                    (-10., -7.),
-                    (-7., -9.),
-                    (7., -9.),
-                    (10., -7.),
-                    (13., 8.),
-                    (10., 10.),
-                    (5., 5.),
-                    (-5., 5.),
-                    (-10., 10.),
-                ];
-                let line = Stroke::new(1.7 * u, gold);
-                ui.add(Shape::closed_line(outline.map(|(x, y)| pt(x, y)).to_vec(), line));
-                ui.line_segment([pt(-9., -2.), pt(-3., -2.)], line);
-                ui.line_segment([pt(-6., -5.), pt(-6., 1.)], line);
-                for (x, y) in [(5., 0.), (8., -4.)] {
-                    ui.circle_filled(pt(x, y), 1.55 * u, gold);
-                }
-                let a = tab.center() + vec2(side * 15. * u, 0.);
-                let dx = if self.expanded { -3. } else { 3. } * u * side;
-                ui.add(Shape::line(vec![a + vec2(-dx, -6. * u), a + vec2(dx, 0.), a + vec2(-dx, 6. * u)], line));
+                let side = if r.center().x > self.screen.x * u / 2. { -1. } else { 1. };
+                let width = if self.expanded { 46. } else { 30. };
+                let edge = if side < 0. { r.right() } else { r.left() };
+                let x = |offset: f32| pos2(edge + side * offset * u, r.center().y);
+                // Extend the outside corners beyond the viewport, flush against either edge.
+                let tab = Rect::from_center_size(
+                    x((width - 11.) * 0.5),
+                    vec2(width + 11., if self.expanded { 54. } else { 44. }) * u,
+                );
+                glow(&ui, tab, 10. * u, 10. * u, C::from_black_alpha(118));
+                surface(&ui, tab, 10. * u, color("panel_top"), color("panel_bottom"), stroke(rim));
+                let (at, size, chevron) = if self.expanded { (16., 28., 37.) } else { (11., 23., 24.5) };
+                controller(&ui, x(at), size * u, side * std::f32::consts::FRAC_PI_2, gold);
+                let a = x(chevron);
+                let dx = if self.expanded { -2.7 } else { 2.3 } * u * side;
+                let h = if self.expanded { 6. } else { 4.5 } * u;
+                ui.add(Shape::line(
+                    vec![a + vec2(-dx, -h), a + vec2(dx, 0.), a + vec2(-dx, h)],
+                    Stroke::new(1.65 * u, gold),
+                ));
                 continue;
             }
             use Action::*;
@@ -300,46 +366,64 @@ impl Overlay {
                             ui.circle_filled(mid + vec2(x, y) * u, 1.3 * u, color("muted"));
                         }
                     }
-                    label(mid - vec2(65. * u, 0.), b.label, 17., text);
+                    controller(&ui, mid - vec2(91. * u, 0.), 23. * u, 0., gold);
+                    ui.text(
+                        mid - vec2(72. * u, 0.),
+                        Align2::LEFT_CENTER,
+                        b.label,
+                        FontId::new(17. * u, strong.clone()),
+                        text,
+                    );
+                }
+                AskReset | Restore => {
+                    regular(r.right_center() - vec2(6. * u, 0.), Align2::RIGHT_CENTER, b.label, 14., text);
                 }
                 Tab(_) if self.page != Page::Reset => {
-                    let c = if selected { gold } else { text };
+                    let c = if selected { gold } else { muted };
+                    if selected {
+                        surface(&ui, r, 0., C::TRANSPARENT, gold.gamma_multiply(0.08), Stroke::NONE);
+                    }
                     label(mid, b.label, 14., c);
                     ui.line_segment(
                         [r.left_bottom(), r.right_bottom()],
-                        Stroke::new(if selected { 2. * u } else { u }, if selected { gold } else { rim }),
+                        Stroke::new(if selected { 2. * u } else { u }, if selected { accent } else { rim }),
                     );
                 }
                 Slide(kind) => {
                     let (min, max) = kind.range();
                     let value = self.slider_value(kind);
                     let f = (value as f32 - min) / (max - min);
-                    label(mid - vec2(144. * u, 0.), b.label, 13., text);
+                    regular(mid - vec2(176. * u, 0.), Align2::LEFT_CENTER, b.label, 14., text);
                     let l = r.left_center();
                     let knob = l + vec2(r.width() * f, 0.);
-                    ui.line_segment([l, r.right_center()], Stroke::new(7. * u, color("charcoal")));
-                    ui.line_segment([l, knob], Stroke::new(7. * u, rim));
+                    let track = Rect::from_center_size(mid, vec2(r.width(), 8. * u));
+                    ui.rect_filled(track, 5. * u, color("charcoal"));
+                    ui.rect_stroke(track, 5. * u, stroke(rim.gamma_multiply(0.54)), StrokeKind::Outside);
+                    ui.rect_filled(
+                        Rect::from_center_size(l + vec2(r.width() * f * 0.5, 0.), vec2(r.width() * f, 7. * u)),
+                        4. * u,
+                        rim,
+                    );
+                    glow(
+                        &ui,
+                        Rect::from_center_size(knob, Vec2::splat(17. * u)),
+                        9. * u,
+                        7. * u,
+                        gold.gamma_multiply(0.4),
+                    );
                     ui.circle_filled(knob, 8. * u, gold);
-                    label(mid + vec2(130. * u, 0.), &format!("{value}%"), 13., gold);
+                    regular(mid + vec2(158. * u, 0.), Align2::RIGHT_CENTER, &format!("{value}%"), 14., gold);
                 }
                 action => {
                     let danger = action == Reset || action == Power && self.settings.enabled;
-                    let fill = if danger {
-                        C::from_rgb(147, 31, 56)
+                    let (top, bottom, line) = if danger {
+                        (C::from_rgb(182, 54, 80), C::from_rgb(131, 30, 54), C::from_rgb(255, 120, 137))
                     } else if selected {
-                        rim.gamma_multiply(0.75)
+                        (C::from_rgb(18, 72, 102), C::from_rgb(17, 48, 78), accent)
                     } else {
-                        surface
+                        (C::from_rgb(34, 55, 80), C::from_rgb(18, 29, 49), rim)
                     };
-                    let line = if danger {
-                        color("alert")
-                    } else if selected {
-                        gold
-                    } else {
-                        rim
-                    };
-                    ui.rect_filled(r, 7. * u, fill);
-                    ui.rect_stroke(r, 7. * u, stroke(line), StrokeKind::Inside);
+                    surface(&ui, r, 7. * u, top, bottom, stroke(line));
                     let c = if danger {
                         WHITE
                     } else if selected {

@@ -19809,13 +19809,17 @@ impl App {
                         && self.opening.is_none()
                         && !matches!(&self.phase,Phase::World(w) if lua::mobile_picker::open(w))
                     {
-                        // Classic has no Modern windows. Cache only the selected palette in that case.
+                        // Classic draws its own bitmap menus. Give the egui overlay the selected faces too.
                         let theme = if let Some(m) = self.modern.as_ref().filter(|_| self.cfg.modern_ui) {
                             &m.theme
                         } else {
                             let name = &self.cfg.modern_theme;
                             if self.pad_theme.as_ref().is_none_or(|(old, _)| old != name) {
-                                self.pad_theme = Some((name.clone(), modern::Theme::named(name)));
+                                let selected = modern::Theme::named(name);
+                                if self.modern.is_none() {
+                                    modern::install_pad_fonts(ui.ctx(), &selected);
+                                }
+                                self.pad_theme = Some((name.clone(), selected));
                             }
                             &self.pad_theme.as_ref().unwrap().1
                         };

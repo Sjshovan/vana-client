@@ -555,7 +555,14 @@ impl Overlay {
                     _ => None,
                 })
                 .unwrap_or_else(|| self.tool_anchor());
-            bars.push(Bar { area: Rect::from_center_size(anchor, vec2(48., 54.)), action: Drawer, label: "" });
+            // Keep more touch area than the visible tab, without blocking the old 48-unit strip.
+            let inward = if self.settings.tools_right { -1. } else { 1. };
+            let hit = if self.expanded {
+                Rect::from_center_size(anchor, vec2(48., 54.))
+            } else {
+                Rect::from_center_size(anchor - vec2(4. * inward, 0.), vec2(40., 54.))
+            };
+            bars.push(Bar { area: hit, action: Drawer, label: "" });
             if self.expanded {
                 let x = anchor.x + if self.settings.tools_right { -72. } else { 72. };
                 let button = |dy, action, label| Bar {
