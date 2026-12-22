@@ -1,5 +1,5 @@
 name = "Navigator"
-version = "0.4.3"
+version = "0.4.4"
 description = "Preview a walking route, review turns and zone crossings, then follow an arrow, ground trail or both."
 permissions = ["input.capture"]
 

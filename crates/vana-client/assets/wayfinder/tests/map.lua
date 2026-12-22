@@ -68,14 +68,30 @@ assert(ui.route1 and ui.start and not next(shapes) and not storage.character.des
 tap("steps")
 assert(ui.step1 and ui.step1.text:find("Arrive"))
 tap("modeTrail")
+tap("compass")
+local before_close=ui.map.span
+tap("close")
+assert(not storage.character.destination and not ui.panel)
+tap("gps")
+assert(ui.brand.text=="Steps" and ui.route1 and ui.startLabel.text=="Start" and ui.map.span==before_close,
+  "closing a preview restores steps, zoom and mode without starting it")
+tap("compass")
+tap("back")
+assert(ui.brand.text=="Directions" and not storage.character.destination)
 tap("start")
 for _=1,10 do frame() end
 assert(shapes.trail1 and not shapes.arrow1 and storage.character.guidance=="trail")
 assert(ui.turnCard and ui.maneuver.text=="Continue" and ui.ahead.text=="10 yalms to pin",
   "a straight leg still needs a draggable guidance card")
 tap("gps")
-assert(ui.route1 and not ui.start, "reopen the active route in trail mode without Directions")
+assert(ui.route1 and ui.brand.text=="Directions" and ui.startLabel.text=="Resume" and ui.stop,
+  "reopen the active route in trail mode with Directions")
 assert(ui.accent and ui.accent.path=="accent.png","use the cyan and violet accent on the map")
+tap("back")
+assert(ui.brand.text=="Navigator" and ui.route1 and ui.directions and not ui.start)
+tap("close")
+tap("gps")
+assert(ui.directions and not ui.start,"Back deliberately leaves Directions for the map")
 tap("directions")
 tap("modeBoth")
 tap("start")
@@ -225,7 +241,11 @@ nav.drawer=function(available)
   return open and available
 end
 frame()
-assert(ui.map and ui.route1 and not ui.start and not next(shapes),"drawer opens on the active leg even in arrow mode")
+assert(ui.map and ui.route1 and ui.startLabel.text=="Resume" and ui.stop and not next(shapes),
+  "drawer restores active directions even in arrow mode")
+assert(ui.brand.text=="Steps" and ui.step2.text:find("Windurst Woods") and searches==1)
+tap("back")
+assert(ui.brand.text=="Directions")
 local start_x=ui.route1.x
 me.pos.x=3
 frame()
@@ -246,10 +266,28 @@ for _,kind in ipairs({"menu_open","chat_open","event"}) do
 end
 handlers.gps()
 frame()
-assert(ui.route1 and searches==1,"reopening after a menu retains the leg")
+assert(ui.route1 and searches==1 and ui.brand.text=="Directions" and ui.map.span>512,
+  "reopening after a menu retains the leg and zoom")
+tap("steps")
+handlers.gps()
+frame()
+assert(ui.route and not ui.map)
+handlers.gps()
+frame()
+assert(ui.brand.text=="Steps" and searches==1)
+game.info=function() return {menu_open=true} end
+frame()
+game.info=function() return {} end
+frame()
+assert(ui.route and not ui.map)
+tap("gps")
+assert(ui.brand.text=="Steps" and ui.map.span>512 and searches==1)
+tap("back")
+tap("compass")
 tap("close")
 tap("route")
 assert(ui.start and ui.steps and searches==1)
+tap("back")
 tap("close")
 tap("gps")
 tap("map",mx,my)
@@ -274,7 +312,12 @@ tap("directions")
 tap("close")
 assert(searches==2 and shapes.arrow1, "cancelling a new preview restores the original active leg")
 tap("gps")
-assert(ui.route1 and searches==2)
+assert(ui.route1 and searches==2 and ui.startLabel.text=="Start" and storage.character.destination.zone==241,
+  "a second preview can be reopened without replacing the active destination or repeating the search")
+tap("back")
+tap("cancel")
+tap("directions")
+assert(ui.startLabel.text=="Resume" and searches==2)
 me.zone,map.zone=116,116
 game.zone_lines=function()
   return {{name="z380xxxx",centre={x=15,y=0,z=0},size={x=1,y=8,z=4},corners={}}}
@@ -282,12 +325,13 @@ end
 handlers.zone_change()
 handlers.gps()
 frame()
-assert(ui.route1 and ui.here.text=="East Sarutabaruta" and searches==3,"the next zone gets its own leg")
+assert(ui.route1 and ui.here.text=="East Sarutabaruta" and ui.startLabel.text=="Resume" and searches==3,"the next zone gets its own leg")
 tap("stop")
 assert(not storage.character.destination and not next(shapes))
 
 tap("gps")
-assert(not ui.route1 and not ui.activeRoute1,"ending guidance clears the map")
+assert(not ui.route1 and not ui.activeRoute1 and ui.brand.text=="Navigator" and not ui.start,
+  "ending guidance clears the map and the saved Directions page")
 tap("close")
 
 -- A high-DPI screen must give Classic and Modern the same physical label sizes.
@@ -432,6 +476,11 @@ tap("start")
 local original=storage.character.destination
 assert(math.abs(original.x-xworld)<0.001)
 tap("gps")
+assert(ui.map.span==128 and ui.startLabel.text=="Resume" and math.abs(ui.pinTail.x-cx-60)<0.01,
+  "the resumed Directions page preserves pan and zoom")
+tap("compass")
+tap("compass")
+assert(ui.map.span==512 and ui.route1)
 pinch_at(cx,cy,10,80)
 assert(ui.map.span==64 and ui.route1)
 local function nudge(dx,dy)
@@ -493,3 +542,33 @@ tap("end")
 tap("gps")
 tap("map",cx,10)
 assert(math.abs(ui.pinTail.y-10)<0.01,"the marker tip stays on the point near the top edge")
+
+-- Hiding a preview while the native search is pending must not launch another.
+local count,ready_to_finish=0,false
+nav.step=function(start,goals)
+  if start then count=count+1 end
+  if not ready_to_finish then return false end
+  return true,bend
+end
+tap("directions")
+assert(ui.status and not ui.start and count==1)
+tap("close")
+assert(not ui.panel and not storage.character.destination)
+tap("gps")
+assert(ui.status and count==1)
+ready_to_finish=true
+frame()
+assert(ui.start and count==1 and not storage.character.destination)
+tap("start")
+assert(ui.turnCard and ui.maneuver.text=="Turn left" and count==1)
+tap("end")
+ready_to_finish=false
+handlers.gps("zone","241")
+frame()
+assert(ui.turnCard and ui.turnStatus and not ui.maneuver)
+tap("gps")
+assert(ui.brand.text=="Directions" and ui.stop and not ui.start and count==2,
+  "the player can end an active search from the reopened Directions page")
+tap("stop")
+tap("gps")
+assert(ui.brand.text=="Navigator" and not ui.route1 and not storage.character.destination and count==2)

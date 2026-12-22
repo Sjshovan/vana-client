@@ -5,6 +5,8 @@ local walk = require("walk")
 local state, guide, view, screen_key, pending
 local elapsed, near, dismissed = 0,false,false
 local sampled,suspended
+-- nil follows an active destination, false means the player chose Back.
+local directions
 local app={}
 
 local function finish_route()
@@ -48,6 +50,7 @@ local function save(pin)
 end
 
 function app.go(pin)
+  directions=nil
   storage.character.destination=pin
   finish_route()
   app.open(nil)
@@ -61,21 +64,60 @@ end
 
 -- Start commits a new destination. Preview uses the same Guide and worker as
 -- live navigation, so starting a confirmed leg doesn't launch a second search.
-function app.preview(pin,mode)
+function app.preview(pin,mode,cached)
+  directions=nil
   if not guide or not same(guide.pin,pin) then
     if guide and guide.path and same(guide.pin,storage.character.destination) then
       suspended=guide
       suspended.search,suspended.repair=nil,nil
     end
-    finish_route()
-    guide=Guide.new(pin)
+    if guide then finish_route() end
+    guide=cached or Guide.new(pin)
   end
   app.open("map",pin,"preview")
   state.guidance=mode or storage.character.guidance or "both"
   state.steps=false
 end
 
+-- Leave the active guide running in the field. A separate, unstarted preview can
+-- keep its checked leg too. Only one guide can own the native search at a time.
+function app.close()
+  if state and state.mode=="preview" then
+    directions={pin=state.pin,guidance=state.guidance,steps=state.steps,page=state.page,
+                camera=state.camera,overview=state.overview}
+    local active=storage.character.destination
+    if not active then
+      directions.cached=guide
+      guide,view=nil,nil
+    elseif guide and not same(guide.pin,active) and guide.path and not guide.search then
+      directions.cached=guide
+    end
+  end
+  app.open(nil)
+end
+
+function app.reopen(route)
+  local active=storage.character.destination
+  local saved=directions
+  if saved and (not route or same(saved.pin,active)) then
+    app.preview(saved.pin,saved.guidance,saved.cached)
+    state.steps,state.page=saved.steps,saved.page
+    state.camera,state.overview=saved.camera,saved.overview
+  elseif active and (route or saved~=false) then
+    app.preview(active)
+  else
+    app.open("map")
+  end
+end
+
+function app.back()
+  directions=false
+  if same(state.pin,storage.character.destination) then app.open("map")
+  else app.open("map",state.pin,"draft") end
+end
+
 function app.relocate(pin,undo)
+  directions=nil
   local previous=storage.character.destination
   local line=state.previous_line or state.view
   forget(previous)
@@ -113,7 +155,7 @@ function app.start()
   storage.character.guidance=state.guidance
   storage.character.destination=pin
   near,dismissed=false,false
-  app.open(nil)
+  app.close()
 end
 
 function app.remove(on_map)
@@ -180,7 +222,7 @@ commands.register("gps",function(cmd,...)
   if not me then return end
   local what,name=(cmd or ""):lower(),table.concat({...}," ")
   if what=="" then
-    if state then app.open(nil) else app.open("map") end
+    if state then app.close() else app.reopen() end
   elseif what=="clear" then app.go(nil)
   elseif what=="zones" then app.open("map") app.picker()
   elseif what=="pins" then app.open("pins")
@@ -203,6 +245,10 @@ commands.register("gps",function(cmd,...)
 end)
 
 local function reset()
+  if state and state.mode=="preview" then app.close() end
+  if directions then
+    directions.cached,directions.camera,directions.page=nil,nil,1
+  end
   suspended=nil
   finish_route()
   app.open(nil)
@@ -215,10 +261,10 @@ events.on("frame",function(dt)
   local requested=nav and nav.drawer and nav.drawer(not not available)
   if not available then
     -- Menus, chat and cutscenes hide guidance without invalidating this zone's route.
-    if screen_key or state then app.open(nil) sampled=nil end
+    if screen_key or state then app.close() sampled=nil end
     return
   end
-  if requested then app.open("map") end
+  if requested and not state then app.reopen() end
   panel.run_tap()
   poll_choice()
   local s=hud.screen()

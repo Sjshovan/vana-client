@@ -286,7 +286,7 @@ function M.show(me,screen,u,state,app,arrive)
       local x,y=W-85,22
       box("gps",x,y,60,60,{13,34,57,246},9,20,teal)
       hud.image("mapIcon",{path="map.png",x=(x+12)*u,y=(y+12)*u,w=36*u,h=36*u,layer=13})
-      click("gps",function() app.open("map") end)
+      click("gps",function() app.reopen() end)
     end
     if arrive then
       local x,y=W/2-176,H/2-113
@@ -300,7 +300,7 @@ function M.show(me,screen,u,state,app,arrive)
       local drag=card_drag(screen,u,"guiding",375,72)
       click("turnCard",idle,card_drag(screen,u,"turnCard",224,84))
       click("guiding",idle,drag)
-      click("route",function() app.preview(active) end,drag)
+      click("route",function() app.reopen(true) end,drag)
       click("end",function() app.go(nil) end,drag)
       local last_x,last_y
       draw_controls=function(x,y)
@@ -352,10 +352,10 @@ function M.show(me,screen,u,state,app,arrive)
     end
     click(id,action)
   end
-  close("close",W-62,function() app.open(nil) end)
+  close("close",W-62,app.close)
   if preview then
     close("back",left,function()
-      if detail then app.options(state.guidance,false) else app.open("map",pin,"draft") end
+      if detail then app.options(state.guidance,false) else app.back() end
     end,true)
     text("brand",a+189,24,detail and "Steps" or "Directions",25,pale,true,"center")
   else
@@ -557,6 +557,8 @@ function M.show(me,screen,u,state,app,arrive)
   local title=pin and short(pin.label or M.name(pin.zone),22) or "Where to?"
   if preview then
     local mode=state.guidance
+    local current=active and active.zone==pin.zone and active.map==pin.map and active.x==pin.x and active.z==pin.z
+    if current then button("stop",left,H-68,86,51,"End",function() app.go(nil) end,blue,red,edge) end
     local function options(m,steps,page) app.options(m,steps,page) end
     text("label",left,74,title,25,pale,true)
     if detail then text("from",left,116,"From your location",17,muted)
@@ -592,8 +594,6 @@ function M.show(me,screen,u,state,app,arrive)
         button("mode"..label,left+(i-1)*116,H-122,106,42,label,
           function() options(m,detail,page) end,m==mode and {20,57,81,255} or blue,m==mode and teal or pale,m==mode and teal or edge)
       end
-      local current=active and active.zone==pin.zone and active.x==pin.x and active.z==pin.z
-      if current then button("stop",left,H-68,86,51,"End",function() app.go(nil) end,blue,red,edge) end
       primary("start",current and "Resume" or "Start",app.start,true,current)
     else
       text("status",left,180,view and view.status or "Finding path",20,gold,true)
@@ -602,7 +602,10 @@ function M.show(me,screen,u,state,app,arrive)
           text("via"..i,left,169+i*32,(i-1)..". "..short(M.name(view.zones[i]),25),18,muted)
         end
       end
-      if view and view.status=="Arrived" then button("done",left,H-68,338,51,"Done",function() app.open(nil) end,teal,dark) end
+      if view and view.status=="Arrived" then
+        local offset=current and 98 or 0
+        button("done",left+offset,H-68,338-offset,51,"Done",app.close,teal,dark)
+      end
     end
     return
   end

@@ -36,12 +36,14 @@ the Lua files alone cannot add these features to an older client.
 - Choose **Arrow**, **Trail** or **Both**. The arrow follows the next few yalms of the checked path up to the next turn.
   The turn card shows **Continue** and the distance to the exit or pin when no turns remain. It shows
   the search status while waiting for a route. Drag it and the **Route / End** card independently.
-  Navigator remembers both positions
-  for your account. A tap activates a button, while a drag moves the whole card. The game never moves for you.
+  Navigator remembers both positions for your account. A tap activates a button, while a drag moves the whole card. The game never moves for you.
 - **Start** replaces the single active destination. Tap **Route** to review the steps or change the display.
-  Reopen Navigator to see the remaining route on the map in any guidance mode. The line follows your progress
-  and dims while you place another pin. Each new zone gets its own route when the terrain loads.
-  **End** stops guidance. The map compass switches between fitting the route and the full map page. **X** closes the map. `//gps clear` ends guidance.
+- **X** hides Navigator. Open it again to return to **Directions** or **Steps** with your zoom, position
+  on the map and guidance selection intact. A preview stays a preview until you tap **Start**.
+  **Resume** returns to the field. Each new zone gets its own route when the terrain loads.
+- The **Back** arrow returns from **Steps** to **Directions**, then to the map. Guidance continues
+  until you tap **End** or enter `//gps clear`. The compass switches between fitting the route and
+  the full map page. The route line dims while you place a pin.
 - Within four yalms on a reachable floor, choose **Remove** to finish or **Keep** to dismiss the prompt.
   Walking away keeps the pin. Saved locations remain available from **Saved pins**.
 - Use `//gps save Home` to mark where you stand. `//gps go Home` returns to that pin.
