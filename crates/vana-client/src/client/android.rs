@@ -47,6 +47,7 @@ static ACTIVITY: AtomicPtr<std::ffi::c_void> = AtomicPtr::new(std::ptr::null_mut
 static EVENT_LOOP_RUNNING: AtomicBool = AtomicBool::new(false);
 /// Back from another activity (Settings, the browser, the folder picker): the surface is likely stale.
 static RESUMED: AtomicBool = AtomicBool::new(false);
+static PAUSED: AtomicBool = AtomicBool::new(false);
 /// The native window the surface was made on (null until the first refresh, which startup's resume runs).
 static NATIVE_WINDOW: AtomicPtr<std::ffi::c_void> = AtomicPtr::new(std::ptr::null_mut());
 
@@ -81,6 +82,7 @@ pub(crate) fn android_run_on_ui_thread(f: impl FnOnce() + Send + 'static) {
 
 /// Another activity handed back: the next wait refreshes the surface and draws.
 pub(crate) fn android_resume_after_activity() {
+    PAUSED.store(false, Ordering::Relaxed);
     RESUMED.store(true, Ordering::Relaxed);
     crate::android_fs::stale_all_files_access();
     if let Some(app) = APP.lock().unwrap().as_ref() {
@@ -116,6 +118,47 @@ impl App {
             return true;
         }
         false
+    }
+
+    /// winit suspends redraws on Pause, sometimes before the surface goes away. Keep packet hooks
+    /// moving on their usual thread without running movement, macros or the renderer.
+    pub(super) fn android_wait_while_paused(&mut self, event_loop: &ActiveEventLoop) -> bool {
+        use winit::event_loop::ControlFlow;
+
+        let paused = PAUSED.load(Ordering::Relaxed);
+        let now = Instant::now();
+        if self.background.poll_due(now, paused, matches!(self.phase, Phase::World(_))) {
+            if let Phase::World(w) = &self.phase
+                && let Ok(mut me) = w.net.me.lock()
+            {
+                me.moving = false;
+            }
+            self.poll_network();
+        }
+
+        // A poll can return to login or finish a shutdown. Check the phase again before renewing.
+        let quiet_ms = match &self.phase {
+            Phase::World(w) if !self.exit_requested && !event_loop.exiting() => {
+                let stats = &w.net.stats;
+                Some(stats.now_ms().saturating_sub(stats.last_rx_ms.load(Ordering::Relaxed)))
+            }
+            _ => None,
+        };
+        if let Some(active) = self.background.service_update(now, quiet_ms)
+            && let Err(e) = crate::android_fs::with_activity(|env, activity| {
+                env.call_method(activity, "updateGameSession", "(Z)V", &[jni::objects::JValue::Bool(active.into())])?;
+                Ok(())
+            })
+        {
+            log::warn!("updating Android game session: {e}");
+        }
+        if paused {
+            if self.exit_requested {
+                event_loop.exit();
+            }
+            event_loop.set_control_flow(self.background.next_poll.map_or(ControlFlow::Wait, ControlFlow::WaitUntil));
+        }
+        paused
     }
 
     /// Before the event loop waits: the window until it is up, the surface after another activity, and frames
@@ -314,7 +357,16 @@ pub(crate) fn tls_trust_port(message: &str, auth_port: u16) -> Option<u16> {
     port.parse().ok()
 }
 
-/// Trust-server: forgets pins the way `vana-client trust-server` does and returns its status lines.
+/// Mark the pause before NativeActivity dispatches it to winit.
+#[allow(non_snake_case)]
+#[unsafe(no_mangle)]
+pub extern "system" fn Java_org_vanaclient_VanaClientNativeActivity_nativePause(
+    _env: jni::JNIEnv<'_>,
+    _class: jni::objects::JClass<'_>,
+) {
+    PAUSED.store(true, Ordering::Relaxed);
+}
+
 /// JNI: `VanaClientNativeActivity.onResume` after Settings or the browser.
 #[allow(non_snake_case)]
 #[unsafe(no_mangle)]
@@ -325,6 +377,7 @@ pub extern "system" fn Java_org_vanaclient_VanaClientNativeActivity_nativeAfterU
     let _ = std::panic::catch_unwind(android_resume_after_activity);
 }
 
+/// Trust-server: forgets pins the way `vana-client trust-server` does and returns its status lines.
 pub(crate) fn forget_server_tls_pins(host: &str, port: Option<u16>) -> anyhow::Result<Vec<String>> {
     let store = crate::config::known_servers_path();
     Ok(crate::net::tls::trust(&store, host.trim(), port, None)?)

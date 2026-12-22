@@ -9304,6 +9304,8 @@ pub struct App {
     nation: NationShow,
     /// When the next frame may draw (the frame limit; see about_to_wait).
     next_frame: Option<Instant>,
+    #[cfg(target_os = "android")]
+    background: background::BackgroundSession,
     /// The last '-' key pressed was the numpad one (egui maps both to Key::Minus).
     numpad_minus: bool,
     /// This frame's presses of keys egui gives one name for the numpad and the main block (the digits, '-', '/',
@@ -9730,6 +9732,8 @@ impl App {
             ptr_warp: None,
             last_frame: Instant::now(),
             next_frame: None,
+            #[cfg(target_os = "android")]
+            background: background::BackgroundSession::default(),
             numpad_minus: false,
             numpad_presses: Vec::new(),
             numpad_synth: Vec::new(),
@@ -22481,6 +22485,10 @@ impl ApplicationHandler for App {
     fn about_to_wait(&mut self, event_loop: &ActiveEventLoop) {
         use winit::event_loop::ControlFlow;
         #[cfg(target_os = "android")]
+        if self.android_wait_while_paused(event_loop) {
+            return;
+        }
+        #[cfg(target_os = "android")]
         self.android_about_to_wait(event_loop);
         match self.next_frame {
             Some(t) if Instant::now() < t => event_loop.set_control_flow(ControlFlow::WaitUntil(t)),
@@ -23338,6 +23346,8 @@ pub fn run(mut cfg: Config, drive: Drive) -> Result<()> {
 
 #[cfg(target_os = "android")]
 mod android;
+#[cfg(any(target_os = "android", test))]
+mod background;
 #[cfg(target_os = "android")]
 pub(crate) use android::{
     android_activity_ptr, android_block_reentry, android_event_loop_running, android_resume_after_activity,

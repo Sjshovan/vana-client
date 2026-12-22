@@ -51,6 +51,16 @@ When the title screen loads, set **Server Type** to **Private** (or **PlayOnline
 - Tap **Update** on the title screen if your game files need retail patches or if a newer `vana-client` APK release is available.
 - If a private server uses a self-signed TLS certificate and its key changes later, see [Server certificates](certificates.md).
 
+### Switching apps during a game
+
+Once you enter a zone, Vana keeps the existing connection active while you switch apps or lock the screen.
+Drawing and movement pause. The server keeps running, so leave your character somewhere safe.
+Return through Recents or tap the **Game session** notification if you have enabled notifications for Vana.
+
+Keeping the CPU available in the background uses extra battery. Return to the game to release the CPU lock,
+or log out to stop the service. It also stops after a minute without a server response. Android deep sleep,
+a network change or a server timeout can still disconnect you. Vana won't automatically sign you back in.
+
 ### Classic display on wide phones
 
 Choose **Menu > System > Config > Misc. 2 > Aspect Ratio** in game. On phones wider than 16:9,

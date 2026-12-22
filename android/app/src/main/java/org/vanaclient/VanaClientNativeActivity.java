@@ -32,6 +32,16 @@ public class VanaClientNativeActivity extends NativeActivity {
     }
 
     private static native void nativeAfterUiActivity();
+    private static native void nativePause();
+
+    /** Called from the native event loop on world entry, renewal and logout. */
+    public void updateGameSession(boolean active) {
+        runOnUiThread(() -> {
+            if (!isDestroyed() && !isFinishing()) {
+                GameSessionService.update(this, active);
+            }
+        });
+    }
 
     // The system recogniser owns audio capture. Only the final transcript crosses JNI.
     private static final int SPEECH_REQUEST = 702;
@@ -88,7 +98,23 @@ public class VanaClientNativeActivity extends NativeActivity {
     protected void onResume() {
         super.onResume();
         applyImmersiveUi();
+        GameSessionService.setVisible(this, true);
         nativeAfterUiActivity();
+    }
+
+    @Override
+    protected void onPause() {
+        nativePause();
+        GameSessionService.setVisible(this, false);
+        super.onPause();
+    }
+
+    @Override
+    protected void onDestroy() {
+        if (!isChangingConfigurations()) {
+            GameSessionService.update(this, false);
+        }
+        super.onDestroy();
     }
 
     /** Status and navigation bars hidden; a swipe from the edge shows them for a moment. */
