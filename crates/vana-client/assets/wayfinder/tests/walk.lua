@@ -1,3 +1,4 @@
+nav = nil -- also exercise the standalone Lua fallback without a live native world.
 local walk = require("walk")
 -- A wall spanning z=-3..3 cuts the direct line to the pin.
 local function wall(a, b)

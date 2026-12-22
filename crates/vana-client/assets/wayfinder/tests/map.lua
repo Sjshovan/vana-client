@@ -1,3 +1,4 @@
+nav = nil -- also exercise the standalone Lua fallback without a live native world.
 local me = { zone=100, pos={x=3,y=0,z=2} }
 local map = {kind="map", owned=true, zone=100, number=1, origin={x=-240,y=-270},px_per_unit=2}
 local ui, clicks, handlers, rpc = {}, {}, {}, {}

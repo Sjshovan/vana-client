@@ -63,17 +63,34 @@ fn zone_links_match_the_clients_walking_exits() {
 #[test]
 #[ignore = "requires a local FFXI installation"]
 fn west_ronfaure_exit_on_local_ground() {
+    check_crossing(230, 100, "z6e2", None);
+}
+
+#[test]
+#[ignore = "requires a local FFXI installation"]
+fn east_sarutabaruta_to_windurst_woods() {
+    // Near the gate, across the river, and beyond the ridges at different elevations.
+    for start in [[-80., -400.], [-80., 0.], [200., -200.], [80., 120.], [-240., -120.]] {
+        check_crossing(116, 241, "z380", Some(start));
+    }
+}
+
+fn check_crossing(from: u16, to: u16, token: &str, origin: Option<[f32; 2]>) {
     let dir = crate::config::Config::load().ffxi_dir();
     let index = crate::dat::DatIndex::open(&dir).unwrap();
     let keys = zone::Keys::from_ffximain(&std::fs::read(crate::dat::ffximain(&dir)).unwrap()).unwrap();
-    let scene = zone::load_scene(&keys, &index.read(zone::file_id(230)).unwrap()).unwrap();
+    let scene = zone::load_scene(&keys, &index.read(zone::file_id(from.into())).unwrap()).unwrap();
     let ground = Ground::build(&scene);
-    let exit = scene.regions.iter().find(|r| r.name.starts_with("z6e2")).unwrap();
+    let exit = scene.regions.iter().find(|r| r.name.starts_with(token)).unwrap();
     let vm = repo_mod_vm(&Path::new(env!("CARGO_MANIFEST_DIR")).join("assets/wayfinder"));
     let lua = &vm.lua;
     let game = lua.globals().get::<Table>("game").unwrap();
     let [x, y, z] = exit.pos;
     let [w, h, d] = exit.scale.map(f32::abs);
+    let [sx, sz] = origin.unwrap_or([x, z + 12.]);
+    for (k, v) in [("sx", sx), ("sz", sz), ("from", from as f32), ("to", to as f32)] {
+        lua.globals().set(k, v).unwrap();
+    }
     let corners = lua.create_table().unwrap();
     for [cx, cz] in exit.corners() {
         corners.push(lua.create_table_from([("x", cx), ("z", cz)]).unwrap()).unwrap();
@@ -86,6 +103,27 @@ fn west_ronfaure_exit_on_local_ground() {
     lua.globals().set("line", line).unwrap();
     let point = |t: Table| -> mlua::Result<Vec3> { Ok(Vec3::new(t.get("x")?, t.get("y")?, t.get("z")?)) };
     lua.scope(|scope| {
+        let mut planner = super::super::navigation::Planner::default();
+        let mut calls = 0;
+        let mut total = std::time::Duration::ZERO;
+        let mut slowest = total;
+        let terrain = &ground;
+        let nav = lua.globals().get::<Table>("nav")?;
+        nav.set(
+            "step",
+            scope.create_function_mut(move |lua, (a, b): (Option<Table>, Option<Table>)| {
+                let start = std::time::Instant::now();
+                let result = planner.step(lua, terrain, a, b)?;
+                let elapsed = start.elapsed();
+                total += elapsed;
+                slowest = slowest.max(elapsed);
+                calls += 1;
+                if result.0 {
+                    eprintln!("route {from} to {to} from {sx},{sz}: {calls} slices, {total:?} total, {slowest:?} max");
+                }
+                Ok(result)
+            })?,
+        )?;
         game.set("floor", scope.create_function(|_, (a, b, c): (f32, f32, f32)| Ok(ground.settle(a, b, c)))?)?;
         game.set(
             "raycast",
@@ -95,12 +133,12 @@ fn west_ronfaure_exit_on_local_ground() {
             .load(
                 r#"
             local walk = require("walk")
-            local goals = require("routes").exits(230,100,{line})
+            local goals = require("routes").exits(from,to,{line})
             local c = line.centre
-            local start = { x=c.x, z=c.z+12 }
+            local start = { x=sx, z=sz }
             start.y = assert(game.floor(start.x,start.z,c.y), "no ground at start")
             local step = walk.search(start,goals)
-            for i=1,2000 do
+            for i=1,12000 do
               local done,path = step()
               if done then return assert(path, "no path to exit") end
             end

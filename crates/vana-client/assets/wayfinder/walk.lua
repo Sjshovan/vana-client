@@ -28,6 +28,7 @@ local function trace(a, x, z)
 end
 
 function M.reaches(a, b)
+  if nav and nav.reaches and b.y then return nav.reaches(a,b) end
   local y = trace(a, b.x, b.z)
   return y and (not b.y or math.abs(y - b.y) <= (b.tolerance or 1.25))
 end
@@ -68,6 +69,13 @@ end
 
 -- Start on the actual player position, with separate cells for vertically stacked floors.
 function M.search(start, goals)
+  if nav and nav.step then
+    return function()
+      local done, path = nav.step(start,goals)
+      start, goals = nil, nil
+      return done, path
+    end
+  end
   local deadline
   local function search()
     local best, heap, count = {}, {}, 0

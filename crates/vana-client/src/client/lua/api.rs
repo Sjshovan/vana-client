@@ -250,6 +250,9 @@ pub(super) fn install(
     me.set("api", super::manifest::API)?;
     me.set("path", vm.dir.to_string_lossy().as_ref())?;
     g.set("mod", me)?;
+    if m.id == "wayfinder" {
+        super::navigation::install(lua)?;
+    }
 
     // print and log: the chat log (dim) and vana-client.log.
     let id = m.id.clone();

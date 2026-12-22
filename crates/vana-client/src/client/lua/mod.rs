@@ -16,6 +16,7 @@ mod ipc;
 pub(super) mod lobby;
 mod manifest;
 mod native;
+mod navigation;
 mod net;
 mod pattern;
 mod process;

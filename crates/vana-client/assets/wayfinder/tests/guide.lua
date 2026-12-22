@@ -1,3 +1,4 @@
+nav = nil -- also exercise the standalone Lua fallback without a live native world.
 local Guide = require("guide")
 local me = { zone=232, pos={x=0, y=0, z=0} }
 local line = { name="z6g0xxxx", centre={x=10, y=0, z=0}, size={x=1,y=4,z=8},

@@ -31,6 +31,7 @@ path = "../vana-touch-pad"
 path = "../vana-touch-pad"
 
 [dependencies]
+vana-navigation = { path = "../vana-navigation" }
 anyhow = "1.0.104"
 bytemuck = { version = "1.25.2", features = ["derive"] }
 clap = { version = "4.6.7", features = ["derive"] }
