@@ -112,6 +112,15 @@ impl Search {
         )
     }
 
+    fn enqueue(&mut self, p: Vec3, parent: usize) {
+        let h = self.goals.iter().map(|g| distance(p, g.centre)).fold(f32::INFINITY, f32::min);
+        let cost = self.nodes[parent].cost + distance(self.nodes[parent].p, p);
+        let estimate = cost + if self.rejoining { h } else { 1.65 * h };
+        if self.best.is_none_or(|best| estimate < best.0) {
+            self.open.push(Edge(Node { p, cost, parent: Some(parent) }, estimate));
+        }
+    }
+
     /// Only sweep edges when they reach the front of the queue. A rejected approach leaves
     /// the cell available from another direction. Keep floors separate at bridges and tunnels.
     pub fn advance(&mut self, ground: &impl Terrain, budget: Duration) -> Progress {
@@ -124,7 +133,11 @@ impl Search {
                 return self.finish(index, at);
             }
             if limit || self.open.is_empty() {
-                if self.step > 2. {
+                // A short route can miss a staircase entirely on the two-yalm
+                // grid. Retry small exhausted components with the same finer
+                // search used on long legs. Keep the full search cap and
+                // off-route connector costs unchanged.
+                if self.step > 2. || (self.step == 2. && !self.rejoining && !limit && self.nodes.len() <= 4096) {
                     self.step = 1.5;
                     self.seed();
                 } else {
@@ -139,7 +152,24 @@ impl Search {
                 continue;
             }
             if let Some(i) = node.parent {
-                let Some(at) = ground.traverse(self.nodes[i].p, node.p) else { continue };
+                let from = self.nodes[i].p;
+                let Some(at) = ground.traverse(from, node.p) else {
+                    // A stair can be walkable end-to-end even when our feet won't
+                    // settle on the riser. On the fine pass only, queue the far
+                    // landing for a full collision sweep, never a jump.
+                    let len = distance(from, node.p);
+                    if self.step == 1.5 && len < 2.2 {
+                        let mut landing = from + (node.p - from) * if len < 2. { 4. } else { 3. };
+                        landing.y = from.y;
+                        if let Some(y) = ground.height(landing, 2.) {
+                            landing.y = y;
+                            if !self.closed.contains(&self.key(landing)) {
+                                self.enqueue(landing, i);
+                            }
+                        }
+                    }
+                    continue;
+                };
                 node.p = at;
             }
             if !self.closed.insert(self.key(node.p)) {
@@ -181,12 +211,7 @@ impl Search {
                     if self.closed.contains(&self.key(next)) {
                         continue;
                     }
-                    let h = self.goals.iter().map(|g| distance(next, g.centre)).fold(f32::INFINITY, f32::min);
-                    let cost = node.cost + len;
-                    let estimate = cost + if self.rejoining { h } else { 1.65 * h };
-                    if self.best.is_none_or(|best| estimate < best.0) {
-                        self.open.push(Edge(Node { p: next, cost, parent: Some(index) }, estimate));
-                    }
+                    self.enqueue(next, index);
                 }
             }
         }

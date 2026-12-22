@@ -20,7 +20,12 @@ impl Terrain for Ground {
             return None;
         }
         let got = self.walk(from, to, 1.2);
-        (got.distance(to) < 0.12).then_some(got)
+        // A sweep can finish partway through a stair step. Only allow the
+        // extra vertical margin if the feet actually reached the requested
+        // horizontal position. Continue from the simulated height.
+        let diff = got - to;
+        let on_step = diff.x.hypot(diff.z) < 0.02 && diff.y.abs() <= 0.30;
+        (diff.length() < 0.12 || on_step).then_some(got)
     }
 }
 

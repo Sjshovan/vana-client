@@ -2,6 +2,51 @@ use glam::Vec3;
 use std::time::Duration;
 use vana_navigation::{Goal, Progress, Search, Terrain};
 
+#[test]
+fn short_walk_can_find_a_narrow_landing_between_grid_columns() {
+    struct Landing;
+    impl Terrain for Landing {
+        fn height(&self, p: Vec3, _: f32) -> Option<f32> {
+            (p.x.abs() < 6. && p.z.abs() < 15. && (!(2.0..=9.0).contains(&p.z) || (p.x - 1.5).abs() < 0.4))
+                .then_some(0.)
+        }
+        fn traverse(&self, a: Vec3, b: Vec3) -> Option<Vec3> {
+            (0..=10).all(|i| self.height(a.lerp(b, i as f32 / 10.), 0.).is_some()).then_some(b)
+        }
+    }
+    let goal = Goal { centre: Vec3::new(0., 0., 12.), tolerance: 0.25 };
+    let mut search = Search::new(Vec3::ZERO, vec![goal]);
+    loop {
+        if let Progress::Finished(path) = search.advance(&Landing, Duration::from_millis(5)) {
+            let path = path.expect("walk across the narrow landing");
+            assert!(path.windows(2).all(|p| Landing.traverse(p[0], p[1]).is_some()));
+            break;
+        }
+    }
+}
+
+#[test]
+fn can_cross_stairs_where_the_ramp_is_not_a_valid_stopping_point() {
+    struct Ramp;
+    impl Terrain for Ramp {
+        fn height(&self, p: Vec3, _: f32) -> Option<f32> {
+            (p.x.abs() < 0.5 && p.z >= 0. && p.z <= 16.).then_some(((p.z - 6.) / 4.).clamp(0., 1.))
+        }
+        fn traverse(&self, a: Vec3, b: Vec3) -> Option<Vec3> {
+            ((b.z <= 6. || b.z >= 10.) && a.distance(b) < 8.).then_some(b)
+        }
+    }
+    let goal = Goal { centre: Vec3::new(0., 1., 15.), tolerance: 0.25 };
+    let mut search = Search::new(Vec3::ZERO, vec![goal]);
+    loop {
+        if let Progress::Finished(path) = search.advance(&Ramp, Duration::from_millis(5)) {
+            let path = path.expect("sweep to the far landing");
+            assert!(path.windows(2).all(|p| Ramp.traverse(p[0], p[1]).is_some()));
+            break;
+        }
+    }
+}
+
 // A small room with a wall between two grid columns. Only a swept segment can see it.
 struct Room {
     opening: bool,
