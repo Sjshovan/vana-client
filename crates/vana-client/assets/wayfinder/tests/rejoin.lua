@@ -123,3 +123,65 @@ assert(again.point and walkaround.path==original and starts==1,"a second detour 
 local resumed=settle(24,0)
 assert(resumed.path==original and resumed.point.x>24 and starts==1)
 walk.search=search
+
+-- The nearest point leads left, then doubles back around a bend. An open diagonal
+-- reaches the forward part of the same route. Never take it across a wall.
+local main={}
+for x=0,30,3 do main[#main+1]={x=x,y=0,z=0,remaining=30-x} end
+local function returning(blocked)
+  game.floor=function() return 0 end
+  nav={reaches=function(a,b)
+      if blocked and (a.z-5)*(b.z-5)<=0 and math.max(a.x,b.x)>7 then return false end
+      return walk.distance(a,b)<=6.001
+    end,
+    step=function(start,goals,repair)
+      if not repair then return true,main end
+      local back={}
+      for i,t in ipairs({{9,10,13},{6,10,10},{6,7,7},{6,4,4},{6,0,0}}) do
+        back[i]={x=t[1],y=0,z=t[2],remaining=t[3]}
+      end
+      return true,back
+    end}
+  local route=Guide.new({zone=117,x=30,z=0})
+  me.pos=pt(0,0)
+  route:update(me)
+  me.pos=pt(9,10)
+  route:update(me)
+  local v=route:update(me)
+  assert(route.path==main and v.path[#v.path]==main[#main])
+  local prev=me.pos
+  for _,p in ipairs(v.trail) do
+    assert(nav.reaches(prev,p),"shortcut crosses blocked ground")
+    prev=p
+  end
+  return v,route
+end
+local shortcut,route=returning(false)
+assert(shortcut.point.x>9 and shortcut.point.z<10 and shortcut.distance<32,"take the open diagonal instead of doubling back")
+for i=1,9 do
+  me.pos=pt(9+i*0.6,10-i)
+  local v=route:update(me)
+  assert(v.point and v.point.x>me.pos.x,"do not turn back while walking the diagonal")
+end
+local blocked=returning(true)
+assert(blocked.point.x<9,"respect the opening when a diagonal is blocked")
+
+-- Preserve a long approach, but still check the bend where it meets the leg.
+nav.reaches=function(a,b) return walk.distance(a,b)<=6 end
+nav.step=function(start,goals,repair)
+  if not repair then return true,main end
+  local track={}
+  for z=36,0,-3 do track[#track+1]={x=6,y=0,z=z,remaining=z} end
+  return true,track
+end
+me.pos=pt(0,0)
+local far=Guide.new({zone=117,x=30,z=0})
+far:update(me)
+me.pos=pt(6,36)
+far:update(me)
+local v=far:update(me)
+assert(v.point and v.distance<54,"shorten the join even when the return begins a long way away")
+assert(v.path[#v.path]==main[#main] and v.path[1].z==36 and far.path==main)
+for j=2,#v.path do
+  assert(v.path[j-1].remaining>v.path[j].remaining and nav.reaches(v.path[j-1],v.path[j]))
+end

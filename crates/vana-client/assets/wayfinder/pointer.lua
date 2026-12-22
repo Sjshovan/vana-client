@@ -88,9 +88,9 @@ local function trail(p,nodes)
   end
 end
 
-local last,last_mode
+local last,last_mode,waiting
 function M.clear()
-  last,last_mode=nil,nil
+  last,last_mode,waiting=nil,nil,nil
   draw.clear()
   for _,id in ipairs({"turnCard","distanceCard","ahead","turnMarka1","turnMarka2","turnMarkb1","turnMarkb2",
       "turnMarkc1","turnMarkc2","turnMarkd1","turnMarkd2"}) do hud.remove(id) end
@@ -101,6 +101,15 @@ end
 
 function M.show(me,pin,view,name,screen,u,mode)
   local p=me.pos
+  -- The worker may take several frames. Keep the last checked ribbon in world space
+  -- and the sampled bearing on the player until the replacement is ready.
+  if view.leg and view.status=="Rejoining route" and last and last.path
+      and last.zones==view.zones and last_mode==mode then
+    waiting=waiting or os.clock()
+    if os.clock()-waiting<0.75 then view=last end
+  else
+    waiting=nil
+  end
   if view~=last or last_mode~=mode then
     draw.clear()
     last,last_mode=view,mode

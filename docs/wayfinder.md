@@ -70,8 +70,10 @@ bend. The world draws a short stretch of the trail at a time even when the map s
 
 When a direct connection is blocked or more than six yalms away, the worker uses unweighted A*
 to compare up to 64 nearby points on the remaining route, including the final step onto it. The
-return can bend around terrain. If you stray again, the search still targets the original route.
-On failure the route stays in memory and Navigator retries the connection without pointing through
+return can bend around terrain. At the join, Navigator checks whether a short diagonal farther
+along the same route saves walking. Each segment has to pass the movement check. While a new
+connection is pending, the display holds the last guidance for up to three quarters of a second.
+If you stray again, the search still targets the original route. On failure the route stays in memory and Navigator retries the connection without pointing through
 the obstacle. The Lua fallback uses floor samples and raycasts.
 Searches have limits and can miss narrow passages, moving obstacles, steep surfaces and connections between
 floors. Navigator stops showing the arrow when it cannot find a path. Walk to a different spot

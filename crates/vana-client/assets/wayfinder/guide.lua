@@ -60,7 +60,7 @@ local function nearest(track,p)
   local best,index,dist=nil,nil,math.huge
   local start=track.index
   for i=start,#path-1 do
-    if best and dist<2.5 and path[start].remaining-path[i].remaining>10 then break end
+    if best and dist<2.5 and best.remaining-path[i].remaining>10 then break end
     local q=projection(p,path[i],path[i+1],track.progress)
     local d=walk.distance(p,q)
     if d<dist and math.abs(q.y-p.y)<=2.5 then
@@ -135,14 +135,10 @@ local function bearing(p,trail,turn,offset)
   return first
 end
 
-local function follow(track,p,zones,q,i,d)
-  local node,k=entry(track,p,q,i,d)
-  if not node then return end
-  -- Only actual progress can retire a segment, never a lookahead or a repair target.
-  track.progress,track.index=q.remaining,i
+local function guidance(track,p,zones,node,k,d,trail)
   local path=track.path
   local view={zones=zones,path=path,first=k,turns=track.turns,entry=node,
-              distance=walk.distance(p,node)+node.remaining,trail={node}}
+              distance=walk.distance(p,node)+node.remaining,trail=trail or {node}}
   for _,turn in ipairs(track.turns) do
     if turn.remaining<=node.remaining then view.next_turn=turn break end
   end
@@ -153,6 +149,14 @@ local function follow(track,p,zones,q,i,d)
   view.point=bearing(p,view.trail,view.next_turn,d)
   view.heading={x=view.point.x-p.x,z=view.point.z-p.z}
   return view
+end
+
+local function follow(track,p,zones,q,i,d)
+  local node,k=entry(track,p,q,i,d)
+  if not node then return end
+  -- Only actual progress can retire a segment, never a lookahead or a repair target.
+  track.progress,track.index=q.remaining,i
+  return guidance(track,p,zones,node,k,d)
 end
 
 -- Only collect targets when the player actually leaves the route. Give the worker
@@ -183,23 +187,71 @@ local function targets(self,p)
   return goals,choices
 end
 
--- A connector is a temporary view of the route. Never splice into the main leg,
--- even when a second deviation happens before the first repair is complete.
+-- Pull the return taut across the join, using the same short walking sweeps
+-- as the zone smoother. The original leg and all its distances remain intact.
+local function chord(start,goal)
+  local distance=walk.distance(start,goal)
+  if distance<0.1 or distance>24 then return end
+  local count=math.ceil(distance/3.75)
+  start={x=start.x,y=start.y,z=start.z,remaining=distance+goal.remaining}
+  local a=start
+  local points={}
+  for n=1,count do
+    local b=sample(start,goal,n/count)
+    if n<count then b.y=game.floor(b.x,b.z,a.y) end
+    if not b.y or not walk.reaches(a,b) then return end
+    points[n]={x=a.x,y=a.y,z=a.z,remaining=distance*(count+1-n)/count}
+    a=b
+  end
+  points[count+1]=goal
+  return points
+end
+
+local function joined(path,bridge,anchor,index)
+  local points={}
+  for j=1,#bridge-1 do
+    local n=bridge[j]
+    points[j]={x=n.x,y=n.y,z=n.z,remaining=n.remaining+anchor.remaining}
+  end
+  points[#points+1]=anchor
+  for j=index+1,#path do points[#points+1]=path[j] end
+  return {path=points,index=1,turns=routes.turns(points)}
+end
+
+-- The shortest way to touch the line can lead straight back the way we came.
+-- Compare the combined distance, including the walk after landing on the line.
 local function connect(self,bridge,choices)
   local last=bridge and bridge[#bridge]
   if not last then return end
   for i=1,math.min(#choices,64) do
     local target=choices[i]
-    local anchor=target.at
+    local anchor,index=target.at,target.index
     if walk.distance(anchor,last)<0.15 and math.abs(anchor.y-last.y)<0.5 then
-      local joined={}
-      for j=1,#bridge-1 do
-        local n=bridge[j]
-        joined[j]={x=n.x,y=n.y,z=n.z,remaining=n.remaining+anchor.remaining}
+      local cut=1
+      while cut<#bridge and bridge[cut].remaining>16 do cut=cut+1 end
+      local start,path=bridge[cut],self.path
+      local cost=start.remaining+anchor.remaining
+      local ahead=math.min(16,math.max(6,start.remaining))
+      local far=index
+      while far<#path and anchor.remaining-path[far+1].remaining<=ahead do far=far+1 end
+      for j=far,math.max(index+1,far-3),-1 do
+        local goal=path[j]
+        if walk.distance(start,goal)+goal.remaining<cost-0.5 then
+          local shortcut=chord(start,goal)
+          if shortcut then
+            local prefix={}
+            for k=1,cut-1 do
+              local p=bridge[k]
+              prefix[k]={x=p.x,y=p.y,z=p.z,remaining=p.remaining-start.remaining+shortcut[1].remaining}
+            end
+            for _,n in ipairs(shortcut) do prefix[#prefix+1]=n end
+            local detour=joined(path,prefix,goal,j)
+            detour.landing=j
+            return detour
+          end
+        end
       end
-      joined[#joined+1]=anchor
-      for j=target.index+1,#self.path do joined[#joined+1]=self.path[j] end
-      return {path=joined,index=1,turns=routes.turns(joined)}
+      return joined(path,bridge,anchor,index)
     end
   end
 end
@@ -264,6 +316,16 @@ function Guide:update(me)
     return view
   end
   local q,i,d=nearest(self,p)
+  local landing=self.detour and self.detour.landing
+  if landing and d>1.5 and d<=6 and q.remaining>self.path[landing].remaining then
+    -- Keep the checked landing instead of snapping sideways at the sweep limit.
+    local target=self.path[landing]
+    local direct=chord(p,target)
+    if direct then
+      table.remove(direct,1)
+      return guidance(self,p,self.zones,target,landing,0,direct)
+    end
+  end
   if d<=6 then
     local direct=follow(self,p,self.zones,q,i,d)
     if direct then
