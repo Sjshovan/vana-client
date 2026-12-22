@@ -24,13 +24,19 @@ end
 -- Android offers fingers to touch filters before converting them to game pointer events.
 -- Use the actual drawn rectangles. Mouse clicks still go through hud.on.
 local targets, held, pending = {}
-local moving,draw_controls
+local moving,draw_controls,location
+local zone_width,zone_height,zone_page,zone_pages=316,84,1,1
+local zone_rows,zone_key=0,nil
+
+function M.update_location(me)
+  if location then location(me) end
+end
 local pinch,transform
 
 function M.reset(keep_map)
   targets,pending,transform={},nil,nil
   if not keep_map then held,pinch=nil,nil end
-  moving,draw_controls=nil,nil
+  moving,draw_controls,location=nil,nil,nil
 end
 
 local function inside(id, e)
@@ -219,41 +225,54 @@ local function card_drag(screen,u,id,w,h)
   end
 end
 
-function M.guidance(screen,u,view,mode,x,y,label,line)
-  local box,text,_,stroke=kit(screen,u)
+local function clear_rows(after)
+  for i=after+1,zone_rows do
+    hud.remove("zoneTag"..i)
+    hud.remove("zone"..i)
+  end
+  zone_rows=after
+end
+
+function M.clear_zones()
+  clear_rows(0)
+  zone_key=nil
+  for _,id in ipairs({"turnCard","turnStatus","zonePages"}) do hud.remove(id) end
+end
+
+function M.guidance(screen,u,view,mode,x,y,label,line,here,name)
+  local box,text=kit(screen,u)
   local width=math.min(390,34+9*(utf8.len(line) or #line))
   box("distanceCard",x/u-width/2,y/u,width,36,{7,20,38,236},9,9)
   text("distance",x/u,y/u+7,short(line,38),18,pale,false,"center")
-  -- Keep the drag target alive between manoeuvres, including on a straight final leg.
-  local tx,ty=position(screen,u,"turnCard",224,84)
-  box("turnCard",tx,ty,224,84,{17,48,78,250},10,16,teal)
-  local turn=view.next_turn
-  if view.distance then
-    hud.remove("turnStatus")
-    local ahead=math.max(0,math.ceil(view.distance-(turn and turn.remaining or 0)))
-    local suffix=turn and " ahead" or view.zones and view.zones[2] and " to exit" or " to pin"
-    local icon_x,icon_y=tx+34,ty+42
-    if turn and turn.label~="Turn around" then
-      turn_icon(stroke,"turnMark",icon_x,icon_y,turn.label=="Turn left",pale)
-    else
-      local direction=turn and -1 or 1
-      stroke("turnMarka",icon_x,icon_y+10*direction,0,-20*direction,2.2,pale)
-      stroke("turnMarkb",icon_x,icon_y-10*direction,7,7*direction,2.2,pale)
-      stroke("turnMarkc",icon_x,icon_y-10*direction,-7,7*direction,2.2,pale)
-      hud.remove("turnMarkd1")
-      hud.remove("turnMarkd2")
-    end
-    text("maneuver",tx+62,ty+14,turn and turn.label or "Continue",22,pale,true)
-    text("ahead",tx+62,ty+47,ahead..(ahead==1 and " yalm" or " yalms")..suffix,16,{180,226,223,255})
-  else
-    hud.remove("maneuver")
-    for _,part in ipairs({"a","b","c","d"}) do
-      hud.remove("turnMark"..part.."1")
-      hud.remove("turnMark"..part.."2")
-    end
-    text("turnStatus",tx+16,ty+15,view.status or "Finding path",18,pale,true)
-    text("ahead",tx+16,ty+46,short(label,21),16,{180,226,223,255})
+  -- Keep Here and Next in view. Long itineraries page through the later stops on tap.
+  local hops=view.zones or {here}
+  local key=table.concat(hops,",")
+  if key~=zone_key then zone_page,zone_key=1,key end
+  zone_pages=math.max(1,math.ceil((#hops-2)/4))
+  local more=zone_pages>1
+  local first=3+(zone_page-1)*4
+  local rows=2+math.max(0,math.min(4,#hops-first+1))
+  local status=not view.distance and view.status
+  zone_height=20+rows*29+((status or more) and 26 or 0)
+  local tx,ty=position(screen,u,"turnCard",zone_width,zone_height)
+  box("turnCard",tx,ty,zone_width,zone_height,{17,48,78,250},10,16,teal)
+  clear_rows(rows)
+  local function row(i,tag,value,col)
+    local top=ty+11+(i-1)*29
+    text("zoneTag"..i,tx+14,top+2,tag,15,col,true)
+    local n=utf8.len(value) or #value
+    text("zone"..i,tx+72,top,short(value,29),n>24 and 13 or n>20 and 15 or 17,pale,i<=2)
   end
+  row(1,"Here",name(hops[1] or here),teal)
+  row(2,hops[2] and "Next" or "Goal",hops[2] and name(hops[2]) or label,gold)
+  for i=3,rows do
+    local j=first+i-3
+    row(i,j==#hops and "Goal" or tostring(j-1),name(hops[j]),muted)
+  end
+  if more then text("zonePages",tx+zone_width-14,ty+zone_height-29,"Tap  "..zone_page.."/"..zone_pages,14,teal,true,"right")
+  else hud.remove("zonePages") end
+  if status then text("turnStatus",tx+14,ty+zone_height-29,short(status,24),15,muted)
+  else hud.remove("turnStatus") end
   local title=mode=="arrow" and "Arrow" or mode=="trail" and "Trail" or "Both"
   local remaining=view.distance and (math.ceil(view.distance).." y this zone") or view.status or label
   local left,top=position(screen,u,"guiding",375,72)
@@ -298,7 +317,9 @@ function M.show(me,screen,u,state,app,arrive)
     elseif active then
       local function idle() end
       local drag=card_drag(screen,u,"guiding",375,72)
-      click("turnCard",idle,card_drag(screen,u,"turnCard",224,84))
+      click("turnCard",function() zone_page=zone_page%zone_pages+1 end,function(e)
+        card_drag(screen,u,"turnCard",zone_width,zone_height)(e)
+      end)
       click("guiding",idle,drag)
       click("route",function() app.reopen(true) end,drag)
       click("end",function() app.go(nil) end,drag)
@@ -496,12 +517,33 @@ function M.show(me,screen,u,state,app,arrive)
       if preview then tx,ty=ax,ay end
     end
     if local_pin then tx,ty=project(pin) end
-    local px,py=project(me.pos)
-    if visible(px,py) then
+    -- Update only the marker while turning in place. Rebuilding the panel cancels map gestures.
+    local last_x,last_y,last_heading
+    location=function(player)
+      local px,py=project(player.pos)
+      local angle=player.heading
+      if px==last_x and py==last_y and angle==last_heading then return end
+      last_x,last_y,last_heading=px,py,angle
+      if not visible(px,py) then
+        for _,id in ipairs({"accuracy","halo","location","heading","headingEdge"}) do hud.remove(id) end
+        return
+      end
       dot("accuracy",px,py,23,{48,152,255,78},nil,9)
       dot("halo",px,py,12,pale,nil,10)
       dot("location",px,py,9,{55,146,255,255},nil,11)
+      if angle then
+        local dx,dy=math.cos(angle),math.sin(angle)
+        local function arrow(id,length,r,w,col,layer)
+          tri(id,px,py,length*dx,length*dy,r*dx-w*dy,r*dy+w*dx,r*dx+w*dy,r*dy-w*dx,col,layer)
+        end
+        arrow("headingEdge",28,10,10,pale,10)
+        arrow("heading",24,11,7,{30,111,236,255},11)
+      else
+        hud.remove("headingEdge")
+        hud.remove("heading")
+      end
     end
+    location(me)
     if visible(tx,ty) then
       local function marker(x,y)
         local sign=y<50 and 1 or -1

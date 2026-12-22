@@ -25,6 +25,7 @@ the Lua files alone cannot add these features to an older client.
 ## Directions
 
 - Tap **Open** under **Navigator** or enter `//gps`. Pinch to zoom around your fingers and drag the map to pan.
+  The blue dot marks your position. Its pointer shows your heading as you turn, even while standing still.
   Tap an owned map to drop a pin. **Rename** opens Android text input. **Clear** discards a proposed destination.
 - Drag a pin for fine adjustments. With a local pin already guiding you, drag it or tap a new spot to update
   the route on release. **Undo** restores the previous pin. **Move** also lets you tap a new spot.
@@ -34,13 +35,15 @@ the Lua files alone cannot add these features to an older client.
   The map shows the remaining route in this zone when a map is available. Later zones are provisional
   until their terrain loads. Distances are in yalms. Tap **Start** to begin guidance to a new destination.
 - Choose **Arrow**, **Trail** or **Both**. The arrow follows the next few yalms of the checked path up to the next turn.
-  The turn card shows **Continue** and the distance to the exit or pin when no turns remain. It shows
-  the search status while waiting for a route. Drag it and the **Route / End** card independently.
+  The movable zone card shows **Here**, **Next** and the remaining stops. Tap to page through longer routes.
+  Turn-by-turn instructions are in **View steps**. Drag the zone card and **Route / End** independently.
   Navigator remembers both positions for your account. A tap activates a button, while a drag moves the whole card. The game never moves for you.
 - **Start** replaces the single active destination. Tap **Route** to review the steps or change the display.
-- **X** hides Navigator. Open it again to return to **Directions** or **Steps** with your zoom, position
-  on the map and guidance selection intact. A preview stays a preview until you tap **Start**.
-  **Resume** returns to the field. Each new zone gets its own route when the terrain loads.
+- **X** hides Navigator. With guidance active, opening it again returns directly to **Directions** with
+  **Resume**. A different preview won't displace your route until you tap **Start**. With no active route,
+  a hidden preview retains your steps, zoom and map position. Each new zone gets its own leg as terrain loads.
+- Enable [Mini Map](gamepad.md#mini-map) in the Tools drawer to see the current leg, destination and saved
+  pins while Navigator is tucked away. Turning Mini Map off keeps guidance running.
 - The **Back** arrow returns from **Steps** to **Directions**, then to the map. Guidance continues
   until you tap **End** or enter `//gps clear`. The compass switches between fitting the route and
   the full map page. The route line dims while you place a pin.

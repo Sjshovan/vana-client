@@ -91,8 +91,7 @@ function app.preview(pin,mode,cached)
   state.steps=false
 end
 
--- Leave the active guide running in the field. A separate, unstarted preview can
--- keep its checked leg too. Only one guide can own the native search at a time.
+-- The active destination owns Resume. Cache an unstarted preview only when no route is active.
 function app.close()
   if state and state.mode=="preview" then
     directions={pin=state.pin,guidance=state.guidance,steps=state.steps,page=state.page,
@@ -101,8 +100,8 @@ function app.close()
     if not active then
       directions.cached=guide
       guide,view=nil,nil
-    elseif guide and not same(guide.pin,active) and guide.path and not guide.search then
-      directions.cached=guide
+    elseif not same(state.pin,active) then
+      directions=nil
     end
   end
   app.open(nil)
@@ -111,9 +110,9 @@ end
 function app.reopen(route)
   local active=storage.character.destination
   local saved=directions
-  if saved and (not route or same(saved.pin,active)) then
+  if saved and (not active or same(saved.pin,active)) then
     app.preview(saved.pin,saved.guidance,saved.cached)
-    state.steps,state.page=saved.steps,saved.page
+    if not active then state.steps,state.page=saved.steps,saved.page end
     state.camera,state.overview=saved.camera,saved.overview
   elseif active and (route or saved~=false) then
     app.preview(active)
@@ -329,7 +328,7 @@ events.on("frame",function(dt)
     panel.show(me,s,u,state,app,arrive)
     screen_key=key
   end
-  if state then return end
+  if state then panel.update_location(me) return end
   if arrive or not pin then publish(me.zone,pin) return end
   guide=guide or Guide.new(pin)
   elapsed=elapsed+dt

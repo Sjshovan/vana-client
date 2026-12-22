@@ -55,21 +55,21 @@ hud.text=function(id,item) hud_items[id]=item end
 hud.bubble,hud.rect,hud.tri=hud.text,hud.text,hud.text
 hud.remove=function(id) hud_items[id]=nil end
 pointer.show(me,pin,b,tostring,{width=800,height=400},1,"both")
-assert(hud_items.maneuver and hud_items.maneuver.text:find("Turn left"))
+assert(hud_items.zone1 and hud_items.zone1.text=="117" and not hud_items.maneuver)
 local function paint(v)
   pointer.show(me,pin,v,tostring,{width=800,height=400},1,"both")
 end
-paint({distance=20,point=b.point,next_turn={label="Turn right",remaining=15}})
-assert(hud_items.turnCard and hud_items.maneuver.text=="Turn right" and hud_items.ahead.text=="5 yalms ahead")
-paint({distance=15,point=b.point})
-assert(hud_items.turnCard and hud_items.maneuver.text=="Continue" and not hud_items.turnMarkd1,
-  "keep the card after the final turn and clear the old turn symbol")
+paint({distance=20,zones={117,116,241},point=b.point,next_turn={label="Turn right",remaining=15}})
+assert(hud_items.turnCard and hud_items.zone2.text=="116" and hud_items.zone3.text=="241")
+paint({distance=15,zones={116,241},point=b.point})
+assert(hud_items.zone1.text=="116" and hud_items.zone2.text=="241" and not hud_items.zone3,
+  "remove completed stops after a zone change")
 paint(b)
-assert(hud_items.maneuver.text=="Turn left" and hud_items.turnMarkd1)
+assert(hud_items.zoneTag2.text=="Goal" and not hud_items.zone3)
 local old_line=hud_items.distance.text
 for i=1,12 do
   pointer.show(me,pin,{leg=path,zones=b.zones,first=1,status="Rejoining route"},tostring,{width=800,height=400},1,"both")
-  assert(tris.arrow1 and tris.trail1 and hud_items.maneuver and hud_items.distance.text==old_line,
+  assert(tris.arrow1 and tris.trail1 and hud_items.zone1 and hud_items.distance.text==old_line,
     "keep the arrow, checked trail and turn card through a pending repair")
 end
 pointer.show(me,pin,{leg=path,zones=b.zones,first=1,status="No safe return found"},tostring,{width=800,height=400},1,"both")
@@ -77,7 +77,7 @@ assert(not tris.arrow1 and not tris.trail1 and not hud_items.maneuver,"drop stal
 assert(hud_items.turnCard and hud_items.turnStatus and not hud_items.turnMarka1,
   "failed repairs leave a status card without a stale arrow")
 pointer.clear()
-assert(not hud_items.maneuver and not hud_items.turnCard and not hud_items.turnStatus)
+assert(not hud_items.maneuver and not hud_items.turnCard and not hud_items.turnStatus and not hud_items.zone1)
 local function show(mode)
   pointer.show(me,pin,fixed,tostring,{width=800,height=400},1,mode)
 end

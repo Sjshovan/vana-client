@@ -92,12 +92,10 @@ local last,last_mode,waiting
 function M.clear()
   last,last_mode,waiting=nil,nil,nil
   draw.clear()
-  for _,id in ipairs({"turnCard","distanceCard","ahead","turnMarka1","turnMarka2","turnMarkb1","turnMarkb2",
-      "turnMarkc1","turnMarkc2","turnMarkd1","turnMarkd2"}) do hud.remove(id) end
+  panel.clear_zones()
+  hud.remove("distanceCard")
   hud.remove("distance")
   hud.remove("stops")
-  hud.remove("maneuver")
-  hud.remove("turnStatus")
 end
 
 function M.show(me,pin,view,name,screen,u,mode)
@@ -131,6 +129,6 @@ function M.show(me,pin,view,name,screen,u,mode)
   local next_zone=view.zones and view.zones[2]
   local label=next_zone and name(next_zone) or pin.label or name(pin.zone)
   local line=view.distance and ("%d y"):format(math.ceil(view.distance)) or view.status
-  panel.guidance(screen,u,view,mode,x,y,label,label.." · "..(line or "Finding path"))
+  panel.guidance(screen,u,view,mode,x,y,label,label.." · "..(line or "Finding path"),me.zone,name)
 end
 return M
