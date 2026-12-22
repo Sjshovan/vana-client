@@ -85,24 +85,24 @@ public class VanaClientNativeActivity extends NativeActivity {
         }
     }
     private long speechId;
-    private static native void nativeDictation(long id, String words, boolean unavailable);
+    private static native void nativeDictation(long id, String[] words, boolean unavailable);
 
     public void dictate(long id) {
         runOnUiThread(() -> {
             if (isFinishing() || isDestroyed() || speechId != 0) {
-                nativeDictation(id, "", true);
+                nativeDictation(id, new String[0], true);
                 return;
             }
             Intent intent = new Intent(RecognizerIntent.ACTION_RECOGNIZE_SPEECH);
             intent.putExtra(RecognizerIntent.EXTRA_LANGUAGE_MODEL, RecognizerIntent.LANGUAGE_MODEL_FREE_FORM);
-            intent.putExtra(RecognizerIntent.EXTRA_MAX_RESULTS, 1);
+            intent.putExtra(RecognizerIntent.EXTRA_MAX_RESULTS, 3);
             intent.putExtra(RecognizerIntent.EXTRA_PROMPT, "Dictate text to review in Vana");
             speechId = id;
             try {
                 startActivityForResult(intent, SPEECH_REQUEST);
             } catch (android.content.ActivityNotFoundException | SecurityException e) {
                 speechId = 0;
-                nativeDictation(id, "", true);
+                nativeDictation(id, new String[0], true);
             }
         });
     }
@@ -125,8 +125,9 @@ public class VanaClientNativeActivity extends NativeActivity {
         speechId = 0;
         ArrayList<String> words = result == RESULT_OK && data != null
                 ? data.getStringArrayListExtra(RecognizerIntent.EXTRA_RESULTS) : null;
-        String text = words == null || words.isEmpty() ? null : words.get(0);
-        nativeDictation(id, text == null ? "" : text, result != RESULT_OK && result != RESULT_CANCELED);
+        String[] readings = words == null ? new String[0]
+                : words.subList(0, Math.min(3, words.size())).toArray(new String[0]);
+        nativeDictation(id, readings, result != RESULT_OK && result != RESULT_CANCELED);
     }
 
     @Override

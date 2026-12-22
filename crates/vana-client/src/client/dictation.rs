@@ -1,5 +1,7 @@
 //! Single-utterance Android dictation. Recognised words are drafts, never key presses.
 
+mod cues;
+
 fn clean(s: &str) -> String {
     s.split_whitespace()
         .map(|w| w.chars().filter(|c| !c.is_control() && !crate::dat::font::is_phrase(*c)).collect::<String>())
@@ -44,7 +46,13 @@ fn interpret(
     phrase: impl Fn(&str) -> Option<[u8; 4]>,
 ) -> (String, bool) {
     let text = clean(spoken);
-    let words: Vec<_> = text.split_whitespace().collect();
+    let mut words: Vec<_> = text.split_whitespace().collect();
+    if (new_line || after_slash)
+        && words.len() >= 2
+        && let Some((name, count)) = cues::repair(&key(words[0]), &key(words[1]), &words)
+    {
+        words.splice(..count, [name]);
+    }
     let token = |n: usize| words.get(n).map_or_else(String::new, |w| key(w));
     let first = token(0);
     let second = token(1);
@@ -109,6 +117,28 @@ fn interpret(
     (text, false)
 }
 
+/// If Android offered multiple readings of a single explicit emote, accept a unique
+/// game match. Never use a lower-ranked transcript for message text or other commands.
+fn resolve_emote<'a>(top: &str, others: impl Iterator<Item = &'a str>, valid: impl Fn(&str) -> bool) -> String {
+    let name = |s: &str| {
+        let mut words = s.split_whitespace();
+        let cue = key(words.next()?);
+        let word = key(words.next()?);
+        (matches!(cue.as_str(), "emote" | "emotes") && !word.is_empty() && words.next().is_none()).then_some(word)
+    };
+    if name(top).is_none_or(|s| valid(&s)) {
+        return top.to_owned();
+    }
+    let mut choice = None;
+    for candidate in others.take(2).filter_map(name).filter(|s| valid(s)) {
+        if choice.as_ref().is_some_and(|previous| *previous != candidate) {
+            return top.to_owned();
+        }
+        choice = Some(candidate);
+    }
+    choice.map_or_else(|| top.to_owned(), |s| format!("/{s}"))
+}
+
 fn known_command(name: &str, emote: bool) -> bool {
     if emote { super::textcmd::is_game_emote(name) } else { super::textcmd::is_game_command(name) }
 }
@@ -119,8 +149,8 @@ pub(super) use android::*;
 #[cfg(target_os = "android")]
 mod android {
     use super::super::{World, fep, swkbd, text_field_open};
-    use super::{Pending, accept, clean, interpret, known_command, phrase_id};
-    use jni::objects::{JClass, JString};
+    use super::{Pending, accept, clean, interpret, known_command, phrase_id, resolve_emote};
+    use jni::objects::{JClass, JObjectArray, JString};
     use std::sync::{
         Mutex,
         atomic::{AtomicI64, Ordering},
@@ -135,18 +165,25 @@ mod android {
 
     // The activity runs on the UI thread. Only the requesting keyboard can take its result.
     static NEXT: AtomicI64 = AtomicI64::new(1);
-    static RESULT: Mutex<Option<(i64, String, bool)>> = Mutex::new(None);
+    static RESULT: Mutex<Option<(i64, Vec<String>, bool)>> = Mutex::new(None);
 
     #[unsafe(no_mangle)]
     pub extern "system" fn Java_org_vanaclient_VanaClientNativeActivity_nativeDictation(
         mut env: jni::JNIEnv<'_>,
         _class: JClass<'_>,
         id: i64,
-        text: JString<'_>,
+        text: JObjectArray<'_>,
         unavailable: jni::sys::jboolean,
     ) {
         let _ = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
-            let words: String = env.get_string(&text).map(Into::into).unwrap_or_default();
+            let count = env.get_array_length(&text).unwrap_or(0).min(3);
+            let words = (0..count)
+                .map(|i| {
+                    let value = env.get_object_array_element(&text, i).ok().map(JString::from)?;
+                    env.get_string(&value).ok().map(String::from)
+                })
+                .map(Option::unwrap_or_default)
+                .collect();
             if let Ok(mut slot) = RESULT.lock() {
                 *slot = Some((id, words, unavailable != 0));
             }
@@ -197,7 +234,7 @@ mod android {
     }
 
     pub(in crate::client) fn update(w: &mut World, focus: Option<egui::Id>) {
-        let Some((id, words, unavailable)) = RESULT.lock().ok().and_then(|mut r| r.take()) else {
+        let Some((id, readings, unavailable)) = RESULT.lock().ok().and_then(|mut r| r.take()) else {
             return;
         };
         let Some(k) = w.swkbd.as_mut() else {
@@ -206,6 +243,8 @@ mod android {
         if !k.speech.pending.is_some_and(|p| p.0 == id) {
             return;
         }
+        let mut readings = readings.into_iter();
+        let words = readings.next().unwrap_or_default();
         let valid = accept(&mut k.speech.pending, id, w.typing, focus, &words);
         if unavailable {
             w.chat.push_colour("Speech input is unavailable.".to_owned(), super::super::lua::ERROR);
@@ -238,6 +277,9 @@ mod android {
         let (mut draft, suggest) = interpret(&spoken, after_slash, new_line, known_command, |term| {
             phrase_id(w.battle.as_ref()?.phrases.as_ref()?, term)
         });
+        if new_line && !suggest && draft == spoken {
+            draft = resolve_emote(&spoken, readings.as_slice().iter().map(String::as_str), |s| known_command(s, true));
+        }
         if let Some(k) = w.swkbd.as_mut() {
             k.speech.translate_next = suggest && draft.is_empty();
         }
@@ -273,6 +315,60 @@ mod tests {
             |key| (key == "hello").then_some([2, 2, 3, 4]),
         )
     }
+    #[test]
+    fn speech_understands_unseen_cues_without_rewriting_conversation() {
+        for (heard, want) in [
+            ("Link shelt Ready to go?", "/linkshell Ready to go?"),
+            ("Partie hello!", "/party hello!"),
+            ("E mode waive", "/wave"),
+            ("Comand heel", "/heal"),
+            ("Forwards slash bow", "/bow"),
+            ("I like the party", "I like the party"),
+            ("Link should be here", "Link should be here"),
+            ("Part of the team", "Part of the team"),
+            ("Sayings are funny", "Sayings are funny"),
+            ("Come and heal me", "Come and heal me"),
+            ("Partygoers", "Partygoers"),
+            ("Commanders wave", "Commanders wave"),
+            ("Remote wave", "Remote wave"),
+            ("My party is ready", "My party is ready"),
+            ("Partly sunny", "Partly sunny"),
+            ("I meant link shelt hello", "I meant link shelt hello"),
+            ("Partygo now", "Partygo now"),
+            ("Link sharing works", "Link sharing works"),
+            ("Link. Shelt hello", "Link. Shelt hello"),
+            ("Emotive wave", "Emotive wave"),
+            ("Commandment wave", "Commandment wave"),
+            ("Comand missing", "Comand missing"),
+            ("Emoat wave", "/wave"),
+            ("Pardy chat hello", "/party hello"),
+            ("Lynk shell hello", "/linkshell hello"),
+            ("E mode missing", "E mode missing"),
+        ] {
+            assert_eq!(draft(heard, false), (want.into(), false), "{heard}");
+        }
+        for s in ["Partie hello", "Comand heel", "E mode wave", "Link shelt OK"] {
+            assert_eq!(interpret(s, false, false, |_, _| true, |_| None), (s.into(), false));
+            assert_eq!(interpret(s, false, true, |_, _| false, |_| None), (s.into(), false));
+        }
+        assert_eq!(draft("Otto translate hello", false), (super::super::fep::block([2, 2, 3, 4]), false));
+    }
+
+    #[test]
+    fn alternatives_can_resolve_an_explicit_emote_but_never_replace_a_message() {
+        let resolve = |top, alternatives: &[&str]| {
+            resolve_emote(top, alternatives.iter().copied(), |name| matches!(name, "wave" | "bow"))
+        };
+        assert_eq!(resolve("Emote weigh", &["Emote wave"]), "/wave");
+        assert_eq!(resolve("Emote weigh", &["Emote bow", "Emote wave"]), "Emote weigh");
+        assert_eq!(resolve("Emote bow", &["Emote wave"]), "Emote bow");
+        assert_eq!(resolve("Emote weigh", &["command wave", "emote logout"]), "Emote weigh");
+        assert_eq!(resolve("Weigh", &["emote wave"]), "Weigh");
+        assert_eq!(resolve("Party wait", &["emote wave"]), "Party wait");
+        assert_eq!(resolve("Emote weigh now", &["Emote wave"]), "Emote weigh now");
+        assert_eq!(resolve("Emote weigh", &[]), "Emote weigh");
+    }
+
     #[test]
     fn commands_and_emotes_are_only_expanded_when_requested() {
         for (s, want) in [
