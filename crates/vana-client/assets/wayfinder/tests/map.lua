@@ -20,6 +20,7 @@ local screen={width=800,height=400,ui_scale=1}
 hud.screen = function() return screen end
 hud.text = function(id,spec) ui[id]=spec end
 hud.map = hud.text
+hud.image = hud.text
 hud.bubble,hud.rect,hud.tri=hud.text,hud.text,hud.text
 hud.remove = function(id) ui[id], clicks[id] = nil,nil end
 hud.clear = function() ui,clicks = {},{} end
@@ -42,7 +43,7 @@ local function touch(id,kind,x,y,blocked)
   return handlers.touch({id=id,kind=kind,x=x,y=y,blocked=blocked})
 end
 local gps = assert(ui.gps)
-assert(not ui.gpsLabel and ui.fold11,"use the folded map icon")
+assert(not ui.gpsLabel and ui.mapIcon and ui.mapIcon.path=="map.png","use the folded map icon")
 local x,y = gps.x+10,gps.y+10
 assert(not touch(1,"start",x,y,true))
 assert(not touch(1,"start",10,200))
@@ -71,6 +72,7 @@ tap("start")
 for _=1,10 do frame() end
 assert(shapes.trail1 and not shapes.arrow1 and storage.character.guidance=="trail")
 tap("gps")
+assert(ui.accent and ui.accent.path=="accent.png","use the cyan and violet accent on the map")
 tap("directions")
 tap("modeBoth")
 tap("start")

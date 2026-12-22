@@ -6,15 +6,19 @@ use std::{collections::BTreeMap, fs, path::Path};
 
 const ID: &str = "wayfinder";
 const RECEIPT: &str = ".vana-bundle";
-const FILES: &[(&str, &str)] = &[
-    ("mod.toml", include_str!("../../../assets/wayfinder/mod.toml")),
-    ("init.lua", include_str!("../../../assets/wayfinder/init.lua")),
-    ("guide.lua", include_str!("../../../assets/wayfinder/guide.lua")),
-    ("links.lua", include_str!("../../../assets/wayfinder/links.lua")),
-    ("panel.lua", include_str!("../../../assets/wayfinder/panel.lua")),
-    ("pointer.lua", include_str!("../../../assets/wayfinder/pointer.lua")),
-    ("routes.lua", include_str!("../../../assets/wayfinder/routes.lua")),
-    ("walk.lua", include_str!("../../../assets/wayfinder/walk.lua")),
+const FILES: &[(&str, &[u8])] = &[
+    ("mod.toml", include_bytes!("../../../assets/wayfinder/mod.toml")),
+    ("init.lua", include_bytes!("../../../assets/wayfinder/init.lua")),
+    ("guide.lua", include_bytes!("../../../assets/wayfinder/guide.lua")),
+    ("links.lua", include_bytes!("../../../assets/wayfinder/links.lua")),
+    ("panel.lua", include_bytes!("../../../assets/wayfinder/panel.lua")),
+    ("pointer.lua", include_bytes!("../../../assets/wayfinder/pointer.lua")),
+    ("routes.lua", include_bytes!("../../../assets/wayfinder/routes.lua")),
+    ("walk.lua", include_bytes!("../../../assets/wayfinder/walk.lua")),
+    ("map.png", include_bytes!("../../../assets/wayfinder/map.png")),
+    ("accent.png", include_bytes!("../../../assets/wayfinder/accent.png")),
+    ("panel.png", include_bytes!("../../../assets/wayfinder/panel.png")),
+    ("lucide-license.txt", include_bytes!("../../../assets/wayfinder/lucide-license.txt")),
 ];
 
 pub(super) fn ensure(mods: &Path, data: &Path, cfg: &mut Config) -> Result<bool> {
@@ -42,10 +46,10 @@ fn unchanged(dir: &Path, receipt: &[u8]) -> Result<bool> {
     Ok(serde_json::to_vec(&found)? == receipt)
 }
 
-fn install(mods: &Path, data: &Path, cfg: &mut Config, files: &[(&str, &str)]) -> Result<bool> {
+fn install(mods: &Path, data: &Path, cfg: &mut Config, files: &[(&str, &[u8])]) -> Result<bool> {
     let dest = mods.join(ID);
     let configured = cfg.mods.iter().any(|m| m.name == ID);
-    let hashes: BTreeMap<_, _> = files.iter().map(|(name, text)| (*name, checksum(text.as_bytes()))).collect();
+    let hashes: BTreeMap<_, _> = files.iter().map(|(name, text)| (*name, checksum(text))).collect();
     let receipt = serde_json::to_vec(&hashes)?;
     let current = if dest.try_exists()? {
         if dest.is_symlink() || !dest.join(RECEIPT).is_file() {
@@ -105,12 +109,13 @@ mod tests {
         let data = root.join("mod-data");
         let dir = mods.join(ID);
         let mut cfg = Config::default();
-        let old = [("mod.toml", "name = 'Wayfinder'"), ("init.lua", "-- original")];
+        let old: [(&str, &[u8]); 2] = [("mod.toml", b"name = 'Wayfinder'"), ("init.lua", b"-- original")];
         assert!(install(&mods, &data, &mut cfg, &old)?);
         cfg.mods[0].enabled = false;
         fs::write(data.join("grants.json"), r#"{"wayfinder":[]}"#)?;
         assert!(!ensure(&mods, &data, &mut cfg)?);
         assert!(dir.join("routes.lua").is_file());
+        assert_eq!(fs::read(dir.join("map.png"))?, include_bytes!("../../../assets/wayfinder/map.png"));
         assert!(!cfg.mods[0].enabled);
         assert_eq!(fs::read_to_string(data.join("grants.json"))?, r#"{"wayfinder":[]}"#);
         fs::write(dir.join("init.lua"), "-- edited")?;

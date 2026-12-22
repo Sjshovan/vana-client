@@ -1,7 +1,7 @@
 local links = require("links")
 local M = {}
-local ink,blue,pale={13,24,44,255},{28,47,72,255},{230,242,248,255}
-local gold,teal,muted={255,204,112,255},{130,234,252,255},{159,186,201,255}
+local ink,blue,pale={13,21,40,255},{27,46,72,255},{233,242,255,255}
+local gold,teal,muted={255,204,112,255},{143,243,255,255},{159,186,201,255}
 local zones
 
 function M.name(id)
@@ -124,7 +124,7 @@ local function kit(screen,u)
   return box,text,tri,line,button
 end
 
-local clear,edge,dark,red={0,0,0,1},{64,104,135,255},{8,28,47,255},{245,91,79,255}
+local clear,edge,dark,red={0,0,0,1},{47,93,143,255},{8,28,47,255},{245,91,79,255}
 local function instructions(view,pin,detail)
   local list={}
   local function add(title,sub) list[#list+1]={title=title,sub=sub} end
@@ -162,7 +162,7 @@ function M.guidance(screen,u,view,mode,x,y,label,line)
   local turn=view.next_turn
   if turn and view.distance then
     local ahead=math.max(0,math.ceil(view.distance-turn.remaining))
-    box("turnCard",20,20,224,84,{11,54,60,250},10,16,{52,189,175,255})
+    box("turnCard",20,20,224,84,{17,48,78,250},10,16,teal)
     turn_icon(stroke,"turnMark",54,62,turn.label=="Turn left",pale)
     text("maneuver",82,34,turn.label,22,pale,true)
     text("ahead",82,67,ahead.." yalms ahead",16,{180,226,223,255})
@@ -183,16 +183,7 @@ function M.show(me,screen,u,state,app,arrive)
   if not state then
     local x,y=W-85,22
     box("gps",x,y,60,60,{13,34,57,246},9,20,teal)
-    local dx,dy=17,21
-    for i=0,3 do
-      local sx,sy=x+dx+i*9,y+dy-(i%2)*4
-      line("fold"..i,sx,sy,0,22,2,teal)
-      if i<3 then
-        local rise=i%2==0 and -4 or 4
-        line("north"..i,sx,sy,9,rise,2,teal)
-        line("south"..i,sx,sy+22,9,rise,2,teal)
-      end
-    end
+    hud.image("mapIcon",{path="map.png",x=(x+12)*u,y=(y+12)*u,w=36*u,h=36*u,layer=13})
     click("gps",function() app.open("map") end)
     if arrive then
       local x,y=W/2-176,H/2-113
@@ -204,6 +195,7 @@ function M.show(me,screen,u,state,app,arrive)
     elseif active then
       local x,y=20,H-91
       box("guiding",x,y,375,72,ink,8,15,edge)
+      hud.image("accent",{path="accent.png",x=(x+15)*u,y=y*u,w=345*u,h=2*u,layer=9})
       text("goal",x+17,y+12,short(active.label or M.name(active.zone),17),19,pale,true)
       button("route",x+199,y+13,78,45,"Route",function() app.preview(active) end,blue,pale,edge)
       button("end",x+296,y+13,61,45,"End",function() app.go(nil) end,blue,{255,144,156,255},edge)
@@ -219,9 +211,10 @@ function M.show(me,screen,u,state,app,arrive)
   local function back() app.open("map") end
   box("shade",0,0,W,H,{11,32,40,255},4)
   click("shade",function() end)
-  box("panel",a,0,378,H,ink,8)
+  hud.image("panel",{path="panel.png",x=a*u,y=0,w=378*u,h=H*u,layer=8})
+  hud.image("accent",{path="accent.png",x=(a+16)*u,y=0,w=346*u,h=2.5*u,layer=11})
   click("panel",function() end)
-  box("divider",a,0,1,H,edge,9)
+  box("divider",a,0,1,H,{54,226,255,140},9)
   local function rule(id,y) box(id,left,y,338,1,{43,61,84,255},9) end
   local function link(id,x,y,w,label,fn,colour,align)
     box(id,x,y,w,44,clear,10)

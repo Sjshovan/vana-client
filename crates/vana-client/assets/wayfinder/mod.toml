@@ -1,5 +1,5 @@
 name = "Wayfinder"
-version = "0.4.0"
+version = "0.4.1"
 description = "Preview a walking route, review turns and zone crossings, then follow an arrow, ground trail or both."
 permissions = ["input.capture"]
 
