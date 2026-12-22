@@ -39,6 +39,7 @@ pub(super) struct Pin {
 
 pub(super) struct Row {
     kind: &'static str,
+    distance: Option<u32>,
     pub key: String,
     title: String,
     detail: String,
@@ -115,6 +116,7 @@ impl Guide {
     fn steps(&self, kind: &'static str, key: String, title: &str, description: &str) -> Vec<Row> {
         let row = |detail, pin| Row {
             kind,
+            distance: None,
             key: key.clone(),
             page: self.pages.get(&key).cloned(),
             title: title.into(),
@@ -225,6 +227,7 @@ impl Guide {
                 distance,
                 Row {
                     kind,
+                    distance: Some(distance),
                     key: String::new(),
                     page: None,
                     title: e.name.clone(),
@@ -245,6 +248,7 @@ impl Guide {
             }
             rows.push(Row {
                 kind: "NPCs",
+                distance: None,
                 key: String::new(),
                 page: None,
                 title: name.clone(),
@@ -297,7 +301,8 @@ impl Row {
 
     pub fn item(&self) -> serde_json::Value {
         serde_json::json!({"kind":self.kind, "key":self.key, "title":self.title, "detail":self.detail,
-            "area":self.area, "page":self.page, "available":self.available()})
+            "area":self.area, "page":self.page, "available":self.available(),
+            "zone":self.pin.as_ref().map(|pin| pin.zone), "distance":self.distance})
     }
 
     pub fn available(&self) -> bool {

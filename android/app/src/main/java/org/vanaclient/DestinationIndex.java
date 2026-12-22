@@ -15,12 +15,51 @@ final class DestinationIndex {
     static final class Browser {
         final Map<String, DestinationIndex> books = new HashMap<>();
         private final DestinationIndex active;
-        boolean activeOnly;
+        private final Map<String, String> selected = new HashMap<>();
+
+        String scope(String kind) {
+            return selected.getOrDefault(kind, kind.equals("NPCs") ? "All zones"
+                    : kind.equals("Players") ? "Nearby" : "All " + kind.toLowerCase(Locale.ROOT));
+        }
+
+        void choose(String kind, String scope) { selected.put(kind, scope); }
+
+        List<String> groups(String kind) {
+            List<String> out = new ArrayList<>();
+            if (kind.equals("NPCs")) return java.util.Arrays.asList("Nearby", "This zone", "All zones");
+            if (kind.equals("Players")) return java.util.Arrays.asList("Nearby", "Within 30 yalms", "Over 30 yalms");
+            String label = kind.toLowerCase(Locale.ROOT);
+            out.add("All " + label);
+            out.add("Current " + label);
+            DestinationIndex book = books.get(kind);
+            for (String name : kind.equals("Missions") ? MISSIONS : QUESTS) {
+                if (book == null || book.logs.contains(name)) out.add(name);
+            }
+            return out;
+        }
+
+        List<Item> rows(String kind, String entry, String query, int here) {
+            DestinationIndex source = select(kind);
+            if (source == null) return new ArrayList<>();
+            List<Item> found = source.results(kind, entry, query);
+            if (!entry.isEmpty()) return found;
+            String scope = scope(kind);
+            if (kind.equals("NPCs")) {
+                if (scope.equals("Nearby")) found.removeIf(item -> item.distance < 0);
+                if (scope.equals("This zone")) found.removeIf(item -> item.zone != here);
+            } else if (kind.equals("Players")) {
+                if (scope.equals("Within 30 yalms")) found.removeIf(item -> item.distance < 0 || item.distance > 30);
+                if (scope.equals("Over 30 yalms")) found.removeIf(item -> item.distance <= 30);
+            } else if (!scope.startsWith("All ") && !scope.startsWith("Current ")) {
+                found.removeIf(item -> !item.log.equals(scope));
+            }
+            return found;
+        }
 
         Browser(DestinationIndex active) { this.active = active; }
 
         boolean showAll(String kind) {
-            return !activeOnly && (kind.equals("Missions") || kind.equals("Quests"));
+            return !scope(kind).startsWith("Current ") && (kind.equals("Missions") || kind.equals("Quests"));
         }
 
         DestinationIndex select(String kind) {
@@ -55,10 +94,12 @@ final class DestinationIndex {
 
     static final class Item {
         final String kind, key, title, detail, area, search, page, log;
-        final int id;
+        final int id, zone, distance;
         final boolean available;
 
-        Item(int id, String kind, String key, String title, String detail, String area, boolean available, String page) {
+        Item(int id, String kind, String key, String title, String detail, String area, boolean available, String page, int zone, int distance) {
+            this.zone = zone;
+            this.distance = distance;
             this.page = page;
             this.id = id;
             this.kind = kind;
@@ -76,6 +117,7 @@ final class DestinationIndex {
     private final List<Item> items = new ArrayList<>();
     private final Map<String, Integer> single = new HashMap<>();
 
+    private final Set<String> logs = new HashSet<>();
     private final int offset;
 
     DestinationIndex() { this(0); }
@@ -90,8 +132,15 @@ final class DestinationIndex {
     }
 
     void add(String kind, String key, String title, String detail, String area, boolean available, String page) {
+        add(kind, key, title, detail, area, available, page, 0, -1);
+    }
+
+    void add(String kind, String key, String title, String detail, String area, boolean available,
+             String page, int zone, int distance) {
         int id = -2 - offset - items.size();
-        items.add(new Item(id, kind, key, title, detail, area, available, page));
+        Item item = new Item(id, kind, key, title, detail, area, available, page, zone, distance);
+        items.add(item);
+        if (!item.log.isEmpty()) logs.add(item.log);
         // A single lead can still be the quest giver or a zone mentioned in the description.
         boolean lead = !page.isEmpty() || detail.startsWith("Related ") || detail.startsWith("Journal ")
                 || detail.startsWith("Guide ") || detail.startsWith("Wiki ") || detail.startsWith("Campaign officer ")

@@ -16,7 +16,8 @@ struct Picker {
     nearby: Vec<u16>,
     names: Places,
     targets: Vec<destinations::Row>,
-    exact: std::collections::HashMap<(u16, String), i32>,
+    exact: Arc<std::collections::HashMap<(u16, String), i32>>,
+    remote: Arc<Vec<(u16, String, i32)>>,
     directory: Arc<OnceLock<Directory>>,
     logs: Option<Arc<crate::dat::journal::Logs>>,
     zones: std::collections::BTreeMap<u16, String>,
@@ -260,12 +261,15 @@ pub(super) fn install(lua: &Lua, nav: &Table) -> mlua::Result<()> {
             let here = world.zone.unwrap_or_default();
             let mut exact = std::collections::HashMap::new();
             let mut shown = targets.len();
+            let mut remote = Vec::new();
             for (i, row) in targets.iter().enumerate() {
                 if let Some((zone, name)) = row.remote(here)
                     && row.index_only()
                 {
                     shown = shown.min(i);
-                    exact.insert((zone, destinations::names::lookup(name)), -2 - i as i32);
+                    let choice = -2 - i as i32;
+                    exact.insert((zone, destinations::names::lookup(name)), choice);
+                    remote.push((zone, name.to_owned(), choice));
                 }
             }
             let request = serde_json::json!({
@@ -278,7 +282,8 @@ pub(super) fn install(lua: &Lua, nav: &Table) -> mlua::Result<()> {
             *slot = Some(Picker {
                 id,
                 here,
-                exact,
+                exact: Arc::new(exact),
+                remote: Arc::new(remote),
                 nearby: near,
                 names,
                 targets,
@@ -383,27 +388,32 @@ pub extern "system" fn Java_org_vanaclient_NavigatorPicker_zoneNames(
     _: JClass<'_>,
     id: i64,
     text: JString<'_>,
+    here_only: jni::sys::jboolean,
 ) -> jni::sys::jstring {
-    let Ok(slot) = PICKER.lock() else { return std::ptr::null_mut() };
-    let Some(p) = slot.as_ref().filter(|p| p.id == id) else { return std::ptr::null_mut() };
     let Ok(query) = env.get_string(&text) else { return std::ptr::null_mut() };
     let query: String = query.into();
-    let result = p
-        .directory
-        .get()
-        .map(|names| {
-            let rows: Vec<_> = names
-                .find(&query)
-                .into_iter()
-                .map(|(zone, name)| {
-                    let target = p.exact.get(&(zone, destinations::names::lookup(name)));
-                    (zone, name, target)
-                })
-                .collect();
-            serde_json::json!(rows).to_string()
-        })
-        .unwrap_or_default();
-    drop(slot);
+    let snapshot = PICKER.lock().ok().and_then(|slot| {
+        let p = slot.as_ref().filter(|p| p.id == id)?;
+        Some((p.directory.clone(), p.exact.clone(), p.remote.clone(), p.here))
+    });
+    let Some((directory, exact, remote, here)) = snapshot else { return std::ptr::null_mut() };
+    // Do not hold the render thread's completion lock during a directory search or JSON encoding.
+    let scope = (here_only != 0).then_some(here);
+    let result = if scope.is_none() && query.is_empty() {
+        serde_json::json!(remote.as_ref()).to_string()
+    } else if let Some(names) = directory.get() {
+        let rows: Vec<_> = names
+            .find_in(&query, scope)
+            .into_iter()
+            .map(|(zone, name)| {
+                let target = exact.get(&(zone, destinations::names::lookup(name)));
+                (zone, name, target)
+            })
+            .collect();
+        serde_json::json!(rows).to_string()
+    } else {
+        String::new()
+    };
     env.new_string(result).map_or(std::ptr::null_mut(), |s| s.into_raw())
 }
 

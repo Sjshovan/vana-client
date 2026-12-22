@@ -39,6 +39,11 @@ final class NavigatorPicker extends Dialog {
     private static final int TEXT = 0xffe6f2f8, MUTED = 0xffa0bbcb, GOLD = 0xffffcc70;
     private static final String LOCAL = "Nearby", ALL = "All zones";
     private final long id;
+    private final int here;
+    private final List<String> groups = new ArrayList<>();
+    private final java.util.concurrent.ExecutorService nameWorker =
+            java.util.concurrent.Executors.newSingleThreadExecutor(r -> new Thread(r, "navigator-names"));
+    private volatile int revision;
     private final VanaClientNativeActivity owner;
     private final EditText input;
     private final Map<Integer, Zone> zones = new LinkedHashMap<>();
@@ -61,17 +66,18 @@ final class NavigatorPicker extends Dialog {
     private String category = "Zones", entry = "";
 
     private static native String catalogue(long id, boolean missions);
-    private static native String zoneNames(long id, String query);
+    private static native String zoneNames(long id, String query, boolean hereOnly);
     private static native int[] matches(long id, String query);
     static native void complete(long id, int zone, String label);
 
     private static final class Zone {
-        final int id;
+        final int id, sourceZone;
         final String name, area;
         final DestinationIndex.Item item;
         Zone(DestinationIndex.Item target, boolean steps, boolean single) {
             item = target;
             id = target.id;
+            sourceZone = target.zone;
             name = steps ? target.detail : target.title;
             String prefix = target.log.isEmpty() ? "" : target.log + "  ·  ";
             area = steps ? target.area : prefix + (target.key.isEmpty() || single
@@ -80,6 +86,7 @@ final class NavigatorPicker extends Dialog {
         }
         Zone(Zone zone, String name, int choice) {
             id = choice;
+            sourceZone = zone.id;
             item = null;
             this.name = name;
             area = zone.name + (choice < -1 ? "  ·  Guide location" : "  ·  Zone only");
@@ -87,6 +94,7 @@ final class NavigatorPicker extends Dialog {
         Zone(JSONArray row) throws JSONException {
             item = null;
             id = row.getInt(0);
+            sourceZone = id;
             name = row.getString(1);
             area = row.getString(2);
         }
@@ -98,6 +106,7 @@ final class NavigatorPicker extends Dialog {
         id = request;
         JSONObject data = new JSONObject(payload);
         rename = !data.isNull("label");
+        here = data.optInt("here", 0);
         journalReady = data.optBoolean("ready");
         entry = data.isNull("focus") ? "" : data.getString("focus");
         if (!entry.isEmpty()) category = entry.startsWith("m:") ? "Missions" : "Quests";
@@ -201,12 +210,6 @@ final class NavigatorPicker extends Dialog {
             LinearLayout heads = strip(LinearLayout.HORIZONTAL);
             regionHeading = text("REGIONS", 12, MUTED, true);
             regionHeading.setGravity(Gravity.CENTER);
-            regionHeading.setOnClickListener(v -> {
-                if (!entry.isEmpty() || !isJournal()) return;
-                browser.activeOnly = !browser.activeOnly;
-                failed.remove(category);
-                refresh();
-            });
             regionHeading.setMinimumHeight(dp(42));
             heads.addView(regionHeading, weighted(0.36f));
             heading = text("", 13, GOLD, true);
@@ -226,9 +229,16 @@ final class NavigatorPicker extends Dialog {
             body.addView(places, weighted(0.64f));
             page.addView(body, new LinearLayout.LayoutParams(-1, 0, 1f));
             areas.setOnItemClickListener((parent,v,pos,key) -> {
-                region = regions.get(pos);
-                if (input.length() != 0) input.setText("");
-                else refresh();
+                String group = groups.get(pos);
+                if (category.equals("Zones")) {
+                    region = group;
+                    if (input.length() != 0) input.setText("");
+                    else refresh();
+                } else {
+                    browser.choose(category, group);
+                    failed.remove(category);
+                    refresh();
+                }
                 hideKeyboard();
             });
             places.setOnItemClickListener((parent,v,pos,key) -> {
@@ -267,6 +277,8 @@ final class NavigatorPicker extends Dialog {
         setContentView(page);
         setOnDismissListener(dialog -> {
             input.removeCallbacks(retryNames);
+            revision++;
+            nameWorker.shutdownNow();
             complete(id,selection,selection==0 ? input.getText().toString().trim() : "");
             owner.pickerClosed(this);
         });
@@ -293,7 +305,8 @@ final class NavigatorPicker extends Dialog {
             JSONObject item = items.getJSONObject(i);
             index.add(item.getString("kind"), item.getString("key"), item.getString("title"),
                     item.getString("detail"), item.getString("area"), item.getBoolean("available"),
-                    item.isNull("page") ? "" : item.getString("page"));
+                    item.isNull("page") ? "" : item.getString("page"),
+                    item.optInt("zone", 0), item.optInt("distance", -1));
         }
     }
 
@@ -347,6 +360,7 @@ final class NavigatorPicker extends Dialog {
 
     private void browse(String kind, String key) {
         if (!kind.equals("NPCs") && !kind.equals("Zones")) manual = null;
+        if (!category.equals(kind)) areas.setSelection(0);
         category = kind;
         entry = key;
         hideKeyboard();
@@ -381,41 +395,60 @@ final class NavigatorPicker extends Dialog {
         owner.getSystemService(InputMethodManager.class).hideSoftInputFromWindow(input.getWindowToken(),0);
     }
 
-    private final Runnable retryNames = () -> {
-        if (isShowing() && category.equals("NPCs")) refresh();
-    };
+    private final Runnable retryNames = this::loadNames;
 
-    private void appendZoneNames(String query) {
-        if (query.isEmpty()) return;
-        String json = zoneNames(id, query);
-        if (json == null) return;
-        if (json.isEmpty()) {
-            input.postDelayed(retryNames, 300);
-            return;
-        }
-        try {
-            JSONArray rows = new JSONArray(json);
-            for (int i = 0; i < rows.length(); i++) {
-                JSONArray row = rows.getJSONArray(i);
-                Zone zone = zones.get(row.getInt(0));
-                String name = row.getString(1);
-                if (zone == null) continue;
-                boolean exact = false;
-                for (Zone existing : results) {
-                    if (existing.item != null && name.equalsIgnoreCase(existing.name)
-                            && zone.name.equals(existing.item.area)) {
-                        exact = true;
-                        break;
-                    }
-                }
-                if (!exact) results.add(new Zone(zone, name, row.optInt(2, zone.id)));
+    private void loadNames() {
+        if (!isShowing() || !category.equals("NPCs")) return;
+        final int version = revision;
+        final String q = input.getText().toString().trim();
+        final boolean local = browser.scope(category).equals("This zone");
+        nameWorker.execute(() -> {
+            if (version != revision) return;
+            String json = zoneNames(id, q, local);
+            if (json == null || version != revision) return;
+            if (json.isEmpty()) {
+                owner.runOnUiThread(() -> {
+                    if (isShowing() && version == revision) input.postDelayed(this.retryNames, 300);
+                });
+                return;
             }
-        } catch (JSONException ignored) {
-            // Nearby results are independent of the optional name index.
-        }
+            List<Zone> extra = new ArrayList<>();
+            try {
+                JSONArray rows = new JSONArray(json);
+                for (int i = 0; i < rows.length(); i++) {
+                    JSONArray row = rows.getJSONArray(i);
+                    Zone zone = zones.get(row.getInt(0));
+                    if (zone == null || local && zone.id != here) continue;
+                    extra.add(new Zone(zone, row.getString(1), row.optInt(2, zone.id)));
+                }
+            } catch (JSONException ignored) {
+                return;
+            }
+            owner.runOnUiThread(() -> {
+                if (!isShowing() || version != revision) return;
+                java.util.Set<String> seen = new java.util.HashSet<>();
+                for (Zone existing : results) {
+                    if (existing.item != null) seen.add(existing.item.zone + ":" + existing.name.toLowerCase(java.util.Locale.ROOT));
+                }
+                for (Zone row : extra) {
+                    if (seen.isEmpty() || !seen.contains(row.sourceZone + ":" + row.name.toLowerCase(java.util.Locale.ROOT)))
+                        results.add(row);
+                }
+                heading.setText(results.isEmpty() ? "No matches. Try a shorter name." : npcHeading() + "   ·   " + results.size());
+                ((BaseAdapter) places.getAdapter()).notifyDataSetChanged();
+            });
+        });
+    }
+
+    private String npcHeading() {
+        String scope = browser.scope(category);
+        if (scope.equals(LOCAL)) return "Nearby NPCs";
+        if (scope.equals("This zone") && zones.containsKey(here)) return zones.get(here).name + "  ·  NPCs and zone records";
+        return "All zones  ·  Type 3+ letters for more names";
     }
 
     private void refresh() {
+        revision++;
         input.removeCallbacks(retryNames);
         String q = input.getText().toString().trim();
         results.clear();
@@ -423,13 +456,11 @@ final class NavigatorPicker extends Dialog {
         reference.setVisibility(manual == null ? View.GONE : View.VISIBLE);
         if (manual != null) reference.setText(manual.title + "  ·  " + manual.detail
                 + "\nTap for journal details  ·  " + manual.area.replace('\n', ' '));
-        areas.setVisibility(zonesOnly ? View.VISIBLE : View.GONE);
-        boolean filter = isJournal() && entry.isEmpty();
-        regionHeading.setVisibility(zonesOnly || filter ? View.VISIBLE : View.GONE);
-        regionHeading.setEnabled(filter);
-        regionHeading.setText(filter ? (browser.activeOnly ? "Show all" : "Show active only") : "REGIONS");
-        regionHeading.setTextColor(filter ? AQUA : MUTED);
-        regionHeading.setBackground(filter ? fill(FIELD) : null);
+        groups.clear();
+        if (entry.isEmpty()) groups.addAll(zonesOnly ? regions : browser.groups(category));
+        areas.setVisibility(groups.isEmpty() ? View.GONE : View.VISIBLE);
+        regionHeading.setVisibility(groups.isEmpty() ? View.GONE : View.VISIBLE);
+        regionHeading.setText(zonesOnly ? "REGIONS" : isJournal() ? "JOURNALS" : "RANGE");
         for (Map.Entry<String, TextView> tab : tabs.entrySet()) {
             boolean active = tab.getKey().equals(category);
             tab.getValue().setTextColor(active ? AQUA : MUTED);
@@ -442,11 +473,14 @@ final class NavigatorPicker extends Dialog {
             if (isShowing()) loadBook(category);
         } else if (!zonesOnly) {
             boolean steps = !entry.isEmpty();
-            for (DestinationIndex.Item item : selected.results(category, entry, q)) {
+            List<DestinationIndex.Item> matches = steps ? selected.results(category, entry, q)
+                    : browser.rows(category, entry, q, here);
+            for (DestinationIndex.Item item : matches) {
                 boolean single = !steps && selected.onlyStop(category, item.key) != -1;
                 results.add(new Zone(item, steps, single));
             }
-            if (category.equals("NPCs")) appendZoneNames(q);
+            if (category.equals("NPCs") && !browser.scope(category).equals(LOCAL))
+                input.postDelayed(retryNames, q.isEmpty() ? 0 : 100);
         } else if (!q.isEmpty()) {
             int[] ranked = matches(id,q);
             if (ranked != null) for (int key : ranked) {
@@ -465,16 +499,15 @@ final class NavigatorPicker extends Dialog {
         if (q.isEmpty()) {
             if (!entry.isEmpty()) empty = "This journal entry is no longer active.";
             else if (category.equals("Players")) empty = "No other visible players nearby.";
-            else if (browser.showAll(category)) empty = "No journal entries found in this installation.";
+            else if (browser.showAll(category)) empty = "No entries in this journal.";
             else if (isJournal())
-                empty = journalReady ? "No active entries. Tap Show all to browse." : "Open your in-game journal to load progress.";
+                empty = journalReady ? "No current entries. Select All to browse." : "Open your in-game journal to load progress.";
         }
         if (selected == null) empty = failed.contains(category)
-                ? "Journal unavailable. Check the installation or try active only."
+                ? "Journal unavailable. Choose Current or tap a group to retry."
                 : "Loading all " + category + "…";
         String section = zonesOnly ? (q.isEmpty() ? region : "Best matches") :
-                (category.equals("Players") ? "Nearby players  ·  Location at selection" :
-                (category.equals("NPCs") ? "Search 3+ letters for more locations and zone records" : (browser.activeOnly ? "Active " : "All ") + category));
+                (category.equals("NPCs") ? npcHeading() : browser.scope(category));
         if (!entry.isEmpty() && !results.isEmpty()) {
             DestinationIndex.Item first = results.get(0).item;
             section = first.title + (first.available ? "  ·  Choose a location" : "  ·  Tap for details");
@@ -506,19 +539,21 @@ final class NavigatorPicker extends Dialog {
                 return left || results.get(i).item == null || results.get(i).item.available
                         || !results.get(i).item.key.isEmpty();
             }
-            public int getCount() { return left ? regions.size() : results.size(); }
-            public Object getItem(int i) { return left ? regions.get(i) : results.get(i); }
+            public int getCount() { return left ? groups.size() : results.size(); }
+            public Object getItem(int i) { return left ? groups.get(i) : results.get(i); }
             public long getItemId(int i) { return i; }
             public View getView(int i, View recycled, ViewGroup group) {
-                boolean chosen = left && input.length()==0 && regions.get(i).equals(region);
+                boolean chosen = left && (category.equals("Zones")
+                        ? input.length() == 0 && groups.get(i).equals(region)
+                        : groups.get(i).equals(browser.scope(category)));
                 LinearLayout line = strip(LinearLayout.HORIZONTAL);
                 line.setBackground(chosen ? fill(0xff1d454c) : null);
                 line.setPadding(dp(12),dp(6),dp(12),dp(6));
                 line.setMinimumHeight(dp(left ? 48 : 58));
                 if (left) {
-                    String area = regions.get(i);
+                    String area = groups.get(i);
                     line.addView(text(area,15,chosen ? AQUA : TEXT,chosen), weighted(1));
-                    line.addView(text(String.valueOf(counts.get(area)),13,MUTED,false));
+                    if (category.equals("Zones")) line.addView(text(String.valueOf(counts.get(area)),13,MUTED,false));
                 } else {
                     Zone z = results.get(i);
                     LinearLayout label = strip(LinearLayout.VERTICAL);

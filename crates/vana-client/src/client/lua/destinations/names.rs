@@ -62,18 +62,34 @@ impl Directory {
         Self(rows)
     }
 
+    #[cfg(test)]
     pub fn find(&self, query: &str) -> Vec<(u16, &str)> {
+        self.find_in(query, None)
+    }
+
+    pub fn find_in(&self, query: &str, zone: Option<u16>) -> Vec<(u16, &str)> {
         let q = compact(query);
+        let matches = |z: u16| zone.is_none_or(|id| id == z);
         if q.is_empty() {
-            return vec![];
+            if zone.is_none() {
+                return vec![];
+            }
+            return self.0.iter().filter(|(_, z, _)| matches(*z)).map(|(_, z, n)| (*z, n.as_str())).collect();
         }
         let first = self.0.partition_point(|(k, _, _)| k < &q);
         let end = self.0.partition_point(|(k, _, _)| k <= &q);
-        let mut rows: Vec<_> = self.0[first..end].iter().map(|(_, z, n)| (*z, n.as_str())).collect();
+        let mut rows: Vec<_> =
+            self.0[first..end].iter().filter(|(_, z, _)| matches(*z)).map(|(_, z, n)| (*z, n.as_str())).collect();
         if q.chars().count() >= 3 && rows.len() < 40 {
             let prefix = self.0[end..].iter().take_while(|(k, _, _)| k.starts_with(&q));
             let other = self.0.iter().filter(|(k, _, _)| !k.starts_with(&q) && k.contains(&q));
-            rows.extend(prefix.chain(other).take(40 - rows.len()).map(|(_, z, n)| (*z, n.as_str())));
+            rows.extend(
+                prefix
+                    .chain(other)
+                    .filter(|(_, z, _)| matches(*z))
+                    .take(40 - rows.len())
+                    .map(|(_, z, n)| (*z, n.as_str())),
+            );
         }
         rows
     }
@@ -82,6 +98,14 @@ impl Directory {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn scope_precedes_the_global_name_limit() {
+        let names = Directory::build((1..=80).map(|z| (z, "Merchant")).chain([(80, "Trader")]));
+        assert_eq!(names.find_in("mer", Some(80)), vec![(80, "Merchant")]);
+        assert_eq!(names.find_in("", Some(80)).len(), 2);
+        assert!(names.find_in("", None).is_empty());
+    }
 
     #[test]
     fn skip_only_known_padding_and_allow_short_exact_names() {
