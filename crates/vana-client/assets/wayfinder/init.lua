@@ -1,107 +1,188 @@
 local Guide = require("guide")
 local panel = require("panel")
 local pointer = require("pointer")
-local state, guide, view, screen_key
-local elapsed = 0
+local walk = require("walk")
+local state, guide, view, screen_key, pending
+local elapsed, near, dismissed = 0,false,false
+local app={}
 
-local function open(tab, page, pin, remove)
-  panel.reset()
-  state = tab and {tab=tab,page=page or 1,pin=pin,remove=remove}
-  screen_key = nil
-  hud.clear()
+local function finish_route()
+  if nav and nav.cancel then nav.cancel() end
+  guide,view,near,dismissed=nil,nil,false,false
 end
 
-local function go(pin)
-  storage.character.destination = pin
-  guide, view = nil, nil
-  open(nil)
+function app.open(tab, pin, mode, page)
+  panel.reset()
+  pending=nil
+  state=tab and {tab=tab,pin=pin,mode=mode,page=page or 1}
+  if nav and nav.visible then nav.visible(state~=nil) end
+  screen_key=nil
+  hud.clear()
+  pointer.clear()
+end
+
+local function same(a,b)
+  return a and b and a.zone==b.zone and a.map==b.map and a.x==b.x and a.z==b.z and a.label==b.label
+end
+
+local function forget(pin)
+  local list=storage.character.pins or {}
+  for i,item in ipairs(list) do
+    if same(pin,item) then table.remove(list,i) return end
+  end
 end
 
 local function save(pin)
-  local s = storage.character
-  s.pins = s.pins or {}
-  for i, old in ipairs(s.pins) do
-    if old.label == pin.label and old.zone == pin.zone and old.map == pin.map then
-      s.pins[i] = pin
+  local s=storage.character
+  s.pins=s.pins or {}
+  for i,old in ipairs(s.pins) do
+    if old.label==pin.label and old.zone==pin.zone and old.map==pin.map then
+      s.pins[i]=pin
       return
     end
   end
   table.insert(s.pins,1,pin)
 end
 
--- A guide can supply the next objective as plain data, without a server-specific quest database here.
-local function coordinate(n)
-  return type(n) == "number" and math.abs(n) <= 32768
+function app.go(pin)
+  storage.character.destination=pin
+  finish_route()
+  app.open(nil)
 end
-mods.provide("destination", function(pin)
-  if type(pin) ~= "table" or not coordinate(pin.zone) or pin.zone%1~=0 or pin.zone<=0
+
+function app.place(pin)
+  forget(storage.character.destination)
+  save(pin)
+  app.go(pin)
+end
+
+function app.remove(on_map)
+  forget(storage.character.destination)
+  app.go(nil)
+  if on_map then app.open("map") end
+end
+
+function app.delete_saved(index)
+  local removed=table.remove(storage.character.pins,index)
+  if same(removed,storage.character.destination) then app.go(nil) end
+  app.open("pins")
+end
+
+function app.keep()
+  dismissed=true
+  screen_key=nil
+end
+
+function app.picker(pin)
+  if nav and nav.picker then
+    local ids,nearby=panel.ids()
+    local ok,shown=pcall(nav.picker,ids,nearby,pin and pin.label or nil)
+    if ok and shown then
+      pending={pin=pin}
+      return
+    end
+  end
+  if pin then chat.add("GPS: Text input is unavailable.") else app.open("zones") end
+end
+
+local function poll_choice()
+  if not pending then return end
+  local zone,text=nav.choice()
+  if not zone then return end
+  local pin=pending.pin
+  pending=nil
+  if zone>0 then
+    app.go({zone=zone,label=panel.name(zone)})
+  elseif zone==0 and pin and text~="" then
+    local renamed={zone=pin.zone,x=pin.x,y=pin.y,z=pin.z,map=pin.map,label=text}
+    if same(pin,storage.character.destination) then
+      app.place(renamed)
+      app.open("map",renamed,"selected")
+    else app.open("map",renamed,"draft") end
+  end
+end
+
+-- Other guides can provide a single objective without depending on the map editor.
+local function coordinate(n)
+  return type(n)=="number" and math.abs(n)<32768
+end
+mods.provide("destination",function(pin)
+  if type(pin)~="table" or not coordinate(pin.zone) or pin.zone%1~=0 or pin.zone<=0
     or not res.zone(pin.zone) or not coordinate(pin.x) or not coordinate(pin.z)
-    or (pin.y ~= nil and not coordinate(pin.y)) or (pin.map ~= nil and not coordinate(pin.map))
-    or (pin.label ~= nil and (type(pin.label)~="string" or #pin.label>80)) then return false end
-  go({zone=pin.zone,x=pin.x,y=pin.y,z=pin.z,map=pin.map,label=pin.label})
+    or (pin.y~=nil and not coordinate(pin.y)) or (pin.map~=nil and not coordinate(pin.map))
+    or (pin.label~=nil and (type(pin.label)~="string" or #pin.label>80)) then return false end
+  app.go({zone=pin.zone,x=pin.x,y=pin.y,z=pin.z,map=pin.map,label=pin.label or panel.name(pin.zone)})
   return true
 end)
 
 commands.register("gps",function(cmd,...)
-  local me = game.player()
+  local me=game.player()
   if not me then return end
-  local what, name = (cmd or ""):lower(), table.concat({...}," ")
-  if what == "" then
-    if state then open(nil) else open("map") end
-  elseif what == "clear" then go(nil)
-  elseif what == "pins" or what == "zones" then open(what)
-  elseif what == "zone" then
-    for _, pin in ipairs(panel.zones()) do
-      if pin.zone == tonumber(name) or pin.label:lower() == name:lower() then go(pin) return end
+  local what,name=(cmd or ""):lower(),table.concat({...}," ")
+  if what=="" then
+    if state then app.open(nil) else app.open("map") end
+  elseif what=="clear" then app.go(nil)
+  elseif what=="zones" then app.open("map") app.picker()
+  elseif what=="pins" then app.open("pins")
+  elseif what=="zone" then
+    for _,pin in ipairs(panel.zones()) do
+      if pin.zone==tonumber(name) or pin.label:lower()==name:lower() then app.go(pin) return end
     end
-    chat.add("GPS: No matching zone. Try //gps zones.")
-  elseif what == "save" and name ~= "" and #name <= 64 then
-    local p = me.pos
+    chat.add("GPS: No exact match. Try //gps zones.")
+  elseif what=="save" and name~="" and #name<=64 then
+    local p=me.pos
     save({zone=me.zone,x=p.x,y=p.y,z=p.z,map=(game.map() or {}).number,label=name})
     chat.add("GPS: Saved "..name..".")
-    if state then open("pins") end
-  elseif what == "go" then
-    for _, pin in ipairs(storage.character.pins or {}) do
-      if pin.label:lower() == name:lower() then go(pin) return end
+    if state then app.open("pins") end
+  elseif what=="go" then
+    for _,pin in ipairs(storage.character.pins or {}) do
+      if pin.label:lower()==name:lower() then app.go(pin) return end
     end
     chat.add("GPS: No matching pin. Try //gps pins.")
-  else
-    chat.add("//gps | zones | zone <name> | pins | save <name> | go <name> | clear")
-  end
+  else chat.add("//gps | zones | zone <name> | pins | save <name> | go <name> | clear") end
 end)
 
 local function reset()
-  guide, view = nil, nil
-  open(nil)
+  finish_route()
+  app.open(nil)
 end
 events.on("zone_change",reset)
 input.on_touch(panel.touch)
 events.on("frame",function(dt)
-  local me = game.player()
-  local info = game.info()
+  local me,info=game.player(),game.info()
   if not me or not me.pos or not me.zone or info.event or info.menu_open or info.chat_open then
-    if screen_key then reset() end
+    if screen_key or state then reset() end
     return
   end
   panel.run_tap()
-  local s = hud.screen()
-  local u = math.min(s.width/800,s.height/400)
-  if u <= 0 then return end
-  local map = state and state.tab=="map" and game.map()
-  local key = table.concat({s.width,s.height,s.ui_scale,me.zone,map and map.number or 0,map and map.kind or "-"},":")
-  if key ~= screen_key then
-    if screen_key and state then state.pin=nil end
+  poll_choice()
+  local s=hud.screen()
+  local u=math.min(s.width/800,s.height/400)
+  if u<=0 then return end
+  local pin=storage.character.destination
+  local map=(state or pin and pin.map) and game.map()
+  local close=pin and pin.x and pin.zone==me.zone and (not pin.map or map and map.number==pin.map)
+    and walk.distance(me.pos,pin)<=4 and (not pin.y or math.abs(me.pos.y-pin.y)<1.5)
+  if close and not near then near=walk.reaches(me.pos,pin) end
+  if not close then near,dismissed=false,false end
+  local arrive=near and not dismissed
+  local key=table.concat({s.width,s.height,s.ui_scale,me.zone,map and map.number or 0,
+                         map and map.kind or "-",tostring(arrive)},":")
+  if key~=screen_key then
+    if state and state.pin and (state.pin.zone~=me.zone or state.pin.map and map and map.number~=state.pin.map) then
+      state.pin,state.mode=nil,nil
+    end
     hud.clear()
-    panel.show(me,s,u,state,open,go,save)
-    screen_key = key
+    pointer.clear()
+    panel.show(me,s,u,state,app,arrive)
+    screen_key=key
   end
-  local pin = storage.character.destination
-  if state or not pin then return end
-  guide = guide or Guide.new(pin)
-  elapsed = elapsed + dt
-  if not view or guide.search or elapsed >= 0.12 or guide.zone ~= me.zone then
-    view = guide:update(me)
-    elapsed = 0
+  if state or near or not pin then return end
+  guide=guide or Guide.new(pin)
+  elapsed=elapsed+dt
+  if not view or guide.search or elapsed>=0.12 or guide.zone~=me.zone then
+    view=guide:update(me)
+    elapsed=0
   end
   pointer.show(me,pin,view,panel.name,s,u)
 end)

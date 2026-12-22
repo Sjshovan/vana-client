@@ -75,6 +75,34 @@ fn east_sarutabaruta_to_windurst_woods() {
     }
 }
 
+#[test]
+#[ignore = "requires a local FFXI installation"]
+fn tahrongi_to_woods_via_east_sarutabaruta() {
+    check_crossing(117, 116, "z390", None);
+    check_crossing(116, 241, "z380", None);
+}
+
+#[test]
+#[ignore = "requires a local FFXI installation"]
+fn destinations_in_installed_region_groups() {
+    use crate::dat::names::{NameSource, Names};
+    let dir = crate::config::Config::load().ffxi_dir();
+    let index = crate::dat::DatIndex::open(&dir).unwrap();
+    let dll = std::fs::read(crate::dat::ffximain(&dir)).unwrap();
+    let groups = crate::client::map::region_groups(&dll);
+    let source = Names::load(&index, crate::dat::items::Lang::En).unwrap();
+    let mut names = vana_navigation::places::Places::default();
+    for id in 1..=299u16 {
+        if let Some(name) = source.place(id.into()) {
+            names.add(id, &name);
+        }
+    }
+    for (query, id) in [("Winders Woods", 241), ("East Hartford Connecticut", 116), ("Tarungi Canyon", 117)] {
+        assert!(groups.iter().any(|(_, row)| row.contains(&id)), "no group for {id}");
+        assert_eq!(names.ranked(query, 117, &[116]).first(), Some(&id), "{query}");
+    }
+}
+
 fn check_crossing(from: u16, to: u16, token: &str, origin: Option<[f32; 2]>) {
     let dir = crate::config::Config::load().ffxi_dir();
     let index = crate::dat::DatIndex::open(&dir).unwrap();
@@ -87,8 +115,17 @@ fn check_crossing(from: u16, to: u16, token: &str, origin: Option<[f32; 2]>) {
     let game = lua.globals().get::<Table>("game").unwrap();
     let [x, y, z] = exit.pos;
     let [w, h, d] = exit.scale.map(f32::abs);
-    let [sx, sz] = origin.unwrap_or([x, z + 12.]);
-    for (k, v) in [("sx", sx), ("sz", sz), ("from", from as f32), ("to", to as f32)] {
+    // For the second leg start on the East Sarutabaruta side of the Tahrongi crossing.
+    let [sx, sy, sz] = match origin {
+        Some([x, z]) => [x, y, z],
+        None if from == 116 => {
+            let entry = scene.regions.iter().find(|r| r.name.starts_with("z386")).unwrap();
+            let [px, py, pz] = entry.pos;
+            [px, py, pz - 12.]
+        }
+        None => [x, y, z + 12.],
+    };
+    for (k, v) in [("sx", sx), ("sy", sy), ("sz", sz), ("from", from as f32), ("to", to as f32)] {
         lua.globals().set(k, v).unwrap();
     }
     let corners = lua.create_table().unwrap();
@@ -138,11 +175,10 @@ fn check_crossing(from: u16, to: u16, token: &str, origin: Option<[f32; 2]>) {
                 r#"
             local walk = require("walk")
             local goals = require("routes").exits(from,to,{line})
-            local c = line.centre
             local start = { x=sx, z=sz }
-            start.y = assert(game.floor(start.x,start.z,c.y), "no ground at start")
+            start.y = assert(game.floor(start.x,start.z,sy), "no ground at start")
             local step = walk.search(start,goals)
-            for i=1,12000 do
+            for i=1,70000 do
               local done,path = step()
               if done then return assert(path, "no path to exit") end
             end

@@ -670,6 +670,13 @@ pub const FUNCS: &[Func] = &[
     },
     Func {
         ns: "draw",
+        name: "tri",
+        doc: "Creates or replaces a filled world triangle with points a, b, c in entity coordinates and RGBA colour.",
+        params: &[("id", "string", "Shape id"), ("spec", "table", "Points and colour")],
+        ret: "",
+    },
+    Func {
+        ns: "draw",
         name: "ring",
         doc: "Creates or replaces a horizontal ring: at, radius (yalms), colour, segments (default 48), filled.",
         params: &[("id", "string", ""), ("spec", "table", "")],
@@ -877,14 +884,14 @@ pub const FUNCS: &[Func] = &[
         ns: "input",
         name: "on_pad",
         doc: "Sees every game controller button press and release before the game does: {button (a, b, x, y, up, down, left, right, lb, rb, lt, rt, l3, r3, start, back), down, blocked}. Return true on a press to take the button from the game until it comes up (needs input.capture); filters chain across mods as on_key's. It is the player's input: actions may act here.",
-        params: &[("handler", "fun(e: {button: string, down: boolean, blocked: boolean}): boolean?", "")],
+        params: &[("handler", "fun(e: {button: string, down: boolean, blocked: boolean}): boolean?", "Input filter")],
         ret: "integer",
     },
     Func {
         ns: "input",
         name: "on_touch",
         doc: "Sees multi-touch finger events before the pointer/UI layer does: {id, kind = 'start' | 'move' | 'end' | 'cancel', x, y (window pixels), blocked}. Return true on start to claim that finger id until end/cancel (needs input.capture); unclaimed fingers continue as normal pointer input.",
-        params: &[("handler", "fun(e: vana.TouchEvent): boolean?", "")],
+        params: &[("handler", "fun(e: vana.TouchEvent): boolean?", "Input filter")],
         ret: "integer",
     },
     Func {

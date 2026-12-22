@@ -1,70 +1,87 @@
--- Anchor to the character in world space. Orthographic faces stay readable as the camera zooms.
+-- World coordinates, with negative Y up. Both the arrow and trail use Vana's depth test.
 local M = {}
-local gold, ink = {255,213,113,255}, {12,21,30,235}
-
-local function arrow(x, y, u, p, goal)
-  local c = game.camera()
-  local fx, fz = c.look.x - c.eye.x, c.look.z - c.eye.z
-  local dx, dz = goal.x - p.x, goal.z - p.z
-  local length = math.sqrt((fx*fx+fz*fz)*(dx*dx+dz*dz))
-  if length < 0.00001 then return false end
-  -- Camera::view uses a right-handed basis and negative Y up.
-  local right = (dx*fz-dz*fx)/length
-  local ahead = (dx*fx+dz*fz)/length
-  local function vertex(f, r, h)
-    return {(f*right+r*ahead)*u, ((-f*ahead+r*right)*0.72-h)*u}
-  end
-  local function face(i, a, b, d, colour, layer)
-    hud.tri("arrow"..i, {x=x,y=y, x1=a[1],y1=a[2], x2=b[1],y2=b[2], x3=d[1],y3=d[2],
-                         colour=colour, layer=layer})
-  end
-  local tip, l, r, ridge = vertex(26,0,0), vertex(-18,-18,0), vertex(-18,18,0), vertex(-7,0,5)
-  local base = vertex(-7,0,-2)
-  face(1, tip,l,ridge, {255,236,164,255}, 3)
-  face(2, tip,ridge,r, {249,170,50,255}, 3)
-  face(3, l,base,ridge, {161,92,22,255}, 2)
-  face(4, r,ridge,base, {193,115,26,255}, 2)
-  local shadow = vertex(30,0,-1)
-  face(5, shadow,vertex(-22,-21,-1),base, ink, 1)
-  face(6, shadow,base,vertex(-22,21,-1), ink, 1)
-  return true
+local gold, ink = {255,216,132,255}, {10,20,32,232}
+local function face(id, a,b,c,colour)
+  draw.tri(id,{a=a,b=b,c=c,colour=colour})
 end
 
-local function stops(ids, name)
-  local rows, row = {}, ""
-  for i = 2, #ids do
-    local next_name = name(ids[i])
-    if #row + #next_name > 41 then
-      rows[#rows+1], row = row, ""
+-- A shallow folded chevron, parallel to the terrain plane. No fixed screen compass axes.
+local function arrow(p,goal)
+  local dx,dz = goal.x-p.x, goal.z-p.z
+  local length = math.sqrt(dx*dx+dz*dz)
+  if length<0.01 then return end
+  dx,dz=dx/length,dz/length
+  local function v(f,r,h)
+    return {x=p.x+dx*f-dz*r,y=p.y-2.65-h,z=p.z+dz*f+dx*r}
+  end
+  local tip,l,r,ridge = v(0.91,0,0),v(-0.6,-0.56,0),v(-0.6,0.56,0),v(-0.23,0,0.13)
+  face("arrow1",tip,l,ridge,{255,236,161,255})
+  face("arrow2",tip,ridge,r,{255,180,61,255})
+  face("arrow3",tip,v(0.91,0,-0.09),l,{163,84,16,255})
+  face("arrow4",tip,r,v(0.91,0,-0.09),{186,94,19,255})
+  face("arrow5",l,v(-0.23,0,-0.09),ridge,{180,103,20,255})
+  face("arrow6",r,ridge,v(-0.23,0,-0.09),{215,132,31,255})
+end
+
+local function trail(p,nodes)
+  local n,a=0,{x=p.x,y=p.y-0.08,z=p.z}
+  for _,b in ipairs(nodes) do
+    local dx,dz=b.x-a.x,b.z-a.z
+    local len=math.sqrt(dx*dx+dz*dz)
+    if len>0.01 then
+      local sx,sz=a.x,a.z
+      local steps=math.ceil(len/0.85)
+      local ox,oz=-dz*0.145/len,dx*0.145/len
+      local function edge(q,sign)
+        return {x=q.x+sign*ox,y=q.y,z=q.z+sign*oz}
+      end
+      for j=1,steps do
+        local x,z=sx+dx*j/steps,sz+dz*j/steps
+        local y=game.floor(x,z,a.y+0.08)
+        if not y or math.abs(y-a.y)>1.25 then return end
+        local nextp={x=x,y=y-0.08,z=z}
+        local col={52,218,213,math.max(70,208-n*2)}
+        face("trail"..(n+1),edge(a,-1),edge(a,1),edge(nextp,-1),col)
+        face("trail"..(n+2),edge(a,1),edge(nextp,1),edge(nextp,-1),col)
+        n,a=n+2,nextp
+      end
     end
-    row = row == "" and next_name or row .. " > " .. next_name
   end
-  rows[#rows+1] = row
-  return table.concat(rows, "\n")
 end
 
-function M.show(me, pin, view, name, screen, u)
-  local p = me.pos
-  local at = draw.to_screen({x=p.x,y=p.y-2.7,z=p.z})
-  local x, y = screen.width/2, screen.height*0.23
+local last
+function M.clear()
+  last=nil
+  draw.clear()
+  hud.remove("distance")
+  hud.remove("stops")
+end
+
+function M.show(me,pin,view,name,screen,u)
+  local p=me.pos
+  if view~=last then
+    draw.clear()
+    last=view
+    if draw.tri and view.trail then trail(p,view.trail) end
+  end
+  if view.point and draw.tri then arrow(p,view.point) end
+  local at=draw.to_screen({x=p.x,y=p.y-2.65,z=p.z})
+  local x,y=screen.width/2,screen.height*0.23
   if at and at.on_screen then
-    x = math.max(150*u, math.min(screen.width-150*u, at.x))
-    y = math.max(45*u, math.min(screen.height*0.65, at.y-28*u))
+    x=math.max(160*u,math.min(screen.width-160*u,at.x))
+    y=math.max(48*u,math.min(screen.height*0.65,at.y+22*u))
   end
-  local next_zone = view.zones and view.zones[2]
-  local label = next_zone and name(next_zone) or pin.label or name(pin.zone)
-  if not view.point or not arrow(x, y, u, p, view.point) then
-    for i=1,6 do hud.remove("arrow"..i) end
-  end
-  local line = view.distance and ("%d y"):format(math.ceil(view.distance)) or view.status
-  hud.text("distance", {x=x,y=y+22*u,text=label.."  /  "..line,align="center",size=0.93,
-                        colour=gold,bg=ink,pad=3,layer=4})
-  if next_zone then
-    hud.text("stops", {x=x,y=y+44*u,text=stops(view.zones,name),align="center",size=0.78,
-                        colour={226,241,255,255},bg=ink,pad=2,layer=4})
-  else
-    hud.remove("stops")
-  end
+  local next_zone=view.zones and view.zones[2]
+  local label=next_zone and name(next_zone) or pin.label or name(pin.zone)
+  local line=view.distance and ("%d y"):format(math.ceil(view.distance)) or view.status
+  hud.text("distance",{x=x,y=y,text=label.."  /  "..line,align="center",size=0.93,
+                        colour=gold,bg=ink,pad=3,layer=4,font="bold"})
+  if next_zone and view.zones[3] then
+    local stops={}
+    for i=2,math.min(#view.zones,4) do stops[#stops+1]=name(view.zones[i]) end
+    if #view.zones>4 then stops[#stops+1]="+"..(#view.zones-4) end
+    hud.text("stops",{x=x,y=y+24*u,text=table.concat(stops,"  >  "),align="center",size=0.78,
+                       colour={226,241,255,255},bg=ink,pad=2,layer=4,font="regular"})
+  else hud.remove("stops") end
 end
-
 return M

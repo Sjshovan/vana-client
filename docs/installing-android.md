@@ -80,8 +80,8 @@ The round keyboard button starts between Select and Start. Move or resize it sep
 
 ### Built-in GPS
 
-Tap **GPS** in the field to open [Wayfinder](wayfinder.md). Tap a point on your map and choose **Go**,
-or select **Zones** for a route to another area. You control movement. The APK installs Wayfinder with
+Tap **GPS** in the field to open [Wayfinder](wayfinder.md). Tap the map and choose **Set destination**,
+or use **Find a zone** to browse regions, type or speak. Follow the trail on foot. The APK installs Wayfinder with
 touch access on first launch. You can switch it off in **Settings → Mods → Wayfinder**.
 
 ### Optional legacy Touch Controls

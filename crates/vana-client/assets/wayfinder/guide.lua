@@ -9,15 +9,16 @@ end
 
 function Guide:plan(me)
   local here, pin = me.pos, self.pin
+  if nav and nav.cancel then nav.cancel() end
   self.zone, self.start = me.zone, {x=here.x,y=here.y,z=here.z}
   self.path, self.search, self.retry, self.index = nil, nil, nil, 1
+  local lines = game.zone_lines()
+  self.zones = routes.zones(me.zone, pin.zone, lines, self.blocked)
   if not game.floor(here.x, here.z, here.y) then
-    self.zones, self.status = nil, "Waiting for ground"
+    self.status = "Waiting for ground"
     self.retry = os.clock() + 0.5
     return
   end
-  local lines = game.zone_lines()
-  self.zones = routes.zones(me.zone, pin.zone, lines, self.blocked)
   if not self.zones then
     self.status = next(self.blocked) and "No walkable exit found" or "No known exit"
     self.retry = os.clock() + 8
@@ -85,6 +86,13 @@ function Guide:update(me)
       local d = walk.distance(p, node)
       if d > 0.2 and d <= 6 and walk.reaches(p, node) then
         view.point, view.distance, view.status = node, d + node.remaining, nil
+        -- Only the confirmed leg has geometry. Start the trail at the same reachable
+        -- waypoint as the arrow and stop at the next bend sequence, never the next map.
+        view.trail = {}
+        for n=i,math.min(i+12,#path) do
+          view.trail[#view.trail+1] = path[n]
+          if node.remaining-path[n].remaining > 28 then break end
+        end
         return view
       end
     end

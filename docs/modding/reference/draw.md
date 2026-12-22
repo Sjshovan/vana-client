@@ -83,6 +83,11 @@ if t then
 end
 ```
 
+## `draw.tri`
+
+Draw a filled, depth-tested triangle with `draw.tri(id, {a=p, b=q, c=r, colour={60,220,210,200}})`.
+Each point uses the same world coordinates as `draw.line`. Remove a face with `draw.remove(id)`.
+
 ## `draw.ring`
 
 ```lua

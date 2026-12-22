@@ -26,6 +26,9 @@ hud.bounds = function(id) return ui[id] end
 input = { on_touch = function(fn) handlers.touch=fn end }
 chat.add = function() end
 storage = {character={},account={}}
+local shapes={}
+draw.clear=function() shapes={} end
+draw.tri=function(id,s) shapes[id]=s end
 local function frame() handlers.frame(0.2) end
 local function tap(id, x, y)
   assert(clicks[id], id)(id, {kind="click", button="left",x=x,y=y})
@@ -48,30 +51,84 @@ assert(touch(3,"start",x,y))
 touch(3,"end",x,y,true)
 frame()
 local box = assert(ui.map)
+assert(box.h>=355 and box.y>=0 and box.y+box.h<=400, "use full map height")
 local mx,my = box.x+box.w*266/512,box.y+box.h*266/512
 assert(touch(4,"start",mx,my))
 touch(4,"end",mx,my,true)
 frame()
-tap("save")
+tap("go")
 for _=1,10 do frame() end
 local dest = assert(storage.character.destination)
 assert(dest.x==13 and dest.z==2 and dest.map==1 and dest.zone==100)
-assert(ui.distance.text:find("10 y") and ui.arrow1.x1>0)
+assert(ui.distance.text:find("10 y") and shapes.arrow1.a.x>me.pos.x)
 heading=-1
 frame()
-assert(ui.arrow1.x1<0)
+assert(shapes.arrow1.a.x>me.pos.x,"world arrow stays fixed when the camera turns")
+tap("gps")
+tap("selected")
+assert(ui.move and ui.rename and ui.remove)
+-- Moving has a distinct confirmation. Back keeps the original pin.
+tap("move")
+tap("map",mx+10,my)
+tap("cancel")
+assert(storage.character.destination.x==13)
+tap("selected")
+tap("move")
+tap("map",mx+10,my)
+tap("go")
+assert(storage.character.destination.x>13 and #storage.character.pins==1)
+dest=storage.character.destination
+me.pos.x=dest.x-2
+frame()
+assert(ui.arrival and ui.delete and ui.keep)
+me.pos.x=dest.x-9
+frame()
+assert(not ui.arrival and storage.character.destination)
+me.pos.x=dest.x-2
+frame()
+tap("keep")
+frame()
+assert(not ui.arrival and storage.character.destination)
+me.pos.x=3
+frame()
+me.pos.x=dest.x
+frame()
+tap("delete")
+assert(not storage.character.destination and #storage.character.pins==0 and not next(shapes))
+-- Confirmed edits from the Android picker affect the active pin only.
+me.pos.x=3
+local result
+nav={picker=function(z,n,label) assert(label) return true end,
+     choice=function() if result then result=false return 0,"Camp" end end}
+tap("gps")
+tap("map",mx,my)
+tap("go")
+tap("gps")
+tap("selected")
+tap("rename")
+result=true
+frame()
+assert(storage.character.destination.label=="Camp")
+tap("selected")
+tap("remove")
+tap("confirm")
+assert(not storage.character.destination and #storage.character.pins==0)
+nav=nil
+handlers.gps("save","Home")
 handlers.gps("clear")
 frame()
-assert(not ui.arrow1 and not storage.character.destination)
--- The pin survives closing the mod and can be reselected from another zone.
+assert(not next(shapes) and not storage.character.destination)
 me.zone=231
 load(TEST.source("init.lua"), "@init.lua")()
 frame()
-tap("gps")
-tap("pins")
-tap("row1")
-assert(storage.character.destination.zone==100)
-assert(not ui.arrow1, "no live exit")
+handlers.gps("go","Home")
+frame()
+assert(storage.character.destination.zone==100 and not next(shapes))
+handlers.gps("pins")
+frame()
+tap("del1")
+tap("del1")
+assert(not storage.character.destination and #storage.character.pins==0, "deleting an active saved pin stops guidance")
 assert(not rpc.destination({zone=100, x=1}), "missing z")
 assert(rpc.destination({zone=100, x=1, z=2, label="Next NPC"}))
 assert(storage.character.destination.label=="Next NPC")

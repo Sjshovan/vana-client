@@ -1,6 +1,6 @@
 # Wayfinder
 
-Wayfinder is an optional Lua mod for this Vana Client build. It gives walking directions on a phone or desktop.
+Wayfinder is an optional bundled Lua mod with native routing and world drawing in this Vana Client build.
 It never moves the player or sends game commands. Check your server's addon rules before connecting.
 [HorizonXI publishes its own list](https://horizonxi.com/addons).
 
@@ -14,21 +14,25 @@ APK updates refresh an unchanged bundled copy and keep your preferences and save
 or a folder with local edits keeps its own files and switches. If you previously installed the ZIP yourself,
 check that **Wayfinder** and its touch permission are enabled in **Mods**.
 
-The PS2 pad receives touches first. If a control covers the map, fold out the side tab and switch the pad off
-while placing the pin. Switch it back on afterwards.
-
-On clients without the bundled copy, use **Settings → Mods → Install from File** in Classic or
-**Get mods → Install from File** in Modern. Choose the Wayfinder ZIP and enable it. Mouse users can click
-the controls directly.
+The PS2 pad gets out of the way while the map is open. Closing the map restores your usual controls.
+Use the matching client build for the terrain checks, filled arrow, trail and Android picker. Installing
+the Lua files alone cannot add these features to an older client.
 
 ## Directions
 
-- Tap **GPS** or enter `//gps`. Tap an owned map, then **Go** for this destination or **Save & go** to keep a pin.
-  **Pins** recalls a saved destination. Tap **Del** and then **Yes** to remove a pin.
-- **Zones** lists known destinations. Select one to get directions to the next exit. The arrow follows the
-  camera above your character. The number is estimated walking distance in yalms to the current exit or final
-  pin. The rows below show the remaining zones in order. They update after every crossing.
-- **Clear** ends guidance and keeps saved pins. **Close** leaves guidance running.
+- Tap **GPS** or enter `//gps`. Tap a point on an owned map and choose **Set destination** or
+  **Replace pin**. There is one active destination. To edit it, tap its marker. Choose **Move**,
+  tap the new position and confirm. **Rename** opens Android text input. **Remove** asks for confirmation.
+- Within four yalms on a reachable floor, choose **Remove** to finish or **Keep** to dismiss the prompt.
+  Walking away keeps the pin. The next approach can prompt again. **Saved locations** also lists older pins.
+- Choose **Find a zone** to browse nearby exits and regions on Android. Type a name or zone number,
+  or tap the microphone and speak. Tap the result to start directions. **Back to map** cancels.
+  Android handles speech recognition and may use a network provider. The client matches names locally
+  against the installed places. It uses the same names to correct common dictation errors in chat drafts.
+- Follow the turquoise trail and gold arrow. The distance in yalms covers the current leg. The itinerary
+  previews up to three upcoming zones and shows a count for any others. The trail clears when you zone.
+  Guidance resumes once the next area's terrain is ready. Use **X** to close the map or `//gps clear`
+  to stop guidance while keeping saved pins.
 - Use `//gps save Home` to mark where you stand. `//gps go Home` returns to that pin.
   `//gps zone La Theine Plateau` and `//gps zone 102` select the same zone.
   `//gps pins`, `//gps zones` and `//gps clear` are shortcuts. Pins and the active destination use per-character storage.
@@ -41,8 +45,10 @@ That table is based on LandSandBoat. A shortest list of zone transitions is prov
 zone. Server differences, unlock requirements, switches, ferries, lifts, teleportation and scripted transfers
 can make a trip impossible. The graph cannot predict these. A missing local exit invalidates that first hop.
 
-The mod uses `game.floor` and `game.raycast` in short slices to search the loaded zone. It samples the ground
-and checks for walls along each segment. It can miss narrow passages, moving obstacles, steep surfaces and
+The [native planner](../crates/vana-navigation/src/lib.rs) runs weighted A* on a worker for the loaded zone.
+It checks candidate steps against the client's walking simulation. Changing the destination or zoning cancels
+the old search. The Lua fallback uses floor samples and raycasts. Searches have limits and can miss
+narrow passages, moving obstacles, steep surfaces and
 connections between floors. It stops showing the arrow when it cannot find a path. Walk to a different spot
 to retry. A map tap uses the available floor near the player's height. Save a named pin while standing at
 the destination to record an exact floor.
@@ -57,6 +63,8 @@ The source lives in [assets/wayfinder](../crates/vana-client/assets/wayfinder). 
 `wayfinder/` with `mod.toml` and its top-level Lua files. Keep `tests/` in the checkout.
 For regression checks set `VANA_MOD_TEST=wayfinder` and run
 `cargo test -p vana-client --lib -- mod_tests wayfinder repo_mods_load repo_commands_declared repo_commands_unique`.
-With a configured installation, run
-`cargo test -p vana-client --lib -- --ignored west_ronfaure_exit_on_local_ground` to compare a local crossing
-against the client's walking collision.
+With a configured English installation, run
+`cargo test -p vana-client --release --lib -- --ignored wayfinder --test-threads=1 --nocapture`
+for region matching and offline crossings. These include two separate legs from Tahrongi Canyon
+through East Sarutabaruta to Windurst Woods. The test replays the steps against walking collision
+and checks that the route reaches the exit trigger. It does not connect to a server.

@@ -9,6 +9,7 @@ use mlua::{Lua, Table, Value};
 #[derive(Clone)]
 pub(super) enum Kind {
     Line(Vec3, Vec3),
+    Triangle(Vec3, Vec3, Vec3),
     /// Centre, radius, segments, filled.
     Ring(Vec3, f32, u32, bool),
     /// Centre and size (an axis-aligned wire box).
@@ -123,6 +124,13 @@ pub(super) fn install(lua: &Lua, g: &Table, vm: &super::vm::Vm) -> mlua::Result<
         })?,
     )?;
     t.set(
+        "tri",
+        lua.create_function(|lua, (id, s): (String, Table)| {
+            let tri = Kind::Triangle(vec3(s.get("a")?)?, vec3(s.get("b")?)?, vec3(s.get("c")?)?);
+            put(lua, id, tri, colour(&s)?)
+        })?,
+    )?;
+    t.set(
         "ring",
         lua.create_function(|lua, (id, s): (String, Table)| {
             let segments = s.get::<Option<u32>>("segments")?.unwrap_or(48).clamp(3, 360);
@@ -192,6 +200,7 @@ pub(super) fn vertices(w: &World) -> [Vec<LineVertex>; 2] {
             let color = s.colour.map(|c| c as f32 / 255.0);
             let v = |p: Vec3| LineVertex { pos: p.to_array(), color };
             match s.kind {
+                Kind::Triangle(a, b, c) => out[1].extend([v(a), v(b), v(c)]),
                 Kind::Line(a, b) => out[0].extend([v(a), v(b)]),
                 Kind::Ring(c, r, n, filled) => {
                     let at = |k: u32| {

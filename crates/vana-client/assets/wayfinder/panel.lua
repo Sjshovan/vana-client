@@ -1,7 +1,7 @@
 local links = require("links")
 local M = {}
-local ink, blue, pale = {11,21,33,243}, {34,67,87,255}, {222,242,252,255}
-local gold = {255,211,109,255}
+local ink,blue,pale={12,24,36,253},{33,57,73,255},{230,242,248,255}
+local gold,teal,muted={255,204,112,255},{94,227,208,255},{159,186,201,255}
 local zones
 
 function M.name(id)
@@ -68,96 +68,164 @@ local function click(id, action)
   end)
 end
 
-function M.show(me, screen, u, state, open, go, save)
-  M.reset()
-  local cx, cy = screen.width*0.5, screen.height*0.5
-  local function text(id, x, y, value, colour)
-    hud.text(id, {x=x,y=y,text=value,align="center",size=0.88,colour=colour or pale,layer=9})
+
+function M.ids()
+  local ids,nearby={},{}
+  for _,p in ipairs(M.zones()) do ids[#ids+1]=p.zone end
+  local me=game.player()
+  local row=links[me.zone] or {}
+  local live={}
+  for _,line in ipairs(game.zone_lines()) do live[line.name:sub(1,4)]=true end
+  for i=1,#row,2 do
+    if live[row[i]] then nearby[#nearby+1]=row[i+1] end
   end
-  local function button(id, x, y, w, label, action, active)
-    hud.rect(id,{x=x-w*u/2,y=y-17*u,w=w*u,h=34*u,round=6*u,colour=active and gold or blue,layer=8})
-    text(id.."Label", x, y-9*u, label, active and ink or pale)
+  return ids,nearby
+end
+
+local function short(s,max)
+  local cut=utf8.offset(s,max+1)
+  return cut and s:sub(1,cut-1).."..." or s
+end
+
+function M.show(me,screen,u,state,app,arrive)
+  M.reset()
+  local cx,cy=screen.width/2,screen.height/2
+  local function rect(id,x,y,w,h,colour,layer,r)
+    hud.rect(id,{x=x,y=y,w=w,h=h,colour=colour,layer=layer,round=(r or 9)*u})
+  end
+  local function text(id,x,y,str,size,colour,bold,align)
+    hud.text(id,{x=x,y=y,text=str,align=align or "center",size=size,colour=colour or pale,
+                  font=bold and "bold" or "regular",layer=11})
+  end
+  local function button(id,x,y,w,label,action,colour)
+    rect(id,x,y,w*u,40*u,colour or blue,9,10)
+    text(id.."Label",x+w*u/2,y+9*u,label,0.93,colour and ink or pale,true)
     click(id,action)
   end
+  local active=storage.character.destination
   if not state then
-    button("gps",cx+132*u,23*u,60,"GPS",function() open("map") end)
+    button("gps",cx+98*u,6*u,65,"GPS",function() app.open("map") end)
+    if arrive then
+      local x,y=cx-158*u,cy-101*u
+      rect("arrival",x,y,316*u,105*u,ink,7,16)
+      click("arrival",function() end)
+      text("arrived",cx,y+11*u,"Arrived. Remove this pin?",1.01,pale,true)
+      button("keep",x+12*u,y+50*u,140,"Keep",app.keep)
+      button("delete",x+164*u,y+50*u,140,"Remove",function() app.remove(false) end,gold)
+    end
     return
   end
 
-  local side = 256*u
-  local x, y = cx-side/2, cy-side/2
-  hud.rect("panel", {x=cx-176*u,y=cy-186*u,w=352*u,h=372*u,round=12*u,colour=ink,layer=5})
-  click("panel", function() end)
-  for index, tab in ipairs({"Map","Pins","Zones","Clear","Close"}) do
-    local id = tab:lower()
-    button(id=="map" and "mapTab" or id,cx+(index-3)*68*u,cy-161*u,64,tab,function()
-      if id == "clear" then go(nil)
-      elseif id == "close" then open(nil)
-      else open(id) end
-    end, state.tab==id)
+  local side=math.min(screen.height-32*u,screen.width-362*u,410*u)
+  local x,y=cx-(side+316*u)/2,cy-side/2
+  local a=x+side+20*u
+  rect("shade",0,0,screen.width,screen.height,{3,9,17,156},4,0)
+  click("shade",function() app.open(nil) end)
+  rect("panel",x-8*u,y-8*u,side+324*u,side+16*u,ink,5,15)
+  click("panel",function() end)
+  local function left(id,offset,str,size,col,strong)
+    text(id,a,y+offset*u,str,size,col,strong,"left")
   end
+  local function back() app.open("map") end
+  button("close",a+236*u,y+2*u,44,"X",function() app.open(nil) end)
+  left("brand",1,"WAYFINDER",0.77,teal,true)
+  left("here",21,short(M.name(me.zone),20),1.04,pale,true)
 
-  local pins = storage.character.pins or {}
-  if state.tab ~= "map" then
-    local is_pins = state.tab == "pins"
-    local list = is_pins and pins or M.zones()
-    local pages = math.max(1,math.ceil(#list/6))
-    local page = math.min(state.page,pages)
-    if #list == 0 then text("hint",cx,cy-10*u,"Tap the map, then Save & go.") end
+  -- Saved favourites from older builds remain available. Only the active pin is drawn.
+  if state.tab~="map" then
+    local saved=state.tab=="pins"
+    local list=saved and (storage.character.pins or {}) or M.zones()
+    local page=state.page or 1
+    button("mapTab",a,y+68*u,280,"Back to map",back,teal)
+    left("kind",126,saved and "Saved locations" or "Walking destinations",1.04,pale,true)
     for i=1,6 do
-      local n = (page-1)*6+i
-      local pin = list[n]
+      local n=(page-1)*6+i
+      local pin=list[n]
       if not pin then break end
-      local row_y = y+(20+(i-1)*43)*u
-      local label = pin.label or M.name(pin.zone)
-      if is_pins then
-        button("row"..i,cx-28*u,row_y,268,label,function() go(pin) end)
-        button("del"..i,cx+137*u,row_y,50,state.remove==n and "Yes" or "Del",function()
-          if state.remove == n then table.remove(pins,n) open("pins",page)
-          else open("pins",page,nil,n) end
+      local ry=y+(8+(i-1)*51)*u
+      button("row"..i,x+6*u,ry,side/u-(saved and 86 or 12),short(pin.label or M.name(pin.zone),24),function() app.go(pin) end)
+      if saved then
+        button("del"..i,x+side-74*u,ry,68,state.mode==n and "Yes" or "Del",function()
+          if state.mode==n then app.delete_saved(n)
+          else app.open("pins",nil,n,page) end
         end)
-      else
-        button("row"..i,cx,row_y,320,label,function() go(pin) end)
       end
     end
-    local bottom = cy+161*u
-    if page>1 then button("prev",cx-109*u,bottom,90,"Back",function() open(state.tab,page-1) end) end
-    text("page",cx,bottom-9*u,page.." / "..pages)
-    if page<pages then button("next",cx+109*u,bottom,90,"Next",function() open(state.tab,page+1) end) end
+    if #list==0 then text("empty",x+side/2,cy,"No saved locations",0.95,muted) end
+    local function page_to(i) app.open(state.tab,nil,nil,i) end
+    if page>1 then button("prev",x+8*u,y+315*u,96,"Back",function() page_to(page-1) end) end
+    if page*6<#list then button("next",x+side-104*u,y+315*u,96,"Next",function() page_to(page+1) end) end
     return
   end
 
-  local map = game.map()
-  if not map or not map.owned or map.kind ~= "map" or map.zone ~= me.zone or map.px_per_unit <= 0 then
-    text("hint",cx,cy-12*u,"No owned map for this area")
-    return
-  end
-  local k, o = map.px_per_unit,map.origin
-  hud.map("map",{x=x,y=y,w=side,h=side,centre={x=(o.x+256)/k,z=-(o.y+256)/k},span=512,me=true,alpha=1,layer=6})
-  click("map", function(e)
-    local now = game.map()
-    if not now or not now.owned or now.zone ~= map.zone or now.number ~= map.number then return end
-    local px, py = (e.x-x)*512/side, (e.y-y)*512/side
-    if px<0 or px>=512 or py<0 or py>=512 then return end
-    local wx,wz = (px+o.x)/k,-(py+o.y)/k
-    local h = game.floor(wx,wz,me.pos.y)
-    if not h then chat.add("GPS: Pick a point on the ground.") return end
-    open("map",1,{zone=map.zone,x=wx,y=h,z=wz,map=map.number,
-      label=("%s (%d, %d)"):format(M.name(map.zone), math.floor(wx),math.floor(wz))})
-  end)
-  local function marker(id, pin, colour)
-    if not pin or pin.zone ~= me.zone or (pin.map and pin.map ~= map.number) or not pin.x then return end
-    local px,py = game.map_pos(pin.x,pin.z)
-    if not px or px<0 or px>=512 or py<0 or py>=512 then return end
-    hud.rect(id,{x=x+px*side/512-4*u,y=y+py*side/512-4*u,w=8*u,h=8*u,round=4*u,colour=colour,layer=7})
-  end
-  for i,pin in ipairs(pins) do marker("pin"..i,pin,pale) end
-  marker("selected",state.pin or storage.character.destination,gold)
-  if state.pin then
-    button("go",cx-76*u,cy+161*u,142,"Go",function() go(state.pin) end)
-    button("save",cx+76*u,cy+161*u,142,"Save & go",function() save(state.pin) go(state.pin) end,true)
+  local map=game.map()
+  local pin=state.pin or active
+  local valid=map and map.owned and map.kind=="map" and map.zone==me.zone and map.px_per_unit>0
+  if valid then
+    local k,o=map.px_per_unit,map.origin
+    hud.map("map",{x=x,y=y,w=side,h=side,centre={x=(o.x+256)/k,z=-(o.y+256)/k},span=512,me=true,alpha=1,layer=6})
+    click("map",function(e)
+      local now=game.map()
+      if not now or not now.owned or now.zone~=map.zone or now.number~=map.number then return end
+      local px,py=(e.x-x)*512/side,(e.y-y)*512/side
+      if px<0 or px>=512 or py<0 or py>=512 then return end
+      local wx,wz=(px+o.x)/k,-(py+o.y)/k
+      local h=game.floor(wx,wz,game.player().pos.y)
+      if not h then chat.add("GPS: Pick a point on the ground.") return end
+      local title=state.mode=="move" and pin and pin.label or M.name(map.zone)
+      app.open("map",{zone=map.zone,x=wx,y=h,z=wz,map=map.number,label=title},"draft")
+    end)
+    if pin and pin.x and pin.zone==me.zone and (not pin.map or pin.map==map.number) then
+      local px,py=game.map_pos(pin.x,pin.z)
+      if px and px>=0 and px<512 and py>=0 and py<512 then
+        local tx,ty=x+px*side/512,y+py*side/512
+        rect("pinHalo",tx-13*u,ty-24*u,26*u,26*u,ink,7,13)
+        rect("pinDot",tx-10*u,ty-21*u,20*u,20*u,gold,8,10)
+        rect("pinHole",tx-4*u,ty-15*u,8*u,8*u,ink,9,4)
+        rect("selected",tx-21*u,ty-32*u,42*u,46*u,{0,0,0,1},10,14)
+        if state.mode~="move" then
+          click("selected",function() app.open("map",pin,state.mode=="draft" and "draft" or "selected") end)
+        end
+      end
+    end
   else
-    text("hint",cx,cy+152*u,"Tap a destination on the map",gold)
+    rect("missing",x,y,side,side,blue,6)
+    text("hint",x+side/2,cy-12*u,"No owned map for this area",0.96,pale,true)
+  end
+  button("zones",a,y+63*u,280,"Find a zone",function() app.picker() end,teal)
+  rect("separator",a,y+119*u,280*u,u,blue,7,0)
+  left("mode",134,state.mode=="draft" and "NEW PIN" or state.mode=="move" and "MOVE PIN" or
+       (pin and "DESTINATION" or "MAP PIN"),0.77,gold,true)
+  left("label",157,pin and short(pin.label or M.name(pin.zone),23) or "Choose a destination",1.07,pale,true)
+  local hint=valid and "Tap the map to place a pin" or "Browse zones by region"
+  if state.mode=="move" then hint="Tap the new location"
+  elseif state.mode=="remove" then hint="Remove this pin and stop?"
+  elseif pin and pin.x then hint=("%s   (%d, %d)"):format(short(M.name(pin.zone),18),math.floor(pin.x),math.floor(pin.z))
+  elseif pin then hint="Guidance to the zone entrance" end
+  left("hintLine",188,hint,0.81,muted,false)
+  local function small(id,col,row,label,fn,colour)
+    button(id,a+col*145*u,y+(230+row*50)*u,135,label,fn,colour)
+  end
+  if state.mode=="remove" then
+    small("cancel",0,0,"Cancel",back)
+    small("confirm",1,0,"Remove",function() app.remove(true) end,gold)
+  elseif state.mode=="move" then
+    small("cancel",0,0,"Cancel",back)
+  elseif state.mode=="draft" then
+    button("go",a,y+230*u,280,active and "Replace pin" or "Set destination",function() app.place(pin) end,gold)
+    small("cancel",0,1,"Cancel",back)
+    small("rename",1,1,"Rename",function() app.picker(pin) end)
+  elseif pin and pin.x then
+    small("rename",0,0,"Rename",function() app.picker(pin) end)
+    if valid and pin.zone==me.zone then small("move",1,0,"Move",function() app.open("map",pin,"move") end) end
+    small("remove",0,1,"Remove",function() app.open("map",pin,"remove") end)
+    small("resume",1,1,"Resume",function() app.open(nil) end,gold)
+  elseif pin then
+    small("stop",0,0,"End route",function() app.go(nil) end)
+    small("resume",1,0,"Resume",function() app.open(nil) end,gold)
+  end
+  if not state.mode and #(storage.character.pins or {})>0 then
+    button("pins",a,y+326*u,280,"Saved locations",function() app.open("pins") end)
   end
 end
 return M
