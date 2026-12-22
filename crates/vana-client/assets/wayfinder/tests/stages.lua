@@ -31,8 +31,24 @@ local function paint()
   pointer.show(me,{zone=241},v,tostring,{width=800,height=400},1)
 end
 paint()
-assert(shapes.arrow1 and shapes.arrow1.a.x>me.pos.x,"arrow tip must face next step in the world")
-assert(math.abs(shapes.arrow1.a.y-shapes.arrow1.b.y)<0.2)
+-- Triangles are now ordered by depth, so identify the tip from the mesh.
+local function check_arrow()
+  local lo,hi,tip,top,bottom=math.huge,-math.huge,nil,math.huge,-math.huge
+  for id,t in pairs(shapes) do
+    if id:match("^arrow") then
+      for _,p in ipairs({t.a,t.b,t.c}) do
+        if p.x>hi then hi,tip=p.x,p end
+        lo,top,bottom=math.min(lo,p.x),math.min(top,p.y),math.max(bottom,p.y)
+      end
+    end
+  end
+  assert(tip and hi-me.pos.x>me.pos.x-lo and tip.z==me.pos.z,"tip must face the exit")
+  assert(bottom-top>0.15 and bottom-top<0.4,"shallow solid arrow")
+end
+check_arrow()
+game.camera=function() return {eye={x=0,y=-2,z=4}} end
+paint()
+check_arrow()
 assert(shapes.trail1 and math.abs(shapes.trail1.a.y)<0.2)
 me.zone=116
 ground=false

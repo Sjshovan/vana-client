@@ -1,0 +1,84 @@
+-- A short step straddling the closest-node boundary used to swing the arrow 45 degrees.
+local Guide = require("guide")
+local me = {zone=117,pos={x=0.99,y=0,z=0}}
+local pin = {zone=117,x=4,z=13}
+local path = {}
+for i,p in ipairs({{0,0},{2,0},{4,0},{4,3},{4,5},{4,9},{4,13}}) do
+  path[i] = {x=p[1], y=0, z=p[2], remaining=17-p[1]-p[2]}
+end
+local starts = 0
+game.floor = function() return 0 end
+game.zone_lines = function() return {} end
+nav = {
+  step=function() starts=starts+1 return true,path end,
+  reaches=function(a,b) return (a.x-b.x)^2+(a.z-b.z)^2 <= 36 end
+}
+local g = Guide.new(pin)
+local a = g:update(me)
+me.pos.x = 1.01
+local b = g:update(me)
+assert(a.point==path[#path] and b.point==a.point, "bearing must target the end of the verified leg")
+assert(a.trail[1]~=a.point and b.trail[1]~=b.point, "trail must still follow bends")
+assert(b.path==path and starts==1)
+assert(b.turns[1].label=="Turn left" and b.turns[1].remaining==13)
+assert(b.next_turn==b.turns[1])
+me.pos = {x=1.1,y=0,z=-4.4}
+local c = g:update(me)
+assert(c.point==b.point and starts==1 and c.trail, "a reachable connector preserves the leg")
+
+-- Outside direct reach, only search as far as a local join. Retain the tail, including its distances.
+local target
+nav.step=function(start,goals)
+  if start then target=goals[1] return false end
+  return true,{{x=1,y=0,z=-8,remaining=11},{x=2,y=0,z=-4,remaining=6},
+    {x=target.x,y=target.y,z=target.z,remaining=0}}
+end
+me.pos={x=1,y=0,z=-8}
+assert(g:update(me).status=="Rejoining route")
+assert(g:update(me).point==path[#path] and target~=path[#path])
+local fixed=g:update(me)
+assert(fixed.path[#fixed.path]==path[#path] and fixed.distance>pin.z)
+
+-- A closed, opaque marker at different camera angles, with separate trail and arrow switches.
+local pointer=require("pointer")
+local tris={}
+draw.tri=function(id,t) tris[id]=t end
+draw.clear=function() tris={} end
+draw.remove=function(id) tris[id]=nil end
+draw.to_screen=function() end
+local hud_items={}
+hud.text=function(id,item) hud_items[id]=item end
+hud.remove=function(id) hud_items[id]=nil end
+pointer.show(me,pin,b,tostring,{width=800,height=400},1,"both")
+assert(hud_items.maneuver and hud_items.maneuver.text:find("Turn left"))
+pointer.clear()
+assert(not hud_items.maneuver)
+local eye={x=4,y=-4,z=-12}
+game.camera=function()return {eye=eye}end
+local function show(mode)
+  pointer.show(me,pin,fixed,tostring,{width=800,height=400},1,mode)
+end
+show("arrow")
+assert(not tris.trail1 and tris.arrow1)
+local function key(p) return ("%.5f,%.5f,%.5f"):format(p.x,p.y,p.z) end
+local function closed()
+  local edges={}
+  for _,t in pairs(tris) do
+    assert(t.colour[4]==255)
+    local v={key(t.a),key(t.b),key(t.c),key(t.a)}
+    for i=1,3 do
+      local x,y=v[i],v[i+1]
+      local k=x<y and x..":"..y or y..":"..x
+      edges[k]=(edges[k] or 0)+1
+    end
+  end
+  for _,n in pairs(edges) do assert(n==2,"open arrow edge") end
+end
+closed()
+eye.y=5
+show("arrow")
+closed()
+show("trail")
+assert(tris.trail1 and not tris.arrow1)
+show("both")
+assert(tris.trail1 and tris.arrow1)

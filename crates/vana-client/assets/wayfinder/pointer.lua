@@ -5,66 +5,106 @@ local function face(id, a,b,c,colour)
   draw.tri(id,{a=a,b=b,c=c,colour=colour})
 end
 
--- A shallow folded chevron, parallel to the terrain plane. No fixed screen compass axes.
+-- Closed prism with a raised ridge. World triangles test against the scene but don't
+-- write depth. Submit back faces first and sort visible faces from far to near.
 local function arrow(p,goal)
-  local dx,dz = goal.x-p.x, goal.z-p.z
-  local length = math.sqrt(dx*dx+dz*dz)
-  if length<0.01 then return end
-  dx,dz=dx/length,dz/length
+  local dx,dz=goal.x-p.x,goal.z-p.z
+  local len=math.sqrt(dx*dx+dz*dz)
+  if len<0.001 then return end
+  dx,dz=dx/len,dz/len
   local function v(f,r,h)
     return {x=p.x+dx*f-dz*r,y=p.y-2.65-h,z=p.z+dz*f+dx*r}
   end
-  local tip,l,r,ridge = v(0.91,0,0),v(-0.6,-0.56,0),v(-0.6,0.56,0),v(-0.23,0,0.13)
-  face("arrow1",tip,l,ridge,{255,236,161,255})
-  face("arrow2",tip,ridge,r,{255,180,61,255})
-  face("arrow3",tip,v(0.91,0,-0.09),l,{163,84,16,255})
-  face("arrow4",tip,r,v(0.91,0,-0.09),{186,94,19,255})
-  face("arrow5",l,v(-0.23,0,-0.09),ridge,{180,103,20,255})
-  face("arrow6",r,ridge,v(-0.23,0,-0.09),{215,132,31,255})
+  local top={v(1.06,0,0),v(-0.66,-0.64,0),v(-0.22,0,0.19),v(-0.66,0.64,0)}
+  local low={v(1.06,0,-0.16),v(-0.66,-0.64,-0.16),v(-0.22,0,-0.16),v(-0.66,0.64,-0.16)}
+  local eye=(game.camera and game.camera() or {}).eye or v(0,0,3)
+  local triangles={}
+  local function surface(a,b,c,colour)
+    local x,y,z=b.x-a.x,b.y-a.y,b.z-a.z
+    local i,j,k=c.x-a.x,c.y-a.y,c.z-a.z
+    local ex,ey,ez=eye.x-a.x,(eye.y or p.y-5)-a.y,eye.z-a.z
+    local facing=(y*k-z*j)*ex+(z*i-x*k)*ey+(x*j-y*i)*ez
+    local d=(ex-(x+i)/3)^2+(ey-(y+j)/3)^2+(ez-(z+k)/3)^2
+    triangles[#triangles+1]={a,b,c,colour,back=facing<=0,d=d}
+  end
+  surface(top[1],top[3],top[2],{255,242,177,255})
+  surface(top[1],top[4],top[3],{255,179,41,255})
+  surface(low[1],low[2],low[3],{137,68,13,255})
+  surface(low[1],low[3],low[4],{107,46,12,255})
+  local shades={{206,114,18,255},{156,76,14,255},{102,44,15,255},{179,85,10,255}}
+  for i=1,4 do
+    local j=i%4+1
+    surface(top[i],top[j],low[j],shades[i])
+    surface(top[i],low[j],low[i],shades[i])
+  end
+  table.sort(triangles,function(a,b)
+    if a.back~=b.back then return a.back end
+    return a.d>b.d
+  end)
+  for i,t in ipairs(triangles) do face("arrow"..i,t[1],t[2],t[3],t[4]) end
 end
 
+-- Adjacent strips share the same edge at each corner. Average only the edge normals,
+-- never the checked centre line, so a smoothed bend cannot cut through a wall.
 local function trail(p,nodes)
-  local n,a=0,{x=p.x,y=p.y-0.08,z=p.z}
-  for _,b in ipairs(nodes) do
+  local a={x=p.x,y=p.y-0.08,z=p.z}
+  local left,right,n
+  n=0
+  for i,b in ipairs(nodes) do
     local dx,dz=b.x-a.x,b.z-a.z
     local len=math.sqrt(dx*dx+dz*dz)
     if len>0.01 then
       local sx,sz=a.x,a.z
       local steps=math.ceil(len/0.85)
-      local ox,oz=-dz*0.145/len,dx*0.145/len
-      local function edge(q,sign)
-        return {x=q.x+sign*ox,y=q.y,z=q.z+sign*oz}
+      local nx,nz=-dz/len,dx/len
+      local function edge(q,sign,x,z)
+        return {x=q.x+sign*x*0.18,y=q.y,z=q.z+sign*z*0.18}
       end
+      left=left or edge(a,-1,nx,nz)
+      right=right or edge(a,1,nx,nz)
       for j=1,steps do
         local x,z=sx+dx*j/steps,sz+dz*j/steps
         local y=game.floor(x,z,a.y+0.08)
         if not y or math.abs(y-a.y)>1.25 then return end
         local nextp={x=x,y=y-0.08,z=z}
-        local col={52,218,213,math.max(70,208-n*2)}
-        face("trail"..(n+1),edge(a,-1),edge(a,1),edge(nextp,-1),col)
-        face("trail"..(n+2),edge(a,1),edge(nextp,1),edge(nextp,-1),col)
-        n,a=n+2,nextp
+        local ox,oz=nx,nz
+        local c=nodes[i+1]
+        if c and j==steps then
+          local ux,uz=c.x-b.x,c.z-b.z
+          local d=math.sqrt(ux*ux+uz*uz)
+          if d>0.01 then
+            local dot=(dx*ux+dz*uz)/(len*d)
+            local denom=math.max(0.8,1+dot)
+            ox,oz=(nx-uz/d)/denom,(nz+ux/d)/denom
+          end
+        end
+        local l,r=edge(nextp,-1,ox,oz),edge(nextp,1,ox,oz)
+        local col={76,218,247,math.max(92,231-n*2)}
+        face("trail"..(n+1),left,right,l,col)
+        face("trail"..(n+2),right,r,l,col)
+        n,a,left,right=n+2,nextp,l,r
       end
     end
   end
 end
 
-local last
+local last,last_mode
 function M.clear()
-  last=nil
+  last,last_mode=nil,nil
   draw.clear()
   hud.remove("distance")
   hud.remove("stops")
+  hud.remove("maneuver")
 end
 
-function M.show(me,pin,view,name,screen,u)
+function M.show(me,pin,view,name,screen,u,mode)
   local p=me.pos
-  if view~=last then
+  if view~=last or last_mode~=mode then
     draw.clear()
-    last=view
-    if draw.tri and view.trail then trail(p,view.trail) end
+    last,last_mode=view,mode
+    if mode~="arrow" and draw.tri and view.trail then trail(p,view.trail) end
   end
-  if view.point and draw.tri then arrow(p,view.point) end
+  if mode~="trail" and view.point and draw.tri then arrow(p,view.point) end
   local at=draw.to_screen({x=p.x,y=p.y-2.65,z=p.z})
   local x,y=screen.width/2,screen.height*0.23
   if at and at.on_screen then
@@ -76,6 +116,12 @@ function M.show(me,pin,view,name,screen,u)
   local line=view.distance and ("%d y"):format(math.ceil(view.distance)) or view.status
   hud.text("distance",{x=x,y=y,text=label.."  /  "..line,align="center",size=0.93,
                         colour=gold,bg=ink,pad=3,layer=4,font="bold"})
+  if view.next_turn and view.distance then
+    local turn=view.next_turn
+    local ahead=math.max(0,math.ceil(view.distance-turn.remaining))
+    hud.text("maneuver",{x=screen.width/2,y=10*u,text=turn.label.."   "..ahead.." y",
+      align="center",size=0.95,colour={185,252,244,255},bg={10,53,57,242},pad=6,layer=4,font="bold"})
+  else hud.remove("maneuver") end
   if next_zone and view.zones[3] then
     local stops={}
     for i=2,math.min(#view.zones,4) do stops[#stops+1]=name(view.zones[i]) end

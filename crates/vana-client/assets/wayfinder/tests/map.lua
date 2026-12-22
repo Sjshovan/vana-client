@@ -40,6 +40,7 @@ local function touch(id,kind,x,y,blocked)
   return handlers.touch({id=id,kind=kind,x=x,y=y,blocked=blocked})
 end
 local gps = assert(ui.gps)
+assert(not ui.gpsLabel and ui.fold1,"use the folded map icon")
 local x,y = gps.x+10,gps.y+10
 assert(not touch(1,"start",x,y,true))
 assert(not touch(1,"start",10,200))
@@ -56,14 +57,35 @@ local mx,my = box.x+box.w*266/512,box.y+box.h*266/512
 assert(touch(4,"start",mx,my))
 touch(4,"end",mx,my,true)
 frame()
-tap("go")
+tap("directions")
 for _=1,10 do frame() end
+assert(ui.route1 and ui.start and not next(shapes) and not storage.character.destination)
+tap("steps")
+assert(ui.step1 and ui.step1.text:find("Arrive"))
+tap("modeTrail")
+tap("start")
+for _=1,10 do frame() end
+assert(shapes.trail1 and not shapes.arrow1 and storage.character.guidance=="trail")
+tap("gps")
+tap("directions")
+tap("modeBoth")
+tap("start")
+frame()
 local dest = assert(storage.character.destination)
 assert(dest.x==13 and dest.z==2 and dest.map==1 and dest.zone==100)
-assert(ui.distance.text:find("10 y") and shapes.arrow1.a.x>me.pos.x)
+local function points_east()
+  local lo,hi=math.huge,-math.huge
+  for id,t in pairs(shapes) do
+    if id:match("^arrow") then
+      for _,p in ipairs({t.a,t.b,t.c}) do lo,hi=math.min(lo,p.x),math.max(hi,p.x) end
+    end
+  end
+  return hi>me.pos.x and hi-me.pos.x>me.pos.x-lo
+end
+assert(ui.distance.text:find("10 y") and points_east())
 heading=-1
 frame()
-assert(shapes.arrow1.a.x>me.pos.x,"world arrow stays fixed when the camera turns")
+assert(points_east(),"world arrow stays fixed when the camera turns")
 tap("gps")
 tap("selected")
 assert(ui.move and ui.rename and ui.remove)
@@ -75,7 +97,9 @@ assert(storage.character.destination.x==13)
 tap("selected")
 tap("move")
 tap("map",mx+10,my)
-tap("go")
+tap("directions")
+for _=1,10 do frame() end
+tap("start")
 assert(storage.character.destination.x>13 and #storage.character.pins==1)
 dest=storage.character.destination
 me.pos.x=dest.x-2
@@ -102,7 +126,9 @@ nav={picker=function(z,n,label) assert(label) return true end,
      choice=function() if result then result=false return 0,"Camp" end end}
 tap("gps")
 tap("map",mx,my)
-tap("go")
+tap("directions")
+for _=1,10 do frame() end
+tap("start")
 tap("gps")
 tap("selected")
 tap("rename")

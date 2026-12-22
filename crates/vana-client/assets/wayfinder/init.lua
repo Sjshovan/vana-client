@@ -4,11 +4,12 @@ local pointer = require("pointer")
 local walk = require("walk")
 local state, guide, view, screen_key, pending
 local elapsed, near, dismissed = 0,false,false
+local sampled
 local app={}
 
 local function finish_route()
   if nav and nav.cancel then nav.cancel() end
-  guide,view,near,dismissed=nil,nil,false,false
+  guide,view,near,dismissed,sampled=nil,nil,false,false,nil
 end
 
 function app.open(tab, pin, mode, page)
@@ -56,6 +57,36 @@ function app.place(pin)
   app.go(pin)
 end
 
+-- Only Start commits a map selection. Preview uses the same Guide and worker as
+-- live navigation, so starting a confirmed leg doesn't launch a second search.
+function app.preview(pin,mode)
+  if not guide or not same(guide.pin,pin) then
+    finish_route()
+    guide=Guide.new(pin)
+  end
+  app.open("map",pin,"preview")
+  state.guidance=mode or storage.character.guidance or "both"
+  state.steps=false
+end
+
+function app.options(mode,steps,page)
+  state.guidance,state.steps,state.page=mode,steps,page or 1
+  screen_key=nil
+end
+
+function app.start()
+  if not state or state.mode~="preview" or not state.view or not state.view.path then return end
+  local pin=state.pin
+  if pin.x and not same(storage.character.destination,pin) then
+    forget(storage.character.destination)
+    save(pin)
+  end
+  storage.character.guidance=state.guidance
+  storage.character.destination=pin
+  near,dismissed=false,false
+  app.open(nil)
+end
+
 function app.remove(on_map)
   forget(storage.character.destination)
   app.go(nil)
@@ -92,7 +123,7 @@ local function poll_choice()
   local pin=pending.pin
   pending=nil
   if zone>0 then
-    app.go({zone=zone,label=panel.name(zone)})
+    app.open("map",{zone=zone,label=panel.name(zone)},"draft")
   elseif zone==0 and pin and text~="" then
     local renamed={zone=pin.zone,x=pin.x,y=pin.y,z=pin.z,map=pin.map,label=text}
     if same(pin,storage.character.destination) then
@@ -161,6 +192,23 @@ events.on("frame",function(dt)
   if u<=0 then return end
   local pin=storage.character.destination
   local map=(state or pin and pin.map) and game.map()
+  local preview=state and state.mode=="preview"
+  if guide and not same(guide.pin,preview and state.pin or pin) then finish_route() end
+  if preview then
+    local pos=me.pos
+    local last=state.from
+    if not last or guide.search or (guide.retry and os.clock()>=guide.retry)
+        or walk.distance(pos,last)>1.5 or math.abs(pos.y-last.y)>1 then
+      local old=state.view
+      view=guide:update(me)
+      state.view=view
+      state.from={x=pos.x,y=pos.y,z=pos.z}
+      if not old or old.path~=view.path or old.status~=view.status or old.first~=view.first
+          or math.floor(old.distance or 0)~=math.floor(view.distance or 0) then
+        screen_key=nil
+      end
+    end
+  end
   local close=pin and pin.x and pin.zone==me.zone and (not pin.map or map and map.number==pin.map)
     and walk.distance(me.pos,pin)<=4 and (not pin.y or math.abs(me.pos.y-pin.y)<1.5)
   if close and not near then near=walk.reaches(me.pos,pin) end
@@ -169,8 +217,9 @@ events.on("frame",function(dt)
   local key=table.concat({s.width,s.height,s.ui_scale,me.zone,map and map.number or 0,
                          map and map.kind or "-",tostring(arrive)},":")
   if key~=screen_key then
-    if state and state.pin and (state.pin.zone~=me.zone or state.pin.map and map and map.number~=state.pin.map) then
-      state.pin,state.mode=nil,nil
+    if state and state.pin and state.pin.zone==me.zone and state.pin.map and map and map.number~=state.pin.map then
+      state.pin,state.mode,state.view=nil,nil,nil
+      finish_route()
     end
     hud.clear()
     pointer.clear()
@@ -180,9 +229,11 @@ events.on("frame",function(dt)
   if state or near or not pin then return end
   guide=guide or Guide.new(pin)
   elapsed=elapsed+dt
-  if not view or guide.search or elapsed>=0.12 or guide.zone~=me.zone then
+  local moved=not sampled or walk.distance(me.pos,sampled)>0.08 or math.abs(me.pos.y-sampled.y)>0.1
+  if not view or guide.search or (elapsed>=0.12 and (moved or guide.retry)) or guide.zone~=me.zone then
+    sampled={x=me.pos.x,y=me.pos.y,z=me.pos.z}
     view=guide:update(me)
     elapsed=0
   end
-  pointer.show(me,pin,view,panel.name,s,u)
+  pointer.show(me,pin,view,panel.name,s,u,storage.character.guidance)
 end)

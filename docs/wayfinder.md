@@ -7,7 +7,7 @@ It never moves the player or sends game commands. Check your server's addon rule
 ## Android
 
 Wayfinder is included and off by default. To use it, turn it on in **Settings → Mods → Wayfinder**
-and tap **GPS** in the field. The only permission it receives on first install is
+and tap the folded-map icon in the field. The only permission it receives on first install is
 `input.capture`, which lets it claim touches starting on its own controls. The mod does not need network access.
 
 APK updates refresh an unchanged bundled copy and keep your preferences and saved pins. A manual installation
@@ -20,19 +20,19 @@ the Lua files alone cannot add these features to an older client.
 
 ## Directions
 
-- Tap **GPS** or enter `//gps`. Tap a point on an owned map and choose **Set destination** or
-  **Replace pin**. There is one active destination. To edit it, tap its marker. Choose **Move**,
-  tap the new position and confirm. **Rename** opens Android text input. **Remove** asks for confirmation.
+- Tap the folded map or enter `//gps`. Tap an owned map to drop a pin. Drag the pin or use **Move**
+  and tap a different spot. **Rename** opens Android text input. **Cancel** discards a proposed change.
+- **Find a zone** opens the region and nearby exit picker. Enter a name or zone number or speak it.
+  Android speech recognition may use a network provider. Vana matches places locally.
+- Tap **Directions** for a preview, then **View steps** to see the numbered turns and crossings.
+  The map shows the remaining route in this zone when a map is available. Later zones are provisional
+  until their terrain loads. Distances are in yalms. Changes to the destination only take effect on **Start**.
+- Choose **Arrow**, **Trail** or **Both**. The arrow points at this zone's exit or the final pin, even
+  around obstacles. Follow the trail and turn prompts for the walkable bends. The game never moves for you.
+- **Start** replaces the single active destination. Reopen the map and select **Directions** to
+  change the display, review the steps or end the route. **X** closes the map. `//gps clear` ends guidance.
 - Within four yalms on a reachable floor, choose **Remove** to finish or **Keep** to dismiss the prompt.
-  Walking away keeps the pin. The next approach can prompt again. **Saved locations** also lists older pins.
-- Choose **Find a zone** to browse nearby exits and regions on Android. Type a name or zone number,
-  or tap the microphone and speak. Tap the result to start directions. **Back to map** cancels.
-  Android handles speech recognition and may use a network provider. The client matches names locally
-  against the installed places. It uses the same names to correct common dictation errors in chat drafts.
-- Follow the turquoise trail and gold arrow. The distance in yalms covers the current leg. The itinerary
-  previews up to three upcoming zones and shows a count for any others. The trail clears when you zone.
-  Guidance resumes once the next area's terrain is ready. Use **X** to close the map or `//gps clear`
-  to stop guidance while keeping saved pins.
+  Walking away keeps the pin. Saved locations remain available from **Saved pins**.
 - Use `//gps save Home` to mark where you stand. `//gps go Home` returns to that pin.
   `//gps zone La Theine Plateau` and `//gps zone 102` select the same zone.
   `//gps pins`, `//gps zones` and `//gps clear` are shortcuts. Pins and the active destination use per-character storage.
@@ -49,7 +49,9 @@ The [native planner](../crates/vana-navigation/src/lib.rs) runs weighted A* on a
 For long trips it first proposes a path using ground samples and short collision sweeps. It then checks the
 route with the client's walking simulation, including both sides of any detour it adds. If that fails, it
 searches again with the full walking check at each step. It uses that full check from the start for short trips.
-Changing the destination or zoning cancels the old search. The Lua fallback uses floor samples and raycasts.
+Changing the destination or zoning cancels the old search.
+Minor deviations change only the connection to the existing leg. If necessary Wayfinder searches for
+a short route to rejoin it. A failed repair or large departure triggers a full search. The Lua fallback uses floor samples and raycasts.
 Searches have limits and can miss narrow passages, moving obstacles, steep surfaces and connections between
 floors. Wayfinder stops showing the arrow when it cannot find a path. Walk to a different spot
 to retry. A map tap uses the available floor near the player's height. Save a named pin while standing at

@@ -53,4 +53,31 @@ function M.exits(from, to, lines)
   return goals
 end
 
+-- Compare headings across several grid cells. Suppress one-cell zigzags and only
+-- list a turn if the change persists for a useful distance in both directions.
+function M.turns(path)
+  local turns={}
+  local before,after=1,1
+  for i=2,#path-1 do
+    local q=path[i]
+    while before+1<i and path[before+1].remaining-q.remaining>=7 do before=before+1 end
+    after=math.max(after,i+1)
+    while after<#path and q.remaining-path[after].remaining<7 do after=after+1 end
+    local a,b=path[before],path[after]
+    local previous=turns[#turns]
+    if a.remaining-q.remaining>=4 and q.remaining-b.remaining>=4
+        and (not previous or previous.remaining-q.remaining>=8) then
+      local ax,az,bx,bz=q.x-a.x,q.z-a.z,b.x-q.x,b.z-q.z
+      -- Map north is positive Z. Positive cross product is a left turn.
+      local turn=math.atan(ax*bz-az*bx,ax*bx+az*bz)
+      if math.abs(turn)>=math.rad(43) then
+        local label=turn>0 and "Turn left" or "Turn right"
+        if math.abs(turn)>math.rad(150) then label="Turn around" end
+        turns[#turns+1]={label=label,remaining=q.remaining,index=i}
+      end
+    end
+  end
+  return turns
+end
+
 return M

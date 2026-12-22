@@ -1,6 +1,6 @@
 name = "Wayfinder"
-version = "0.2.0"
-description = "Search by voice or region, edit a map pin and follow a terrain-checked trail to the next exit."
+version = "0.3.0"
+description = "Preview a walking route, review turns and zone crossings, then follow an arrow, ground trail or both."
 permissions = ["input.capture"]
 
 [commands.gps]
