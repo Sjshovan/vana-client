@@ -734,6 +734,8 @@ do
   reload()
   tap("gps")
   assert(ui.saveHere and ui.pins and not ui.savePin,"offer Save here on an empty map")
+  assert(ui.findLabel.text=="Search" and not ui.directionsIcona1,"simple Search with no overlapping arrow")
+  assert(ui.pins.round>0 and ui.saveHere.round>0 and ui.pins.x>=ui.saveHere.x+ui.saveHere.w+6)
   tap("saveHere")
   reply={-1,""}
   frame()
@@ -746,7 +748,9 @@ do
   assert(storage.character.pins[1].x==capture and not storage.character.destination)
   assert(ui.saveNotice and ui.pins)
   tap("map",ui.map.x+ui.map.w/2+30,ui.map.y+ui.map.h/2)
-  assert(ui.savePin)
+  assert(ui.savePin and ui.zonesLabel.text=="Search")
+  assert(ui.cancelLabel.text=="Clear" and ui.cancel.y+ui.cancel.h+6<ui.saveHere.y)
+  assert(ui.savePin.x>=ui.saveHere.x+ui.saveHere.w+6 and ui.pins.y+ui.pins.h<ui.saveHere.y)
   tap("savePin")
   reply={0,"Camp"}
   frame()

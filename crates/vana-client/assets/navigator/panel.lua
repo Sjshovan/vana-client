@@ -420,11 +420,6 @@ function M.show(me,screen,u,state,app,arrive,map)
     text(id.."Label",x+(align=="right" and w or 0),y+11,label,18,colour or teal,false,align)
     click(id,fn)
   end
-  local function search(x,y,w)
-    link("zones",x+32,y,w-32,"Search places",function()app.picker()end)
-    box("glass",x+2,y+12,14,14,ink,11,7,teal)
-    line("handle",x+14,y+24,6,6,2,teal)
-  end
   local function close(id,x,action,is_back)
     box(id,x,18,43,43,{31,45,67,255},10,22)
     if is_back then
@@ -702,7 +697,10 @@ function M.show(me,screen,u,state,app,arrive,map)
       line("startB",x,H-50,8,16,2,dark)
       line("startC",x-8,H-34,8,-4,2,dark)
       line("startD",x+8,H-34,-8,-4,2,dark)
-    else turn_icon(line,"directionsIcon",mid-50,H-43,false,dark) end
+    elseif id=="find" then
+      box("glass",mid-43,H-52,15,15,teal,11,7.5,dark)
+      line("handle",mid-30,H-39,7,7,2,dark)
+    else turn_icon(line,"directionsIcon",mid-61,H-43,false,dark) end
     click(id,fn)
   end
   local title=pin and short(pin.label or M.name(pin.zone),22) or "Where to?"
@@ -778,48 +776,79 @@ function M.show(me,screen,u,state,app,arrive,map)
     end
     return
   end
-  search(a+124,68,198)
-  rule("rule",133)
-  dot("fromDot",left+15,175,9,pale)
-  dot("fromBlue",left+15,175,6,{54,142,255,255},nil,11)
-  text("from",left+38,154,"From",16,muted)
-  text("origin",left+38,178,"Your location",21,pale,true)
-  dot("toDot",left+15,240,10,red)
-  tri("toTail",left+15,258,-9,-14,9,-14,0,0,red,11)
-  dot("toHole",left+15,240,4,dark,nil,12)
-  text("to",left+38,219,"To",16,muted)
-  text("label",left+38,243,title,24,pale,true)
-  local hint=valid and "Drop a pin or find a destination" or "Find places and objectives"
+  local function action(id,x,y,w,label,fn,fg)
+    button(id,left+x,y,w,47,label,fn,blue,fg or pale,edge)
+  end
+  local function saved(y)
+    action("pins",175,y,163,"Saved pins",function() app.open("pins") end)
+  end
+  local function save_here(y,width)
+    action("saveHere",0,y,width,"Save here",function() app.bookmark() end,teal)
+  end
+  local function origin(y)
+    dot("fromDot",left+14,y+24,9,pale)
+    dot("fromBlue",left+14,y+24,6,{54,142,255,255},nil,11)
+    text("from",left+38,y,"Your location",16,muted)
+    text("origin",left+38,y+22,short(M.name(me.zone),23),20,pale,true)
+  end
+  if not pin then
+    rule("rule",75)
+    origin(96)
+    text("label",left,190,title,26,pale,true)
+    text("hintLine",left,231,valid and "Tap the map to drop a pin, or search." or "Search for a destination.",17,muted)
+    rule("bookmarksLine",284)
+    text("bookmarks",left,305,"Bookmarks",17,muted)
+    save_here(338,163)
+    saved(338)
+    if state.notice then text("saveNotice",left,401,short(state.notice,31),17,teal) end
+    primary("find","Search",function() app.picker() end)
+    return
+  end
+  local editing=state.mode=="move" or state.mode=="remove"
+  if not editing then
+    action("zones",0,76,163,"Search",function() app.picker() end,teal)
+    saved(76)
+  end
+  origin(144)
+  dot("toDot",left+14,232,10,red)
+  tri("toTail",left+14,249,-9,-14,9,-14,0,0,red,11)
+  dot("toHole",left+14,232,4,dark,nil,12)
+  text("to",left+38,205,"Destination",16,muted)
+  text("label",left+38,227,title,21,pale,true)
+  local hint
   if state.mode=="move" then hint="Tap the new location"
-  elseif state.mode=="remove" then hint="Remove this pin and end the route?"
+  elseif state.mode=="remove" then hint="Remove pin and end route?"
   elseif pin and pin.x then hint=("%s   (%d, %d)"):format(short(M.name(pin.zone),16),math.floor(pin.x),math.floor(pin.z))
   elseif pin then
     local hops=require("routes").zones(me.zone,pin.zone,game.zone_lines())
     hint=hops and hops[3] and "Via "..M.name(hops[2]) or "To the zone entrance"
   end
-  if state.previous_line then hint="Updating route…"
+  if state.previous_line then hint="Updating route..."
   elseif state.previous and view and view.status then hint=view.status end
-  if state.notice then text("saveNotice",left+38,286,short(state.notice,32),17,teal)
-  else text("hintLine",left+38,286,short(hint,32),17,muted) end
-  local function small(id,col,row,label,fn,colour) link(id,left+38+col*143,316+row*53,134,label,fn,colour) end
-  if state.mode=="remove" then
-    small("cancel",0,0,"Cancel",back)
-    small("confirm",1,0,"Remove",function() app.remove(true) end,red)
-  elseif state.mode=="move" then small("cancel",0,0,"Cancel",back)
-  else
-    if pin and pin.x then
-      small("rename",0,0,"Rename",function() app.picker(pin) end)
-      if valid and pin.zone==me.zone then small("move",1,0,"Move",function() app.open("map",pin,"move") end) end
+  if state.notice then text("saveNotice",left+38,258,short(state.notice,29),17,teal)
+  else text("hintLine",left+38,258,short(hint,29),17,muted) end
+  local danger={255,152,159,255}
+  if editing then
+    action("cancel",0,310,163,"Cancel",back)
+    if state.mode=="remove" then
+      action("confirm",175,310,163,"Remove",function() app.remove(true) end,danger)
     end
-    if state.mode=="draft" then small("cancel",0,pin.x and 1 or 0,"Clear",back)
-    elseif state.previous then small("cancel",0,1,"Undo",function() app.relocate(state.previous,true) end)
-    elseif pin and pin.x then small("remove",0,1,"Remove",function() app.open("map",pin,"remove") end)
-    elseif active then small("stop",0,0,"End route",function() app.go(nil) end) end
-    small("pins",1,1,"Saved pins",function()app.open("pins")end)
-    small("saveHere",0,2,"Save here",function()app.bookmark()end)
-    if pin and pin.x then small("savePin",1,2,"Save pin",function()app.bookmark(pin)end) end
-    if pin then primary("directions","Directions",function() app.preview(pin) end)
-    else primary("find","Find a destination",function() app.picker() end) end
+    return
   end
+  local movable=valid and pin.x and pin.zone==me.zone
+  local width=movable and 106 or pin.x and 163 or 338
+  if pin.x then
+    action("rename",0,302,width,"Rename",function() app.picker(pin) end)
+    if movable then action("move",116,302,width,"Move",function() app.open("map",pin,"move") end) end
+  end
+  local function last(id,label,fn,colour) action(id,338-width,302,width,label,fn,colour) end
+  if state.mode=="draft" then last("cancel","Clear",back,danger)
+  elseif state.previous then last("cancel","Undo",function() app.relocate(state.previous,true) end)
+  elseif pin.x then last("remove","Remove",function() app.open("map",pin,"remove") end,danger)
+  elseif active then last("stop","End route",function() app.go(nil) end,danger) end
+  rule("bookmarksLine",370)
+  save_here(392,pin.x and 163 or 338)
+  if pin.x then action("savePin",175,392,163,"Save pin",function() app.bookmark(pin) end,teal) end
+  primary("directions","Directions",function() app.preview(pin) end)
 end
 return M
