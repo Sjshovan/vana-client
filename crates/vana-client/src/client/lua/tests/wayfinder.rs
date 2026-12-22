@@ -107,6 +107,7 @@ fn check_crossing(from: u16, to: u16, token: &str, origin: Option<[f32; 2]>) {
         let mut calls = 0;
         let mut total = std::time::Duration::ZERO;
         let mut slowest = total;
+        let since = std::time::Instant::now();
         let terrain = &ground;
         let nav = lua.globals().get::<Table>("nav")?;
         nav.set(
@@ -118,7 +119,10 @@ fn check_crossing(from: u16, to: u16, token: &str, origin: Option<[f32; 2]>) {
                 total += elapsed;
                 slowest = slowest.max(elapsed);
                 calls += 1;
-                if result.0 {
+                if !result.0 {
+                    std::thread::sleep(std::time::Duration::from_millis(1));
+                } else {
+                    eprintln!("Time to guidance {:?}", since.elapsed());
                     eprintln!("route {from} to {to} from {sx},{sz}: {calls} slices, {total:?} total, {slowest:?} max");
                 }
                 Ok(result)

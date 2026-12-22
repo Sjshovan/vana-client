@@ -1,8 +1,13 @@
-//! Per-mod navigation adapter. Keep one bounded search and borrow the loaded collision only during a slice.
+//! Per-mod navigation adapter. Keep one cancellable worker per mod. Share the terrain and snapshot doors.
 use super::api;
 use crate::client::ground::Ground;
 use glam::Vec3;
 use mlua::{Lua, Table};
+use std::sync::{
+    Arc,
+    atomic::{AtomicBool, Ordering},
+    mpsc,
+};
 use std::time::Duration;
 use vana_navigation::{Goal, Progress, Search, Terrain};
 
@@ -25,7 +30,38 @@ fn point(t: &Table) -> mlua::Result<Vec3> {
 }
 
 #[derive(Default)]
-pub(super) struct Planner(Option<Search>);
+pub(super) struct Planner(Option<Pending>);
+
+struct Pending {
+    cancel: Arc<AtomicBool>,
+    result: mpsc::Receiver<Option<Vec<Vec3>>>,
+}
+
+impl Drop for Pending {
+    fn drop(&mut self) {
+        self.cancel.store(true, Ordering::Relaxed);
+    }
+}
+
+impl Pending {
+    fn start(ground: Ground, mut search: Search) -> mlua::Result<Self> {
+        let (send, result) = mpsc::sync_channel(1);
+        let cancel = Arc::new(AtomicBool::new(false));
+        let stop = cancel.clone();
+        std::thread::Builder::new()
+            .name("wayfinder".into())
+            .spawn(move || {
+                while !stop.load(Ordering::Relaxed) {
+                    if let Progress::Finished(path) = search.advance(&ground, Duration::from_millis(2)) {
+                        let _ = send.send(path);
+                        return;
+                    }
+                }
+            })
+            .map_err(mlua::Error::external)?;
+        Ok(Self { cancel, result })
+    }
+}
 
 impl Planner {
     pub(super) fn step(
@@ -36,6 +72,7 @@ impl Planner {
         goals: Option<Table>,
     ) -> mlua::Result<(bool, Option<Table>)> {
         if let Some(start) = start {
+            self.0 = None;
             let mut targets = Vec::new();
             if let Some(goals) = goals {
                 for table in goals.sequence_values::<Table>().take(64) {
@@ -49,12 +86,16 @@ impl Planner {
             if targets.is_empty() {
                 return Ok((true, None));
             }
-            self.0 = Some(Search::new(point(&start)?, targets));
+            self.0 = Some(Pending::start(ground.clone(), Search::new(point(&start)?, targets))?);
         }
         let Some(search) = self.0.as_mut() else { return Ok((true, None)) };
-        match search.advance(ground, Duration::from_micros(1800)) {
-            Progress::Searching => Ok((false, None)),
-            Progress::Finished(path) => {
+        match search.result.try_recv() {
+            Err(mpsc::TryRecvError::Empty) => Ok((false, None)),
+            Err(mpsc::TryRecvError::Disconnected) => {
+                self.0 = None;
+                Ok((true, None))
+            }
+            Ok(path) => {
                 self.0 = None;
                 let Some(points) = path else { return Ok((true, None)) };
                 let out = lua.create_table()?;
@@ -76,12 +117,20 @@ impl Planner {
 
 pub(super) fn install(lua: &Lua) -> mlua::Result<()> {
     let nav = lua.create_table()?;
-    let mut planner = Planner::default();
+    let planner = std::rc::Rc::new(std::cell::RefCell::new(Planner::default()));
+    let cancel = planner.clone();
+    nav.set(
+        "cancel",
+        lua.create_function(move |_, ()| {
+            cancel.borrow_mut().0 = None;
+            Ok(())
+        })?,
+    )?;
     nav.set(
         "step",
         lua.create_function_mut(move |lua, (start, goals): (Option<Table>, Option<Table>)| {
             let Some(g) = api::world(lua)?.ground.as_ref() else { return Ok((true, None)) };
-            planner.step(lua, g, start, goals)
+            planner.borrow_mut().step(lua, g, start, goals)
         })?,
     )?;
     nav.set(
