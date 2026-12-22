@@ -192,7 +192,7 @@ pub(super) mod cat {
 /// Name -> (id, flags).
 pub type Table = HashMap<String, (u16, u16)>;
 
-#[cfg(test)]
+#[cfg(any(target_os = "android", test))]
 fn parse_table(dll: &[u8]) -> Option<Table> {
     Some(parse_rows(dll)?.into_iter().map(|(n, id, f)| (n, (id, f))).collect())
 }
@@ -230,23 +230,15 @@ struct Commands {
     help_file: Option<u32>,
 }
 
-/// The 2019 installer numbers these differently from the dispatch handlers.
-/// Match the table, not the server name. Preserve raw rows for the DLL's own /? help.
+/// Keep dispatch and /? on the same IDs, including names that share an ID.
 fn dispatch_table(rows: &[(String, u16, u16)]) -> Table {
-    let mut map: Table = rows.iter().map(|(n, id, f)| (n.clone(), (*id, *f))).collect();
-    let shifts = [("/heal", 0x30, id::HEAL), ("/yes", 0x9f, 0xa9), ("/no", 0x9e, 0xa8), ("/wave", 0xa0, 0xaa)];
-    if shifts.iter().all(|&(name, old, _)| map.get(name).is_some_and(|&(id, _)| id == old)) {
-        for (name, _, current) in shifts {
-            map.get_mut(name).unwrap().0 = current;
-        }
-    }
-    map
+    rows.iter().map(|(name, id, flags)| (name.clone(), (*id, *flags))).collect()
 }
 
+/// Check the installed command IDs against the handlers before accepting a server installation.
 #[cfg(any(target_os = "android", test))]
 pub(super) fn supports_basic_commands(dll: &[u8]) -> bool {
-    let Some(rows) = parse_rows(dll) else { return false };
-    let table = dispatch_table(&rows);
+    let Some(table) = parse_table(dll) else { return false };
     [("/heal", id::HEAL), ("/yes", 0xa9), ("/no", 0xa8), ("/wave", 0xaa)]
         .into_iter()
         .all(|(name, id)| table.get(name).is_some_and(|entry| entry.0 == id))
@@ -3272,23 +3264,48 @@ mod tests {
     use super::*;
 
     #[test]
-    fn legacy_commands_keep_their_flags_and_help_rows() {
-        let mut rows = vec![
+    fn dispatch_preserves_dll_ids_flags_and_aliases() {
+        let rows = [
             ("/heal".into(), 0x30, 1),
-            ("/yes".into(), 0x9f, 2),
-            ("/no".into(), 0x9e, 3),
-            ("/wave".into(), 0xa0, 4),
+            ("/yes".into(), 0x9f, 0x144),
+            ("/nod".into(), 0x9f, 0x144),
+            ("/no".into(), 0x9e, 0x144),
+            ("/wave".into(), 0xa0, 0x144),
             ("/say".into(), 1, 0xc3),
         ];
         let t = dispatch_table(&rows);
-        assert_eq!(t["/heal"], (id::HEAL, 1));
-        assert_eq!(t["/yes"], (0xa9, 2));
-        assert_eq!(t["/no"], (0xa8, 3));
-        assert_eq!(t["/wave"], (0xaa, 4));
-        assert_eq!(t["/say"], (1, 0xc3));
-        assert_eq!(rows[1].1, 0x9f);
-        rows[0].1 = id::HEAL;
-        assert_eq!(dispatch_table(&rows)["/yes"], (0x9f, 2));
+        for (name, id, flags) in rows {
+            assert_eq!(t[&name], (id, flags), "{name}");
+        }
+    }
+
+    #[test]
+    fn installer_checks_the_ids_stored_in_the_dll() {
+        fn fixture(ids: &[u16]) -> Vec<u8> {
+            let mut dll = Vec::new();
+            for (name, id) in ["/ver", "/say", "/heal", "/yes", "/no", "/wave"].into_iter().zip(ids) {
+                let mut row = [0u8; 0x18];
+                row[..name.len()].copy_from_slice(name.as_bytes());
+                row[0x14..0x16].copy_from_slice(&id.to_le_bytes());
+                if name == "/say" {
+                    row[0x16] = 0xc3;
+                }
+                dll.extend(row);
+            }
+            dll.extend([0xff; 0x18]);
+            dll
+        }
+
+        let current = [0x1ae, 1, 0x32, 0xa9, 0xa8, 0xaa];
+        assert!(supports_basic_commands(&fixture(&current)));
+        assert!(!supports_basic_commands(&fixture(&[0x1a4, 1, 0x30, 0x9f, 0x9e, 0xa0])));
+        assert!(!supports_basic_commands(&fixture(&current[..5])));
+        assert!(!supports_basic_commands(&[]));
+        for i in 2..current.len() {
+            let mut changed = current;
+            changed[i] += 1;
+            assert!(!supports_basic_commands(&fixture(&changed)));
+        }
     }
 
     #[test]
