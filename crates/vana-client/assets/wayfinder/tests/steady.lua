@@ -85,3 +85,27 @@ show("trail")
 assert(tris.trail1 and not tris.arrow1)
 show("both")
 assert(tris.trail1 and tris.arrow1)
+
+-- A bend changes the bearing when we reach it, independent of camera rotation.
+me.pos={x=0,y=0,z=0}
+nav.step=function() return true,path end
+local corner=Guide.new(pin)
+for tick=0,10 do
+  me.pos.x=tick*0.24
+  local step=corner:update(me)
+  assert(step.point.x>me.pos.x and math.abs(step.point.z)<0.01)
+end
+me.pos={x=4,y=0,z=0.1}
+local after=corner:update(me)
+assert(after.point.z>me.pos.z and math.abs(after.point.x-4)<0.01)
+
+-- The mean along a shallow bend can differ from the first segment. If collision
+-- rejects that bearing the arrow must go back to the visible connector.
+local curve={{x=0,y=0,z=0,remaining=9},{x=4,y=0,z=0,remaining=5},{x=8,y=0,z=3,remaining=0}}
+nav.step=function()return true,curve end
+me.pos={x=0,y=0,z=0}
+local gentle=Guide.new({zone=117,x=8,z=3})
+local lead=gentle:update(me)
+assert(lead.point.x>4 and lead.point.z>0 and lead.point.z<3)
+nav.reaches=function(a,b)return b.z==0 end
+assert(gentle:update(me).point==curve[2],"do not average through a wall")

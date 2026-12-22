@@ -16,7 +16,8 @@ events.on = function(name, fn) handlers[name]=fn end
 commands.register = function(name, fn) handlers[name]=fn end
 mods.provide = function(name, fn) rpc[name]=fn end
 draw.to_screen = function(p) assert(p.y<0) return {x=400,y=150,on_screen=true} end
-hud.screen = function() return {width=800,height=400,ui_scale=1} end
+local screen={width=800,height=400,ui_scale=1}
+hud.screen = function() return screen end
 hud.text = function(id,spec) ui[id]=spec end
 hud.map = hud.text
 hud.bubble,hud.rect,hud.tri=hud.text,hud.text,hud.text
@@ -221,3 +222,14 @@ assert(shapes.arrow1)
 tap("gps")
 tap("stop")
 assert(not storage.character.destination and not next(shapes))
+
+-- A high-DPI screen must give Classic and Modern the same physical label sizes.
+screen={width=2340,height=1080,ui_scale=1.25,text_em=17.5}
+frame()
+tap("gps")
+local titleHeight=ui.brand.size*screen.text_em
+assert(math.abs(titleHeight-50)<0.01 and ui.map.w==1584 and ui.map.h==1080)
+screen.ui_scale,screen.text_em=2.5,40
+frame()
+assert(math.abs(ui.brand.size*screen.text_em-titleHeight)<0.01)
+assert(ui.panel.x+ui.panel.w==screen.width and ui.panel.h==screen.height)

@@ -21,7 +21,7 @@ the Lua files alone cannot add these features to an older client.
 ## Directions
 
 - Tap the folded map or enter `//gps`. Tap an owned map to drop a pin. Drag the pin or use **Move**
-  and tap a different spot. **Rename** opens Android text input. **Cancel** discards a proposed change.
+  and tap a different spot. **Rename** opens Android text input. **Clear** discards a proposed destination. **Cancel** leaves move or removal mode.
 - **Find a zone** opens the region and nearby exit picker. Enter a name or zone number or speak it.
   Android speech recognition may use a network provider. Vana matches places locally.
 - Tap **Directions** for a preview, then **View steps** to see the numbered turns and crossings.
