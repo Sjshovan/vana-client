@@ -35,8 +35,10 @@ the Lua files alone cannot add these features to an older client.
   The map shows the remaining route in this zone when a map is available. Later zones are provisional
   until their terrain loads. Distances are in yalms. Tap **Start** to begin guidance to a new destination.
 - Choose **Arrow**, **Trail** or **Both**. The arrow follows the next few yalms of the checked path up to the next turn.
-  The movable zone card shows **Here**, **Next** and the remaining stops. Tap to page through longer routes.
-  Turn-by-turn instructions are in **View steps**. Drag the zone card and **Route / End** independently.
+  The movable turn card shows your next maneuver and distance. On straight sections **Continue to**
+  names the next zone or final pin and shows the distance. Drag it and **Route / End** independently.
+  On multi-zone trips, the distance label under the arrow shows your current zone and one line of
+  upcoming stops. **+5** means five more zones follow. Open **Directions** to see the full route.
   Navigator remembers both positions for your account. A tap activates a button, while a drag moves the whole card. The game never moves for you.
 - **Start** replaces the single active destination. Tap **Route** to review the steps or change the display.
 - **X** hides Navigator. With guidance active, opening it again returns directly to **Directions** with

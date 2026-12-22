@@ -88,7 +88,7 @@ assert(ui.brand.text=="Directions" and not storage.character.destination)
 tap("start")
 for _=1,10 do frame() end
 assert(shapes.trail1 and not shapes.arrow1 and storage.character.guidance=="trail")
-assert(ui.turnCard and ui.zone1.text=="West Ronfaure" and ui.zoneTag2.text=="Goal",
+assert(ui.turnCard and ui.maneuver.text=="Continue to" and ui.continueTo.text=="Map pin" and ui.ahead.text=="10 yalms to pin" and not ui.zoneStrip,
   "a straight leg still needs a draggable guidance card")
 tap("gps")
 assert(ui.route1 and ui.brand.text=="Directions" and ui.startLabel.text=="Resume" and ui.stop,
@@ -240,22 +240,24 @@ tap("start")
 assert(searches==1 and storage.character.destination.zone==241)
 assert(shapes.arrow1 and not shapes.trail1)
 assert(ui.route and ui["end"] and ui.stops)
-assert(ui.turnCard and ui.zone1.text=="Tahrongi Canyon" and ui.zoneTag1.text=="Here" and clicks.turnCard)
-assert(ui.zone2.text=="East Sarutabaruta" and ui.zoneTag2.text=="Next" and ui.zone3.text=="Windurst Woods")
-assert(not ui.maneuver and not ui.turnMarka1)
--- A long itinerary keeps the current zone and next exit pinned on every page.
-local function long_route()
-  require("panel").guidance(screen,1,{zones={117,116,115,114,113,112,111,241},distance=22},
-    "arrow",400,100,"116","116",117,tostring)
+assert(ui.turnCard and ui.distance.text:find("Tahrongi Canyon") and clicks.turnCard)
+assert(ui.zoneStrip and ui.zoneStrip.text=="East Sarutabaruta > Windurst Woods" and not clicks.zoneStrip)
+assert(ui.maneuver.text=="Continue to" and ui.continueTo.text=="East Sarutabaruta")
+assert(ui.turnCard.x>screen.width*0.1125+38*screen.height/400,"default card clears the shoulder controls")
+assert(ui.turnCard.x+ui.turnCard.w<ui.distanceCard.x,"keep zones clear of the default maneuver card")
+assert(ui.distanceCard.x+ui.distanceCard.w<screen.width*0.73-73*screen.height/400,"keep the default minimap clear")
+assert(ui.ahead.text=="15 yalms to exit" and ui.distanceCard.h<=56*screen.height/540)
+-- One read-only line under the arrow. Omit exactly the number of later stops shown by +N.
+local function long_route(hops)
+  require("panel").guidance(screen,1,{zones=hops,distance=22},
+    "arrow",400,100,"116","117",tostring)
+  return ui.zoneStrip.text
 end
-long_route()
-assert(ui.zonePages and ui.zone1.text=="117" and ui.zone2.text=="116" and ui.zone6.text=="112")
-clicks.turnCard("turnCard",{kind="click",button="left"})
-long_route()
-assert(ui.zone1.text=="117" and ui.zone2.text=="116" and ui.zone3.text=="111" and ui.zone4.text=="241")
-assert(not ui.zone5 and not ui.zone6)
+assert(long_route({117,116,115,114,113,112,111,241,242})=="116 > 115 > 114 > +5")
+assert(long_route({117,116,115,114,113})=="116 > 115 > 114 > +1")
+assert(long_route({117,116})=="116")
 frame()
-assert(not ui.zonePages and ui.zone2.text=="East Sarutabaruta")
+assert(ui.zoneStrip.text=="East Sarutabaruta > Windurst Woods")
 local request=true
 nav.drawer=function(available)
   local open=request
@@ -435,8 +437,8 @@ local function move_card(id,dx,dy,finish)
 end
 local turn,bar=assert(ui.turnCard),assert(ui.guiding)
 move_card("turnCard",530,122)
-assert(math.abs(ui.turnCard.x-turn.x-530)<0.01 and ui.zone1.x==ui.turnCard.x+144)
-assert(ui.guiding.x==bar.x and ui.zoneTag1.x>530)
+assert(math.abs(ui.turnCard.x-turn.x-530)<0.01 and ui.maneuver.x==ui.turnCard.x+124)
+assert(ui.guiding.x==bar.x and ui.turnMarka1.x>530)
 move_card("end",600,-220)
 assert(storage.character.destination==goal and not ui.map and saves==2)
 assert(math.abs(ui.guiding.x-bar.x-600)<0.01 and ui.stops.x==ui.guiding.x+34 and ui.route.x==ui.guiding.x+398)
@@ -584,7 +586,7 @@ ready_to_finish=true
 frame()
 assert(ui.start and count==1 and not storage.character.destination)
 tap("start")
-assert(ui.turnCard and ui.zone1 and not ui.maneuver and count==1)
+assert(ui.turnCard and ui.maneuver.text=="Turn left" and count==1)
 assert(snapshot and snapshot.pin==storage.character.destination and snapshot.view.path,"share the active path")
 tap("end")
 frame()
@@ -592,7 +594,7 @@ assert(not snapshot.pin and not snapshot.view and snapshot.pins==storage.charact
 ready_to_finish=false
 handlers.gps("zone","241")
 frame()
-assert(ui.turnCard and ui.zone1 and ui.turnStatus and not ui.maneuver)
+assert(ui.turnCard and ui.turnStatus and not ui.maneuver)
 tap("gps")
 assert(ui.brand.text=="Directions" and ui.stop and not ui.start and count==2,
   "the player can end an active search from the reopened Directions page")

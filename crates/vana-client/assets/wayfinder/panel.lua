@@ -25,8 +25,6 @@ end
 -- Use the actual drawn rectangles. Mouse clicks still go through hud.on.
 local targets, held, pending = {}
 local moving,draw_controls,location
-local zone_width,zone_height,zone_page,zone_pages=316,84,1,1
-local zone_rows,zone_key=0,nil
 
 function M.update_location(me)
   if location then location(me) end
@@ -203,7 +201,9 @@ local function position(screen,u,id,w,h)
   local account=storage and storage.account
   local place=moving and moving.id==id and moving.place or account and account[id]
   if place then return place.x*xmax,place.y*ymax end
-  return math.min(20,xmax),math.min(ymax,id=="guiding" and math.max(0,ymax-19) or 20)
+  -- Only defaults avoid the stock L1/L2 stack. A saved placement always wins.
+  if id=="turnCard" then return math.min(xmax,screen.width/u*0.1125+60),math.min(20,ymax) end
+  return math.min(20,xmax),math.max(0,ymax-19)
 end
 
 local function card_drag(screen,u,id,w,h)
@@ -225,54 +225,82 @@ local function card_drag(screen,u,id,w,h)
   end
 end
 
-local function clear_rows(after)
-  for i=after+1,zone_rows do
-    hud.remove("zoneTag"..i)
-    hud.remove("zone"..i)
+-- Keep the current zone in the distance header and the next stops on a single line.
+-- The full itinerary stays in Directions. This label never captures a touch.
+local function itinerary(hops,name,limit)
+  if not hops or not hops[2] then return end
+  local last=math.min(4,#hops)
+  local names={}
+  for i=2,last do names[#names+1]=name(hops[i]) end
+  local function line()
+    local suffix=last<#hops and " > +"..(#hops-last) or ""
+    return table.concat(names," > ")..suffix
   end
-  zone_rows=after
+  if last==4 and (utf8.len(line()) or #line())>limit then
+    table.remove(names)
+    last=3
+  end
+  if (utf8.len(line()) or #line())>limit then
+    local chars=math.max(6,math.floor((limit-(last<#hops and 6 or 0)-3)/#names)-3)
+    for i,value in ipairs(names) do names[i]=short(value,chars) end
+  end
+  return line()
 end
 
-function M.clear_zones()
-  clear_rows(0)
-  zone_key=nil
-  for _,id in ipairs({"turnCard","turnStatus","zonePages"}) do hud.remove(id) end
-end
-
-function M.guidance(screen,u,view,mode,x,y,label,line,here,name)
-  local box,text=kit(screen,u)
-  local width=math.min(390,34+9*(utf8.len(line) or #line))
-  box("distanceCard",x/u-width/2,y/u,width,36,{7,20,38,236},9,9)
-  text("distance",x/u,y/u+7,short(line,38),18,pale,false,"center")
-  -- Keep Here and Next in view. Long itineraries page through the later stops on tap.
-  local hops=view.zones or {here}
-  local key=table.concat(hops,",")
-  if key~=zone_key then zone_page,zone_key=1,key end
-  zone_pages=math.max(1,math.ceil((#hops-2)/4))
-  local more=zone_pages>1
-  local first=3+(zone_page-1)*4
-  local rows=2+math.max(0,math.min(4,#hops-first+1))
-  local status=not view.distance and view.status
-  zone_height=20+rows*29+((status or more) and 26 or 0)
-  local tx,ty=position(screen,u,"turnCard",zone_width,zone_height)
-  box("turnCard",tx,ty,zone_width,zone_height,{17,48,78,250},10,16,teal)
-  clear_rows(rows)
-  local function row(i,tag,value,col)
-    local top=ty+11+(i-1)*29
-    text("zoneTag"..i,tx+14,top+2,tag,15,col,true)
-    local n=utf8.len(value) or #value
-    text("zone"..i,tx+72,top,short(value,29),n>24 and 13 or n>20 and 15 or 17,pale,i<=2)
+function M.guidance(screen,u,view,mode,x,y,label,line,name)
+  local box,text,_,stroke=kit(screen,u)
+  local full=screen.width/u
+  local maxw=math.max(220,math.min(390,full*0.77-580,full*0.46-210))
+  local stops=itinerary(view.zones,name,math.floor((maxw-14)/6.2))
+  local n=stops and (utf8.len(stops) or #stops) or 0
+  local width=math.min(maxw,math.max(34+9*(utf8.len(line) or #line),18+7.7*n))
+  local cx=math.min(full-width/2-4,math.max(width/2+4,x/u))
+  box("distanceCard",cx-width/2,y/u,width,stops and 55 or 36,{7,20,38,236},9,9)
+  local function fit(value,preferred)
+    local chars=math.max(1,utf8.len(value) or #value)
+    return math.max(11,math.min(preferred,(width-16)/(chars*0.52)))
   end
-  row(1,"Here",name(hops[1] or here),teal)
-  row(2,hops[2] and "Next" or "Goal",hops[2] and name(hops[2]) or label,gold)
-  for i=3,rows do
-    local j=first+i-3
-    row(i,j==#hops and "Goal" or tostring(j-1),name(hops[j]),muted)
+  text("distance",cx,y/u+6,short(line,38),fit(line,18),pale,false,"center")
+  if stops then text("zoneStrip",cx,y/u+31,stops,fit(stops,15),teal,false,"center")
+  else hud.remove("zoneStrip") end
+  -- Keep the drag target alive between manoeuvres, including on a straight final leg.
+  local tx,ty=position(screen,u,"turnCard",224,84)
+  box("turnCard",tx,ty,224,84,{17,48,78,250},10,16,teal)
+  local turn=view.next_turn
+  if view.distance then
+    hud.remove("turnStatus")
+    local ahead=math.max(0,math.ceil(view.distance-(turn and turn.remaining or 0)))
+    local suffix=turn and " ahead" or view.zones and view.zones[2] and " to exit" or " to pin"
+    local icon_x,icon_y=tx+34,ty+42
+    if turn and turn.label~="Turn around" then
+      turn_icon(stroke,"turnMark",icon_x,icon_y,turn.label=="Turn left",pale)
+    else
+      local direction=turn and -1 or 1
+      stroke("turnMarka",icon_x,icon_y+10*direction,0,-20*direction,2.2,pale)
+      stroke("turnMarkb",icon_x,icon_y-10*direction,7,7*direction,2.2,pale)
+      stroke("turnMarkc",icon_x,icon_y-10*direction,-7,7*direction,2.2,pale)
+      hud.remove("turnMarkd1")
+      hud.remove("turnMarkd2")
+    end
+    if turn then
+      hud.remove("continueTo")
+      text("maneuver",tx+62,ty+14,turn.label,22,pale,true)
+    else
+      text("maneuver",tx+54,ty+6,"Continue to",16,teal,true)
+      local size=math.max(12,math.min(18,292/math.max(1,utf8.len(label) or #label)))
+      text("continueTo",tx+54,ty+28,short(label,22),size,pale,true)
+    end
+    text("ahead",tx+(turn and 62 or 54),ty+(turn and 47 or 54),ahead..(ahead==1 and " yalm" or " yalms")..suffix,16,{180,226,223,255})
+  else
+    hud.remove("maneuver")
+    hud.remove("continueTo")
+    for _,part in ipairs({"a","b","c","d"}) do
+      hud.remove("turnMark"..part.."1")
+      hud.remove("turnMark"..part.."2")
+    end
+    text("turnStatus",tx+16,ty+15,view.status or "Finding path",18,pale,true)
+    text("ahead",tx+16,ty+46,short(label,21),16,{180,226,223,255})
   end
-  if more then text("zonePages",tx+zone_width-14,ty+zone_height-29,"Tap  "..zone_page.."/"..zone_pages,14,teal,true,"right")
-  else hud.remove("zonePages") end
-  if status then text("turnStatus",tx+14,ty+zone_height-29,short(status,24),15,muted)
-  else hud.remove("turnStatus") end
   local title=mode=="arrow" and "Arrow" or mode=="trail" and "Trail" or "Both"
   local remaining=view.distance and (math.ceil(view.distance).." y this zone") or view.status or label
   local left,top=position(screen,u,"guiding",375,72)
@@ -317,9 +345,7 @@ function M.show(me,screen,u,state,app,arrive)
     elseif active then
       local function idle() end
       local drag=card_drag(screen,u,"guiding",375,72)
-      click("turnCard",function() zone_page=zone_page%zone_pages+1 end,function(e)
-        card_drag(screen,u,"turnCard",zone_width,zone_height)(e)
-      end)
+      click("turnCard",idle,card_drag(screen,u,"turnCard",224,84))
       click("guiding",idle,drag)
       click("route",function() app.reopen(true) end,drag)
       click("end",function() app.go(nil) end,drag)
