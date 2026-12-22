@@ -52,7 +52,11 @@ local function reconnect(self,p)
   if best<=6 then
     local last=math.min(closest+3,#path)
     for _,turn in ipairs(self.turns) do
-      if turn.index>closest and walk.distance(p,path[turn.index])>1.4 then
+      local at=path[turn.index]
+      local outgoing=path[turn.index+1]
+      local ahead=turn.index>closest or (turn.index==closest and outgoing
+        and (p.x-at.x)*(outgoing.x-at.x)+(p.z-at.z)*(outgoing.z-at.z)<=0)
+      if ahead and walk.distance(p,at)>1.4 then
         last=math.min(last,turn.index)
         break
       end
@@ -80,6 +84,30 @@ local function reconnect(self,p)
   if best<=24 then return nil,math.min(#path,closest+2) end
 end
 
+-- Average headings by distance along the next few yalms, stopping at the
+-- first junction. Never aim through a wall even if the average cuts a corner.
+local function bearing(p,trail,first,turn)
+  local a,budget=p,7
+  for i,q in ipairs(trail) do
+    local d=walk.distance(a,q)
+    if d>=budget and d>0 then
+      local f=budget/d
+      a={x=a.x+f*(q.x-a.x),y=a.y+f*(q.y-a.y),z=a.z+f*(q.z-a.z)}
+      break
+    end
+    budget=budget-d
+    a=q
+    if turn and first+i-1>=turn.index then break end
+  end
+  local len=walk.distance(p,a)
+  if len<0.2 then return trail[1] end
+  local f=math.min(1,5.5/len)
+  local goal={x=p.x+f*(a.x-p.x),z=p.z+f*(a.z-p.z),y=p.y+f*(a.y-p.y)}
+  goal.y=game.floor(goal.x,goal.z,goal.y) or goal.y
+  if walk.reaches(p,goal) then return goal end
+  return trail[1]
+end
+
 local function splice(path,bridge,index)
   local anchor,tail=path[index],bridge[#bridge]
   if not tail or walk.distance(anchor,tail)>0.15 or math.abs(anchor.y-tail.y)>0.5 then return end
@@ -101,7 +129,6 @@ function Guide:update(me)
   end
   local view={zones=self.zones,status=self.status}
   local repaired=false
-  if self.repair then view.point=self.path[#self.path] end
   if self.search then
     local done,path=self.search()
     if not done then return view end
@@ -147,7 +174,7 @@ function Guide:update(me)
   local first,anchor=reconnect(self,p)
   if first then
     local node=path[first]
-    view.point,view.distance,view.status=finish,walk.distance(p,node)+node.remaining,nil
+    view.distance,view.status=walk.distance(p,node)+node.remaining,nil
     view.path,view.first,view.turns=path,first,self.turns
     for _,turn in ipairs(self.turns) do
       if turn.remaining<=node.remaining then view.next_turn=turn break end
@@ -158,13 +185,14 @@ function Guide:update(me)
       view.trail[#view.trail+1]=path[i]
       if node.remaining-path[i].remaining>=28 then break end
     end
+    view.point=bearing(p,view.trail,first,view.next_turn)
     return view
   end
   if anchor and not repaired then
     self.repair=anchor
     self.search=walk.search({x=p.x,y=p.y,z=p.z},{path[anchor]})
     self.status="Rejoining route"
-    return {zones=self.zones,status=self.status,point=finish}
+    return {zones=self.zones,status=self.status}
   end
   self:plan(me)
   return {zones=self.zones,status=self.status}

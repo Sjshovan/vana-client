@@ -18,7 +18,8 @@ mods.provide = function(name, fn) rpc[name]=fn end
 draw.to_screen = function(p) assert(p.y<0) return {x=400,y=150,on_screen=true} end
 hud.screen = function() return {width=800,height=400,ui_scale=1} end
 hud.text = function(id,spec) ui[id]=spec end
-hud.map, hud.tri, hud.rect = hud.text, hud.text, hud.text
+hud.map = hud.text
+hud.bubble,hud.rect,hud.tri=hud.text,hud.text,hud.text
 hud.remove = function(id) ui[id], clicks[id] = nil,nil end
 hud.clear = function() ui,clicks = {},{} end
 hud.on = function(id,fn) clicks[id]=fn end
@@ -40,7 +41,7 @@ local function touch(id,kind,x,y,blocked)
   return handlers.touch({id=id,kind=kind,x=x,y=y,blocked=blocked})
 end
 local gps = assert(ui.gps)
-assert(not ui.gpsLabel and ui.fold1,"use the folded map icon")
+assert(not ui.gpsLabel and ui.fold11,"use the folded map icon")
 local x,y = gps.x+10,gps.y+10
 assert(not touch(1,"start",x,y,true))
 assert(not touch(1,"start",10,200))
@@ -52,8 +53,10 @@ assert(touch(3,"start",x,y))
 touch(3,"end",x,y,true)
 frame()
 local box = assert(ui.map)
-assert(box.h>=355 and box.y>=0 and box.y+box.h<=400, "use full map height")
-local mx,my = box.x+box.w*266/512,box.y+box.h*266/512
+assert(box.h>=395 and box.w>=510 and box.y>=0 and box.y+box.h<=400, "use the whole left pane")
+assert(ui.brand.text=="Wayfinder" and ui.brand.size*14>=17, "scale title with the split panel")
+assert(ui.compass and ui.here and ui.location and ui.mapHint,"preview map labels and location dot")
+local mx,my = box.x+box.w*266/512,box.y+box.h/2
 assert(touch(4,"start",mx,my))
 touch(4,"end",mx,my,true)
 frame()
@@ -182,9 +185,14 @@ nav={picker=function()return true end,choice=function()return 241,"Windurst Wood
 handlers.zone_change()
 frame()
 tap("gps")
+tap("compass")
+assert(ui.map.span>512,"show the full map page")
+tap("compass")
+assert(ui.map.span==512)
 tap("zones")
 assert(ui.directions and ui.label.text=="Windurst Woods")
 tap("directions")
+assert(ui.brand.text=="Directions" and ui.sub1.text:find("15 yalms to East Sarutabaruta"))
 assert(ui.step2.text:find("East Sarutabaruta") and ui.step3.text:find("Windurst Woods"))
 assert(not next(shapes) and ui.route1)
 tap("steps")
@@ -193,15 +201,19 @@ tap("modeArrow")
 tap("start")
 assert(searches==1 and storage.character.destination.zone==241)
 assert(shapes.arrow1 and not shapes.trail1)
+assert(ui.route and ui["end"] and ui.stops)
+tap("route")
+assert(ui.start and ui.steps and searches==1)
+tap("close")
 tap("gps")
 tap("map",mx,my)
 assert(ui.pinDot and ui.directions and not ui.route1)
-local tx,ty=ui.pinDot.x+8,ui.pinDot.y+10
+local tx,ty=ui.pinDot.x+ui.pinDot.w/2,ui.pinDot.y+ui.pinDot.h/2
 assert(touch(7,"start",tx,ty))
 assert(touch(7,"move",tx+31,ty+35))
 assert(touch(7,"end",tx+31,ty+35))
 frame()
-assert(ui.pinDot.x>tx+18)
+assert(math.abs(ui.pinDot.x+ui.pinDot.w/2-tx-31)<0.01, "drop at the exact target")
 tap("cancel")
 assert(storage.character.destination.zone==241 and not ui.pinDot)
 tap("close")

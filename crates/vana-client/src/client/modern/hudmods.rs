@@ -34,7 +34,7 @@ pub(super) fn draw(
 ) {
     let host = &w.lua;
     let ppp = ctx.pixels_per_point();
-    host.set_modern_scale(Some(ppp));
+    host.set_modern_scale(Some((ppp, m.theme.ui)));
     // The groups the editor outlines: none while the HUD is hidden.
     m.hud_groups.borrow_mut().clear();
     if !host.hud_shown() {
@@ -46,6 +46,7 @@ pub(super) fn draw(
     let pt = |v: f32| v / ppp;
     let mut rects = Vec::new();
     let mut groups = m.hud_groups.borrow_mut();
+    let panel = super::super::lua::hud::modal(w);
     for (mod_id, e) in host.hud_elements() {
         if !e.top && matches!(e.kind, Kind::Text { font: Some(HudFace::Game), .. }) {
             continue;
@@ -59,7 +60,8 @@ pub(super) fn draw(
             continue;
         }
         // Over every window (a drag's ghost): the tooltips' layer, and no hit rect, so the pointer reaches what is under.
-        let mut painter = if e.top { top.clone() } else { painter.clone() };
+        let above = e.top || panel == Some(mod_id.as_str());
+        let mut painter = if above { top.clone() } else { painter.clone() };
         painter.multiply_opacity(host.window_opacity(&w.window_opacity, &key) * fade);
         let Some(r) = element(m, ctx, gu, w, &painter, &e, at, ppp) else { continue };
         groups.entry(key).and_modify(|g| *g = g.union(r)).or_insert(r);

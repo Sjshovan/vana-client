@@ -27,10 +27,10 @@ the Lua files alone cannot add these features to an older client.
 - Tap **Directions** for a preview, then **View steps** to see the numbered turns and crossings.
   The map shows the remaining route in this zone when a map is available. Later zones are provisional
   until their terrain loads. Distances are in yalms. Changes to the destination only take effect on **Start**.
-- Choose **Arrow**, **Trail** or **Both**. The arrow points at this zone's exit or the final pin, even
-  around obstacles. Follow the trail and turn prompts for the walkable bends. The game never moves for you.
-- **Start** replaces the single active destination. Reopen the map and select **Directions** to
-  change the display, review the steps or end the route. **X** closes the map. `//gps clear` ends guidance.
+- Choose **Arrow**, **Trail** or **Both**. The arrow follows the next few yalms of the checked path up to the next turn.
+  The turn card shows how far it is to that turn. The game never moves for you.
+- **Start** replaces the single active destination. Tap **Route** to review the steps or change the display.
+  **End** stops guidance. The map compass switches between fitting the route and the full map page. **X** closes the map. `//gps clear` ends guidance.
 - Within four yalms on a reachable floor, choose **Remove** to finish or **Keep** to dismiss the prompt.
   Walking away keeps the pin. Saved locations remain available from **Saved pins**.
 - Use `//gps save Home` to mark where you stand. `//gps go Home` returns to that pin.
@@ -49,6 +49,8 @@ The [native planner](../crates/vana-navigation/src/lib.rs) runs weighted A* on a
 For long trips it first proposes a path using ground samples and short collision sweeps. It then checks the
 route with the client's walking simulation, including both sides of any detour it adds. If that fails, it
 searches again with the full walking check at each step. It uses that full check from the start for short trips.
+The worker straightens grid steps only after sweeping each shortcut against the terrain. It keeps samples
+along the line for reconnecting, and retains the checked bends around obstacles.
 Changing the destination or zoning cancels the old search.
 Minor deviations change only the connection to the existing leg. If necessary Wayfinder searches for
 a short route to rejoin it. A failed repair or large departure triggers a full search. The Lua fallback uses floor samples and raycasts.

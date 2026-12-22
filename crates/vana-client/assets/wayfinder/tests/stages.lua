@@ -26,6 +26,7 @@ draw.remove=function(id) shapes[id]=nil end
 draw.to_screen=function(p) return {x=100,y=100,on_screen=true} end
 game.camera=function() return {eye={x=0,y=-2,z=-4},look={x=0,y=0,z=0}} end
 hud.text=function() end
+hud.bubble,hud.rect,hud.tri=hud.text,hud.text,hud.text
 hud.remove=function() end
 local function paint()
   pointer.show(me,{zone=241},v,tostring,{width=800,height=400},1)

@@ -32,8 +32,8 @@ pub(super) struct FrameInfo {
     pub native_rooms: std::collections::BTreeMap<String, [f32; 4]>,
     /// The modern UI's look mods changed (ui.skin).
     pub skin: super::skin::Skin,
-    /// The modern UI's pixels per point while it is on (the HUD's UI unit there).
-    pub modern_ppp: Option<f32>,
+    /// Pixels per point and the theme's text size in points, while Modern is on.
+    pub modern_units: Option<(f32, f32)>,
     /// What mods put in the built-in panels' slots (ui.native.slot): slot -> (mod, value).
     pub slots: std::collections::BTreeMap<String, (String, serde_json::Value)>,
     /// Mods' opacity for their windows ("mod:<mod>:<window>", "hud:<mod>:<window>"): window -> (mod, opacity).

@@ -7,6 +7,28 @@ struct Room {
     opening: bool,
 }
 
+#[test]
+fn an_open_staircase_becomes_one_heading_without_skipping_collision() {
+    let room = Room { opening: true };
+    let steps = [
+        Vec3::new(0., 0., 3.),
+        Vec3::new(2., 0., 3.),
+        Vec3::new(4., 0., 4.),
+        Vec3::new(6., 0., 4.),
+        Vec3::new(8., 0., 5.),
+        Vec3::new(10., 0., 5.),
+        Vec3::new(12., 0., 6.),
+    ];
+    let checked = vana_navigation::validate(&room, &steps, || false).unwrap();
+    assert_eq!(checked.first(), steps.first());
+    assert_eq!(checked.last(), steps.last());
+    assert!(checked.iter().all(|p| (p.z - 3. - p.x / 4.).abs() < 0.001));
+    assert!(checked.windows(2).all(|ab| ab[0].distance(ab[1]) <= 4. && room.traverse(ab[0], ab[1]).is_some()));
+    let detour = solve(&room, Vec3::new(9., 0., 0.)).unwrap();
+    let around = vana_navigation::validate(&room, &detour, || false).unwrap();
+    assert!(around.windows(2).all(|ab| room.traverse(ab[0], ab[1]).is_some()));
+}
+
 impl Terrain for Room {
     fn height(&self, p: Vec3, _: f32) -> Option<f32> {
         ((0.0..=12.0).contains(&p.x) && p.z.abs() <= 6.).then_some(0.)

@@ -363,9 +363,9 @@ pub const FUNCS: &[Func] = &[
     Func {
         ns: "hud",
         name: "screen",
-        doc: "The window in pixels, and ui_scale: pixels per UI unit (the modern UI's point while it is on, else the classic layout's unit; sizes given in UI units look the same at any resolution and UI size).",
+        doc: "The window in pixels, pixels per UI unit (ui_scale) and the regular or bold HUD font size in pixels at size 1 (text_em).",
         params: &[],
-        ret: "{width: number, height: number, ui_scale: number}",
+        ret: "{width: number, height: number, ui_scale: number, text_em: number}",
     },
     Func {
         ns: "hud",

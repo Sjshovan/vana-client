@@ -17,14 +17,16 @@ local g = Guide.new(pin)
 local a = g:update(me)
 me.pos.x = 1.01
 local b = g:update(me)
-assert(a.point==path[#path] and b.point==a.point, "bearing must target the end of the verified leg")
-assert(a.trail[1]~=a.point and b.trail[1]~=b.point, "trail must still follow bends")
+assert(a.point.x>1 and math.abs(a.point.z)<0.01, "face along the trail to the corner, not through the wall")
+assert(b.point.x>1.01 and math.abs(b.point.z)<0.01, "bearing must not jump at a closest-node boundary")
+assert(a.trail[1].z==0 and b.trail[1].z==0, "the visible connector must lead to the corner")
 assert(b.path==path and starts==1)
 assert(b.turns[1].label=="Turn left" and b.turns[1].remaining==13)
 assert(b.next_turn==b.turns[1])
 me.pos = {x=1.1,y=0,z=-4.4}
 local c = g:update(me)
-assert(c.point==b.point and starts==1 and c.trail, "a reachable connector preserves the leg")
+assert(c.point.x>me.pos.x and c.point.z>me.pos.z and c.point.z<=0.01 and starts==1 and c.trail,
+    "a reachable connector points to the next corner, preserving the leg")
 
 -- Outside direct reach, only search as far as a local join. Retain the tail, including its distances.
 local target
@@ -35,7 +37,7 @@ nav.step=function(start,goals)
 end
 me.pos={x=1,y=0,z=-8}
 assert(g:update(me).status=="Rejoining route")
-assert(g:update(me).point==path[#path] and target~=path[#path])
+assert(not g:update(me).point and target~=path[#path],"no direct arrow through terrain while repairing")
 local fixed=g:update(me)
 assert(fixed.path[#fixed.path]==path[#path] and fixed.distance>pin.z)
 
@@ -50,6 +52,7 @@ local eye={x=4,y=-4,z=-12}
 game.camera=function()return {eye=eye}end
 local hud_items={}
 hud.text=function(id,item) hud_items[id]=item end
+hud.bubble,hud.rect,hud.tri=hud.text,hud.text,hud.text
 hud.remove=function(id) hud_items[id]=nil end
 pointer.show(me,pin,b,tostring,{width=800,height=400},1,"both")
 assert(hud_items.maneuver and hud_items.maneuver.text:find("Turn left"))

@@ -2223,8 +2223,8 @@ impl Host {
     }
 
     /// The modern UI's pixels per point while it draws (hud.screen's ui_scale there), else none.
-    pub(in crate::client) fn set_modern_scale(&self, ppp: Option<f32>) {
-        self.info.borrow_mut().modern_ppp = ppp;
+    pub(in crate::client) fn set_modern_scale(&self, units: Option<(f32, f32)>) {
+        self.info.borrow_mut().modern_units = units;
     }
 
     /// The map HUD maps show (the one the client shows here), as the modern layer draws it.

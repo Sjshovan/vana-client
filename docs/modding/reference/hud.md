@@ -746,6 +746,7 @@ edges or centre, and to size them in step with the UI.
 | `width` | `integer` | The game window's width in pixels. |
 | `height` | `integer` | The game window's height in pixels. |
 | `ui_scale` | `number` | Pixels per UI unit: multiply a size in UI units by it to get window pixels. |
+| `text_em` | `number` | Pixel size of regular or bold HUD text at size 1. Divide the desired pixel size by this value. |
 
 **Example**
 

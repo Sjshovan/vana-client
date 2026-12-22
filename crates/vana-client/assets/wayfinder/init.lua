@@ -69,6 +69,11 @@ function app.preview(pin,mode)
   state.steps=false
 end
 
+function app.fit(overview)
+  state.overview=overview
+  screen_key=nil
+end
+
 function app.options(mode,steps,page)
   state.guidance,state.steps,state.page=mode,steps,page or 1
   screen_key=nil
@@ -188,7 +193,7 @@ events.on("frame",function(dt)
   panel.run_tap()
   poll_choice()
   local s=hud.screen()
-  local u=math.min(s.width/800,s.height/400)
+  local u=math.min(s.width/1024,s.height/540)
   if u<=0 then return end
   local pin=storage.character.destination
   local map=(state or pin and pin.map) and game.map()
@@ -214,7 +219,7 @@ events.on("frame",function(dt)
   if close and not near then near=walk.reaches(me.pos,pin) end
   if not close then near,dismissed=false,false end
   local arrive=near and not dismissed
-  local key=table.concat({s.width,s.height,s.ui_scale,me.zone,map and map.number or 0,
+  local key=table.concat({s.width,s.height,s.ui_scale,s.text_em or 0,me.zone,map and map.number or 0,
                          map and map.kind or "-",tostring(arrive)},":")
   if key~=screen_key then
     if state and state.pin and state.pin.zone==me.zone and state.pin.map and map and map.number~=state.pin.map then

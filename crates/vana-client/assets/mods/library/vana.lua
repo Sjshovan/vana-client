@@ -540,8 +540,8 @@ function hud.off(id) end
 ---@param opacity number? 
 function hud.opacity(window, opacity) end
 
---- The window in pixels, and ui_scale: pixels per UI unit (the modern UI's point while it is on, else the classic layout's unit; sizes given in UI units look the same at any resolution and UI size).
----@return {width: number, height: number, ui_scale: number}
+--- The window in pixels, pixels per UI unit (ui_scale) and the regular or bold HUD font size in pixels at size 1 (text_em).
+---@return {width: number, height: number, ui_scale: number, text_em: number}
 function hud.screen() end
 
 --- Where an element was drawn last frame, in window pixels.

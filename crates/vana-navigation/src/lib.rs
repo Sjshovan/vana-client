@@ -201,7 +201,58 @@ pub fn validate(ground: &impl Terrain, path: &[Vec3], cancelled: impl Fn() -> bo
         here = at;
         i += used;
     }
-    Some(checked)
+    smooth(ground, &checked, cancelled)
+}
+
+/// Pull a checked grid path taut once, off the render thread. Keep short samples for
+/// reconnecting and height changes. An obstructed chord never replaces a checked bend.
+pub fn smooth(ground: &impl Terrain, path: &[Vec3], cancelled: impl Fn() -> bool) -> Option<Vec<Vec3>> {
+    let mut result = vec![*path.first()?];
+    let mut i = 0;
+    while i + 1 < path.len() {
+        if cancelled() {
+            return None;
+        }
+        let from = path[i];
+        // Bound the work on winding paths. Probe the widest chord first, preserving
+        // the original segment if nothing can be skipped.
+        let mut next = i + 1;
+        'chord: for j in (i + 2..=usize::min(i + 16, path.len() - 1)).rev() {
+            let to = path[j];
+            let steps = (distance(from, to) / 3.75).ceil().max(1.) as usize;
+            if steps > 24 {
+                continue;
+            }
+            let mut samples = Vec::with_capacity(steps);
+            let mut at = from;
+            for n in 1..=steps {
+                if cancelled() {
+                    return None;
+                }
+                let mut p = to;
+                if n < steps {
+                    p = from.lerp(to, n as f32 / steps as f32);
+                    p.y = at.y;
+                    let Some(y) = ground.height(p, 3.75) else { continue 'chord };
+                    p.y = y;
+                }
+                let Some(hit) = ground.traverse(at, p) else { continue 'chord };
+                if hit.distance(p) >= 0.12 {
+                    continue 'chord;
+                }
+                at = hit;
+                samples.push(if n == steps { to } else { hit });
+            }
+            result.extend(samples);
+            next = j;
+            break;
+        }
+        if next == i + 1 {
+            result.push(path[next]);
+        }
+        i = next;
+    }
+    Some(result)
 }
 
 pub mod places;

@@ -1,6 +1,6 @@
 -- World coordinates, with negative Y up. Both the arrow and trail use Vana's depth test.
 local M = {}
-local gold, ink = {255,216,132,255}, {10,20,32,232}
+local panel = require("panel")
 local function face(id, a,b,c,colour)
   draw.tri(id,{a=a,b=b,c=c,colour=colour})
 end
@@ -92,6 +92,8 @@ local last,last_mode
 function M.clear()
   last,last_mode=nil,nil
   draw.clear()
+  for _,id in ipairs({"turnCard","distanceCard","ahead","turnMarka1","turnMarka2","turnMarkb1","turnMarkb2",
+      "turnMarkc1","turnMarkc2","turnMarkd1","turnMarkd2"}) do hud.remove(id) end
   hud.remove("distance")
   hud.remove("stops")
   hud.remove("maneuver")
@@ -114,20 +116,6 @@ function M.show(me,pin,view,name,screen,u,mode)
   local next_zone=view.zones and view.zones[2]
   local label=next_zone and name(next_zone) or pin.label or name(pin.zone)
   local line=view.distance and ("%d y"):format(math.ceil(view.distance)) or view.status
-  hud.text("distance",{x=x,y=y,text=label.."  /  "..line,align="center",size=0.93,
-                        colour=gold,bg=ink,pad=3,layer=4,font="bold"})
-  if view.next_turn and view.distance then
-    local turn=view.next_turn
-    local ahead=math.max(0,math.ceil(view.distance-turn.remaining))
-    hud.text("maneuver",{x=screen.width/2,y=10*u,text=turn.label.."   "..ahead.." y",
-      align="center",size=0.95,colour={185,252,244,255},bg={10,53,57,242},pad=6,layer=4,font="bold"})
-  else hud.remove("maneuver") end
-  if next_zone and view.zones[3] then
-    local stops={}
-    for i=2,math.min(#view.zones,4) do stops[#stops+1]=name(view.zones[i]) end
-    if #view.zones>4 then stops[#stops+1]="+"..(#view.zones-4) end
-    hud.text("stops",{x=x,y=y+24*u,text=table.concat(stops,"  >  "),align="center",size=0.78,
-                       colour={226,241,255,255},bg=ink,pad=2,layer=4,font="regular"})
-  else hud.remove("stops") end
+  panel.guidance(screen,u,view,mode,x,y,label,label.." · "..(line or "Finding path"))
 end
 return M

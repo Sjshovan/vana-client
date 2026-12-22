@@ -1,6 +1,6 @@
 local links = require("links")
 local M = {}
-local ink,blue,pale={9,20,36,250},{28,47,72,255},{230,242,248,255}
+local ink,blue,pale={13,24,44,255},{28,47,72,255},{230,242,248,255}
 local gold,teal,muted={255,204,112,255},{130,234,252,255},{159,186,201,255}
 local zones
 
@@ -96,197 +96,283 @@ local function short(s,max)
   return cut and s:sub(1,cut-1).."..." or s
 end
 
--- Draw the pin and folded-map control with the same HUD primitives in Classic and Modern.
-local function triangle(id,x,y,points,colour,layer)
-  hud.tri(id,{x=x,y=y,x1=points[1],y1=points[2],x2=points[3],y2=points[4],
-    x3=points[5],y3=points[6],colour=colour,layer=layer})
-end
-
-local function fold(x,y,u)
-  for i=0,2 do
-    local h=(i==1 and 3 or -3)*u
-    local sx=x+(10+9*i)*u
-    local sy=y+13*u-h/2
-    local c=i==1 and {55,151,193,255} or teal
-    triangle("fold"..(i*2+1),sx,sy,{0,0,9*u,h,0,20*u},c,10)
-    triangle("fold"..(i*2+2),sx,sy,{9*u,h,9*u,h+20*u,0,20*u},c,10)
+-- Use the same physical pixel scale for HUD geometry and both text renderers.
+local function kit(screen,u)
+  local function box(id,x,y,w,h,c,layer,r,edge)
+    local paint=(r and r>0 and hud.bubble) or hud.rect
+    paint(id,{x=x*u,y=y*u,w=w*u,h=h*u,colour=c,layer=layer or 8,round=(r or 0)*u,edge=edge,edge_w=1.25*u})
   end
-end
-
--- The map is in 512-pixel pages. Keep tiny steps on the same pixel together, but
--- never connect two stretches across a point outside the displayed page.
-local function route_line(view,me,x,y,side,u)
-  local last_x,last_y,n=nil,nil,0
-  local function plot(p,final)
-    local px,py=game.map_pos(p.x,p.z)
-    if not px or not py or px<0 or py<0 or px>=512 or py>=512 then
-      last_x,last_y=nil,nil
-      return
-    end
-    px,py=px*side/512,py*side/512
-    if last_x then
-      local dx,dy=px-last_x,py-last_y
-      local length=math.sqrt(dx*dx+dy*dy)
-      if length<0.001 or (length<u and not final) then return end
-      local ox,oy=-dy*2*u/length,dx*2*u/length
-      local ax,ay=last_x,last_y
-      local c={77,222,252,255}
-      triangle("route"..(n+1),x,y,{ax-ox,ay-oy,ax+ox,ay+oy,px-ox,py-oy},c,7)
-      triangle("route"..(n+2),x,y,{ax+ox,ay+oy,px+ox,py+oy,px-ox,py-oy},c,7)
-      n=n+2
-    end
-    last_x,last_y=px,py
+  local function text(id,x,y,value,size,c,bold,align)
+    hud.text(id,{x=x*u,y=y*u,text=value,align=align or "left",size=size*u/(screen.text_em or 14*(screen.ui_scale or 1)),
+      colour=c or pale,font=bold and "bold" or "regular",layer=15})
   end
-  plot(me.pos)
-  for i=view.first,#view.path do plot(view.path[i],i==#view.path) end
-  return last_x,last_y
+  local function tri(id,x,y,a,b,c,d,e,f,col,layer)
+    hud.tri(id,{x=x*u,y=y*u,x1=a*u,y1=b*u,x2=c*u,y2=d*u,x3=e*u,y3=f*u,colour=col,layer=layer or 13})
+  end
+  local function line(id,x,y,dx,dy,width,col,layer)
+    local len=math.sqrt(dx*dx+dy*dy)
+    if len<0.01 then return end
+    local ox,oy=-dy*width/len/2,dx*width/len/2
+    tri(id.."1",x,y,-ox,-oy,ox,oy,dx-ox,dy-oy,col,layer)
+    tri(id.."2",x,y,ox,oy,dx+ox,dy+oy,dx-ox,dy-oy,col,layer)
+  end
+  local function button(id,x,y,w,h,label,fn,fill,fg,border)
+    box(id,x,y,w,h,fill or blue,10,11,border)
+    text(id.."Label",x+w/2,y+(h-22)/2,label,18,fg or pale,true,"center")
+    click(id,fn)
+  end
+  return box,text,tri,line,button
 end
 
+local clear,edge,dark,red={0,0,0,1},{64,104,135,255},{8,28,47,255},{245,91,79,255}
 local function instructions(view,pin,detail)
   local list={}
-  local function add(title,sub)
-    list[#list+1]={title=title,sub=sub}
-  end
-  local zones=view.zones
-  local d=view.distance
+  local function add(title,sub) list[#list+1]={title=title,sub=sub} end
+  local zones,d=view.zones,view.distance
   if detail then
     for _,turn in ipairs(view.turns) do
       if turn.index>=view.first then
-        add(turn.label,math.ceil(d-turn.remaining).." y")
+        add(turn.label,math.max(0,math.ceil(d-turn.remaining))..(#list==0 and " yalms ahead" or " yalms later"))
         d=turn.remaining
       end
     end
-    add(zones[2] and "Enter "..M.name(zones[2]) or "Arrive at pin",math.ceil(d).." y")
-    for i=3,#zones do add("To "..M.name(zones[i]),"After zoning") end
+    add(zones[2] and "Enter "..M.name(zones[2]) or "Arrive at pin",math.ceil(d).." yalms")
+    for i=3,#zones do add("Continue to "..M.name(zones[i]),"Turns available after zoning") end
   else
-    add(M.name(zones[1]),math.ceil(d).." y")
+    add(M.name(zones[1]),math.ceil(d).." yalms"..(zones[2] and " to "..M.name(zones[2]) or " to pin"))
     if not zones[2] then add(pin.label or "Map pin","Destination") end
     for i=2,#zones do add(M.name(zones[i]),i==#zones and "Destination" or "Next zone") end
   end
   return list
 end
 
+local function turn_icon(line,id,x,y,left,col)
+  local d=left and -1 or 1
+  line(id.."a",x-6*d,y+8,0,-11,2.2,col)
+  line(id.."b",x-6*d,y-3,14*d,0,2.2,col)
+  line(id.."c",x+8*d,y-3,-5*d,-5,2.2,col)
+  line(id.."d",x+8*d,y-3,-5*d,5,2.2,col)
+end
+
+function M.guidance(screen,u,view,mode,x,y,label,line)
+  local box,text,_,stroke=kit(screen,u)
+  local width=math.min(390,34+9*(utf8.len(line) or #line))
+  box("distanceCard",x/u-width/2,y/u,width,36,{7,20,38,236},9,9)
+  text("distance",x/u,y/u+7,short(line,38),18,pale,false,"center")
+  local turn=view.next_turn
+  if turn and view.distance then
+    local ahead=math.max(0,math.ceil(view.distance-turn.remaining))
+    box("turnCard",20,20,224,84,{11,54,60,250},10,16,{52,189,175,255})
+    turn_icon(stroke,"turnMark",54,62,turn.label=="Turn left",pale)
+    text("maneuver",82,34,turn.label,22,pale,true)
+    text("ahead",82,67,ahead.." yalms ahead",16,{180,226,223,255})
+  else
+    for _,id in ipairs({"turnCard","maneuver","ahead","turnMarka1","turnMarka2","turnMarkb1","turnMarkb2",
+        "turnMarkc1","turnMarkc2","turnMarkd1","turnMarkd2"}) do hud.remove(id) end
+  end
+  local title=mode=="arrow" and "Arrow" or mode=="trail" and "Trail" or "Both"
+  local remaining=view.distance and (math.ceil(view.distance).." y this zone") or view.status or label
+  text("stops",37,screen.height/u-53,title.." · "..short(remaining,17),16,muted)
+end
+
 function M.show(me,screen,u,state,app,arrive)
   M.reset()
-  local cx,cy=screen.width/2,screen.height/2
-  local function rect(id,x,y,w,h,colour,layer,r)
-    hud.rect(id,{x=x,y=y,w=w,h=h,colour=colour,layer=layer,round=(r or 9)*u})
-  end
-  local function text(id,x,y,str,size,colour,bold,align)
-    hud.text(id,{x=x,y=y,text=str,align=align or "center",size=size,colour=colour or pale,
-                  font=bold and "bold" or "regular",layer=11})
-  end
-  local function button(id,x,y,w,label,action,colour)
-    rect(id,x,y,w*u,40*u,colour or blue,9,10)
-    text(id.."Label",x+w*u/2,y+9*u,label,0.93,colour and ink or pale,true)
-    click(id,action)
-  end
+  local box,text,tri,line,button=kit(screen,u)
+  local W,H=screen.width/u,screen.height/u
   local active=storage.character.destination
   if not state then
-    local x,y=cx+98*u,6*u
-    rect("gps",x,y,47*u,46*u,ink,9,12)
-    fold(x,y,u)
+    local x,y=W-85,22
+    box("gps",x,y,60,60,{13,34,57,246},9,20,teal)
+    local dx,dy=17,21
+    for i=0,3 do
+      local sx,sy=x+dx+i*9,y+dy-(i%2)*4
+      line("fold"..i,sx,sy,0,22,2,teal)
+      if i<3 then
+        local rise=i%2==0 and -4 or 4
+        line("north"..i,sx,sy,9,rise,2,teal)
+        line("south"..i,sx,sy+22,9,rise,2,teal)
+      end
+    end
     click("gps",function() app.open("map") end)
     if arrive then
-      local x,y=cx-158*u,cy-101*u
-      rect("arrival",x,y,316*u,105*u,ink,7,16)
+      local x,y=W/2-176,H/2-113
+      box("arrival",x,y,352,121,ink,8,18,edge)
       click("arrival",function() end)
-      text("arrived",cx,y+11*u,"Arrived. Remove this pin?",1.01,pale,true)
-      button("keep",x+12*u,y+50*u,140,"Keep",app.keep)
-      button("delete",x+164*u,y+50*u,140,"Remove",function() app.remove(false) end,gold)
+      text("arrived",W/2,y+16,"Arrived. Remove this pin?",22,pale,true,"center")
+      button("keep",x+16,y+58,154,46,"Keep",app.keep)
+      button("delete",x+182,y+58,154,46,"Remove",function() app.remove(false) end,teal,dark)
+    elseif active then
+      local x,y=20,H-91
+      box("guiding",x,y,375,72,ink,8,15,edge)
+      text("goal",x+17,y+12,short(active.label or M.name(active.zone),17),19,pale,true)
+      button("route",x+199,y+13,78,45,"Route",function() app.preview(active) end,blue,pale,edge)
+      button("end",x+296,y+13,61,45,"End",function() app.go(nil) end,blue,{255,144,156,255},edge)
     end
     return
   end
 
-  local side=math.min(screen.height-32*u,screen.width-362*u,410*u)
-  local x,y=cx-(side+316*u)/2,cy-side/2
-  local a=x+side+20*u
-  rect("shade",0,0,screen.width,screen.height,{3,9,17,156},4,0)
-  click("shade",function() app.open(nil) end)
-  rect("panel",x-8*u,y-8*u,side+324*u,side+16*u,ink,5,15)
-  click("panel",function() end)
-  local function left(id,offset,str,size,col,strong)
-    text(id,a,y+offset*u,str,size,col,strong,"left")
-  end
+  local preview,detail=state.mode=="preview",state.steps
+  local view=preview and state.view
+  local pin=state.pin or active
+  local a=W-378
+  local left=a+20
   local function back() app.open("map") end
-  button("close",a+236*u,y+2*u,44,"X",function() app.open(nil) end)
-  local preview=state.mode=="preview"
-  left("brand",1,preview and (state.steps and "STEPS" or "DIRECTIONS") or "WAYFINDER",0.77,teal,true)
-  local headline=preview and (state.pin.label or M.name(state.pin.zone)) or M.name(me.zone)
-  left("here",21,short(headline,21),1.04,pale,true)
+  box("shade",0,0,W,H,{11,32,40,255},4)
+  click("shade",function() end)
+  box("panel",a,0,378,H,ink,8)
+  click("panel",function() end)
+  box("divider",a,0,1,H,edge,9)
+  local function rule(id,y) box(id,left,y,338,1,{43,61,84,255},9) end
+  local function link(id,x,y,w,label,fn,colour,align)
+    box(id,x,y,w,44,clear,10)
+    text(id.."Label",x+(align=="right" and w or 0),y+11,label,18,colour or teal,false,align)
+    click(id,fn)
+  end
+  local function search(x,y,w)
+    link("zones",x+32,y,w-32,"Find a zone",function()app.picker()end)
+    box("glass",x+2,y+12,14,14,ink,11,7,teal)
+    line("handle",x+14,y+24,6,6,2,teal)
+  end
+  local function close(id,x,action,is_back)
+    box(id,x,18,43,43,{31,45,67,255},10,22)
+    if is_back then
+      line("west",x+12,39,18,0,2,pale)
+      line("up",x+12,39,8,-8,2,pale)
+      line("down",x+12,39,8,8,2,pale)
+    else
+      line("crossA",x+15,33,13,13,2,pale)
+      line("crossB",x+15,46,13,-13,2,pale)
+    end
+    click(id,action)
+  end
+  close("close",W-62,function() app.open(nil) end)
+  if preview then
+    close("back",left,function()
+      if detail then app.options(state.guidance,false) else app.open("map",pin,"draft") end
+    end,true)
+    text("brand",a+189,24,detail and "Steps" or "Directions",25,pale,true,"center")
+  else
+    text("brand",left,24,"Wayfinder",25,teal,true)
+  end
 
-  -- Saved favourites from older builds remain available. Only the active pin is drawn.
   if state.tab~="map" then
     local saved=state.tab=="pins"
     local list=saved and (storage.character.pins or {}) or M.zones()
     local page=state.page or 1
-    button("mapTab",a,y+68*u,280,"Back to map",back,teal)
-    left("kind",126,saved and "Saved locations" or "Walking destinations",1.04,pale,true)
+    text("kind",30,30,saved and "Saved locations" or "Walking destinations",25,pale,true)
+    button("mapTab",left,89,338,50,"Back to map",back,teal,dark)
     for i=1,6 do
       local n=(page-1)*6+i
-      local pin=list[n]
-      if not pin then break end
-      local ry=y+(8+(i-1)*51)*u
-      button("row"..i,x+6*u,ry,side/u-(saved and 86 or 12),short(pin.label or M.name(pin.zone),24),function() app.open('map',pin,'draft') end)
+      local item=list[n]
+      if not item then break end
+      local y=80+(i-1)*62
+      button("row"..i,24,y,a-(saved and 150 or 48),50,short(item.label or M.name(item.zone),30),
+        function() app.open("map",item,"draft") end)
       if saved then
-        button("del"..i,x+side-74*u,ry,68,state.mode==n and "Yes" or "Del",function()
-          if state.mode==n then app.delete_saved(n)
-          else app.open("pins",nil,n,page) end
+        button("del"..i,a-116,y,92,50,state.mode==n and "Confirm" or "Delete",function()
+          if state.mode==n then app.delete_saved(n) else app.open("pins",nil,n,page) end
         end)
       end
     end
-    if #list==0 then text("empty",x+side/2,cy,"No saved locations",0.95,muted) end
+    if #list==0 then text("empty",30,105,"No saved locations",20,muted) end
     local function page_to(i) app.open(state.tab,nil,nil,i) end
-    if page>1 then button("prev",x+8*u,y+315*u,96,"Back",function() page_to(page-1) end) end
-    if page*6<#list then button("next",x+side-104*u,y+315*u,96,"Next",function() page_to(page+1) end) end
+    if page>1 then button("prev",24,470,96,46,"Back",function() page_to(page-1) end) end
+    if page*6<#list then button("next",a-120,470,96,46,"Next",function() page_to(page+1) end) end
     return
   end
 
   local map=game.map()
-  local pin=state.pin or active
   local valid=map and map.owned and map.kind=="map" and map.zone==me.zone and map.px_per_unit>0
-  local view=preview and state.view
-  local function drop(e)
-    local now=game.map()
-    if not valid or not now or not now.owned or now.zone~=map.zone or now.number~=map.number then return end
-    local px,py=(e.x-x)*512/side,(e.y-y)*512/side
-    if px<0 or px>=512 or py<0 or py>=512 then return end
-    local wx,wz=(px+map.origin.x)/map.px_per_unit,-(py+map.origin.y)/map.px_per_unit
-    local h=game.floor(wx,wz,game.player().pos.y)
-    if not h then chat.add("Wayfinder: Pick a point on the ground.") return end
-    local title=(state.mode=="move" or e.dragged) and pin and pin.label or "Map pin"
-    app.open("map",{zone=map.zone,x=wx,y=h,z=wz,map=map.number,label=title},"draft")
+  local function dot(id,x,y,r,c,outline,layer)
+    box(id,x-r,y-r,r*2,r*2,c,layer or 10,r,outline)
   end
   if valid then
+    -- One transform for the map, route, current position and inverse touch coordinates.
+    -- Fill the left pane, fitting the entire leg vertically when necessary.
     local k,o=map.px_per_unit,map.origin
-    hud.map("map",{x=x,y=y,w=side,h=side,centre={x=(o.x+256)/k,z=-(o.y+256)/k},span=512,me=true,alpha=1,layer=6})
+    local function pixel(p) return p.x*k-o.x,-p.z*k-o.y end
+    local _,my=pixel(me.pos)
+    local local_pin=pin and pin.x and pin.zone==me.zone and (not pin.map or pin.map==map.number)
+    local lo,hi=my,my
+    local function include(q)
+      local _,py=pixel(q)
+      lo,hi=math.min(lo,py),math.max(hi,py)
+    end
+    if local_pin then include(pin) end
+    if view and view.path then for i=view.first,#view.path do include(view.path[i]) end end
+    local scale=math.min(a/512,(H-138)/math.max(1,hi-lo))
+    if state.overview then scale=math.min(H,a)/512 end
+    local mid=256
+    local half=H/(2*scale)
+    if half<256 then mid=math.max(half,math.min(512-half,(lo+hi)/2)) end
+    local ox,oy=a/2-256*scale,H/2-mid*scale
+    local function project(q)
+      local px,py=pixel(q)
+      if px<0 or py<0 or px>=512 or py>=512 then return end
+      return ox+px*scale,oy+py*scale
+    end
+    local function drop(e)
+      local now=game.map()
+      if not now or not now.owned or now.zone~=map.zone or now.number~=map.number then return end
+      local px,py=(e.x/u-ox)/scale,(e.y/u-oy)/scale
+      if px<0 or px>=512 or py<0 or py>=512 then return end
+      local wx,wz=(px+o.x)/k,-(py+o.y)/k
+      local h=game.floor(wx,wz,game.player().pos.y)
+      if not h then chat.add("Wayfinder: Pick a point on the ground.") return end
+      local title=(state.mode=="move" or e.dragged) and pin and pin.label or "Map pin"
+      app.open("map",{zone=map.zone,x=wx,y=h,z=wz,map=map.number,label=title},"draft")
+    end
+    hud.map("map",{x=0,y=0,w=a*u,h=H*u,centre={x=(o.x+256)/k,z=-(o.y+mid)/k},span=a/scale,me=false,alpha=1,layer=5})
     click("map",drop)
+    box("tint",0,0,a,H,{5,28,38,68},6)
     local tx,ty
     if view and view.path then
-      local px,py=route_line(view,me,x,y,side,u)
-      if px then tx,ty=x+px,y+py end
-    end
-    local local_pin=pin and pin.x and pin.zone==me.zone and (not pin.map or pin.map==map.number)
-    if local_pin then
-      local px,py=game.map_pos(pin.x,pin.z)
-      if px and py and px>=0 and px<512 and py>=0 and py<512 then
-        tx,ty=x+px*side/512,y+py*side/512
+      local ax,ay=project(me.pos)
+      local n=0
+      for i=view.first,#view.path do
+        local bx,by=project(view.path[i])
+        if bx and ax then
+          local dx,dy=bx-ax,by-ay
+          local cx,cy
+          if i<#view.path then cx,cy=project(view.path[i+1]) end
+          local straight=cx and (cx-bx)*dx+(cy-by)*dy>0
+            and ((cx-bx)*dy-(cy-by)*dx)^2<0.01*(dx*dx+dy*dy)
+          if not straight and (dx*dx+dy*dy>4 or i==#view.path) then
+            local tail=n==0 and "" or tostring(n).."_"
+            local cyan={70,210,244,255}
+            line("border"..tail,ax,ay,dx,dy,13,dark,7)
+            line("route"..tail,ax,ay,dx,dy,7,cyan,8)
+            if n>0 then
+              dot("rim"..n,ax,ay,6.5,dark,nil,7)
+              dot("join"..n,ax,ay,3.5,cyan,nil,8)
+            end
+            n=n+1
+            ax,ay=bx,by
+          end
+        else ax,ay=bx,by end
       end
+      tx,ty=ax,ay
     end
-    if tx and ty then
-      local red={248,100,92,255}
-      local function marker(mx,my)
-        my=math.max(my,y+27*u)
-        triangle("pinTail",mx,my,{-9*u,-14*u,9*u,-14*u,0,0},red,8)
-        rect("pinDot",mx-10*u,my-27*u,20*u,20*u,red,9,10)
-        rect("pinHole",mx-4*u,my-21*u,8*u,8*u,ink,10,4)
+    if local_pin then tx,ty=project(pin) end
+    local px,py=project(me.pos)
+    if px then
+      dot("accuracy",px,py,23,{48,152,255,78},nil,9)
+      dot("halo",px,py,12,pale,nil,10)
+      dot("location",px,py,9,{55,146,255,255},nil,11)
+    end
+    if tx then
+      local function marker(x,y)
+        y=math.max(y,50)
+        tri("pinTail",x,y,-16,-22,16,-22,0,0,red,11)
+        dot("pinDot",x,y-29,18,red,pale,10)
+        dot("pinHole",x,y-29,6,{143,28,39,255},nil,12)
       end
       marker(tx,ty)
       if local_pin and state.mode~="move" then
-        rect("selected",tx-21*u,math.max(y,ty-36*u),42*u,46*u,{0,0,0,1},10,14)
+        box("selected",tx-26,math.max(0,ty-51),52,55,clear,12)
         click("selected",function() app.open("map",pin,(state.mode=="draft" or preview and pin~=active) and "draft" or "selected") end,
           function(e)
-            if e.kind=="move" and inside("map",e) then marker(e.x,e.y)
+            if e.kind=="move" and inside("map",e) then marker(e.x/u,e.y/u)
             else
               marker(tx,ty)
               if e.kind=="end" and inside("map",e) then drop({x=e.x,y=e.y,dragged=true}) end
@@ -294,97 +380,125 @@ function M.show(me,screen,u,state,app,arrive)
           end)
       end
     end
+    local title=short(M.name(me.zone),25)
+    local badge=math.min(a-110,154+10*(utf8.len(title) or #title))
+    box("zoneCard",18,20,badge,50,ink,12,13,edge)
+    text("here",36,32,title,20,pale,true)
+    text("current",18+badge-15,34,"Current zone",16,muted,false,"right")
+    dot("compass",a-42,43,24,ink,edge,12)
+    tri("north",a-42,43,0,-15,-9,2,9,2,{255,109,112,255})
+    tri("south",a-42,43,-9,2,9,2,0,15,muted)
+    click("compass",function() app.fit(not state.overview) end)
+    local hint=preview and "Current zone route" or state.mode=="move" and "Tap the new location" or "Tap the map to drop a pin"
+    box("tip",18,H-55,preview and 183 or 240,40,ink,12,12,edge)
+    text("mapHint",32,H-46,hint,17,pale)
   else
-    rect("missing",x,y,side,side,blue,6)
-    text("hint",x+side/2,cy-12*u,"No owned map for this area",0.96,muted)
+    text("hint",a/2,H/2-13,"No owned map for this area",20,muted,false,"center")
   end
 
-  local title=pin and short(pin.label or M.name(pin.zone),24) or "Where to?"
+  local function primary(id,label,fn,start,is_active)
+    local x=left+(is_active and 98 or 0)
+    local width=W-20-x
+    local mid=x+width/2
+    box(id,x,H-68,width,51,teal,10,12)
+    text(id.."Label",mid+14,H-55,label,20,dark,true,"center")
+    if start then
+      local x=mid-(is_active and 39 or 32)
+      line("startA",x,H-50,-8,16,2,dark)
+      line("startB",x,H-50,8,16,2,dark)
+      line("startC",x-8,H-34,8,-4,2,dark)
+      line("startD",x+8,H-34,-8,-4,2,dark)
+    else turn_icon(line,"directionsIcon",mid-50,H-43,false,dark) end
+    click(id,fn)
+  end
+  local title=pin and short(pin.label or M.name(pin.zone),22) or "Where to?"
   if preview then
-    local function options(mode,steps,page) app.options(mode,steps,page) end
     local mode=state.guidance
-    local detail=state.steps
-    button("back",a,y+55*u,135,"Back",function() app.open("map",pin,"draft") end)
+    local function options(m,steps,page) app.options(m,steps,page) end
+    text("label",left,74,title,25,pale,true)
+    if detail then text("from",left,116,"From your location",17,muted)
+    else search(left,111,190) end
     if view and view.path then
-      button("steps",a+145*u,y+55*u,135,detail and "Overview" or "View steps",
-        function() options(mode,not detail) end)
+      link("steps",W-141,detail and 105 or 111,121,detail and "Overview" or "View steps",
+        function() options(mode,not detail) end,teal,"right")
       local items=instructions(view,pin,detail)
-      local count=#items<=4 and 4 or 3
+      local count=#items>4 and 3 or 4
       local pages=math.ceil(#items/count)
       local page=math.min(pages,state.page or 1)
+      local height=#items<=3 and 63 or 52
       for i=1,count do
         local n=(page-1)*count+i
         local item=items[n]
-        if item then
-          local at=108+(i-1)*32
-          left("step"..i,at,n..". "..short(item.title,20),0.81,pale,true)
-          text("sub"..i,a+279*u,y+at*u,item.sub,0.72,teal,false,"right")
-        end
+        if not item then break end
+        local y=158+(i-1)*height
+        if i~=1 then rule("rowLine"..i,y) end
+        dot("circle"..i,left+15,y+height/2,14,{23,58,78,255},edge)
+        text("number"..i,left+15,y+height/2-10,tostring(n),16,teal,true,"center")
+        text("step"..i,left+43,y+height/2-22,short(item.title,30),18,pale)
+        text("sub"..i,left+43,y+height/2+2,short(item.sub,35),15,muted)
       end
       if pages>1 then
-        if page>1 then button("prev",a,y+202*u,85,"Prev",function() options(mode,detail,page-1) end) end
-        text("page",a+140*u,y+210*u,page.." / "..pages,0.8,muted)
-        if page<pages then button("next",a+195*u,y+202*u,85,"Next",function() options(mode,detail,page+1) end) end
+        if page>1 then link("prev",left,317,84,"Prev",function() options(mode,detail,page-1) end) end
+        text("page",a+189,330,page.." / "..pages,16,muted,false,"center")
+        if page<pages then link("next",W-114,317,94,"Next",function() options(mode,detail,page+1) end,teal,"right") end
       end
-      left("guide",244,"Show during guidance",0.76,muted)
+      rule("rule",H-169)
+      text("guide",left,H-156,"Show during guidance",17,muted)
       for i,label in ipairs({"Arrow","Trail","Both"}) do
         local m=label:lower()
-        button("mode"..label,a+(i-1)*95*u,y+266*u,90,label,
-          function() options(m,detail,page) end,m==mode and teal or nil)
+        button("mode"..label,left+(i-1)*116,H-122,106,42,label,
+          function() options(m,detail,page) end,m==mode and {20,57,81,255} or blue,m==mode and teal or pale,m==mode and teal or edge)
       end
-      local is_active=active and active.zone==pin.zone and active.x==pin.x and active.z==pin.z
-      if is_active then
-        button("stop",a,y+318*u,110,"End",function() app.go(nil) end)
-      end
-      button("start",a+(is_active and 120 or 0)*u,y+318*u,is_active and 160 or 280,
-        is_active and "Resume" or "Start",app.start,teal)
+      local current=active and active.zone==pin.zone and active.x==pin.x and active.z==pin.z
+      if current then button("stop",left,H-68,86,51,"End",function() app.go(nil) end,blue,red,edge) end
+      primary("start",current and "Resume" or "Start",app.start,true,current)
     else
-      left("status",118,view and view.status or "Finding path",0.95,gold,true)
+      text("status",left,180,view and view.status or "Finding path",20,gold,true)
       if view and view.zones then
         for i=2,math.min(6,#view.zones) do
-          left("via"..i,110+i*27,(i-1)..". "..short(M.name(view.zones[i]),25),0.82,muted)
+          text("via"..i,left,169+i*32,(i-1)..". "..short(M.name(view.zones[i]),25),18,muted)
         end
       end
-      if view and view.status=="Arrived" then
-        button("done",a,y+318*u,280,"Done",function() app.open(nil) end,teal)
-      end
+      if view and view.status=="Arrived" then button("done",left,H-68,338,51,"Done",function() app.open(nil) end,teal,dark) end
     end
     return
   end
-
-  button("zones",a,y+59*u,280,"Find a zone",function() app.picker() end)
-  left("to",114,"To",0.8,muted)
-  left("label",136,title,1.05,pale,true)
-  local hint=valid and "Tap the map to place a pin" or "Browse zones by region"
+  search(a+124,68,198)
+  rule("rule",133)
+  dot("fromDot",left+15,175,9,pale)
+  dot("fromBlue",left+15,175,6,{54,142,255,255},nil,11)
+  text("from",left+38,154,"From",16,muted)
+  text("origin",left+38,178,"Your location",21,pale,true)
+  dot("toDot",left+15,240,10,red)
+  tri("toTail",left+15,258,-9,-14,9,-14,0,0,red,11)
+  dot("toHole",left+15,240,4,dark,nil,12)
+  text("to",left+38,219,"To",16,muted)
+  text("label",left+38,243,title,24,pale,true)
+  local hint=valid and "Drop a pin or find a zone" or "Browse zones by region"
   if state.mode=="move" then hint="Tap the new location"
-  elseif state.mode=="remove" then hint="Remove this pin and stop?"
+  elseif state.mode=="remove" then hint="Remove this pin and end the route?"
   elseif pin and pin.x then hint=("%s   (%d, %d)"):format(short(M.name(pin.zone),16),math.floor(pin.x),math.floor(pin.z))
-  elseif pin then hint="Guidance to the zone entrance" end
-  left("hintLine",163,hint,0.81,muted)
-  local function small(id,col,row,label,fn,colour)
-    button(id,a+col*145*u,y+(197+row*48)*u,135,label,fn,colour)
+  elseif pin then
+    local hops=require("routes").zones(me.zone,pin.zone,game.zone_lines())
+    hint=hops and hops[3] and "Via "..M.name(hops[2]) or "To the zone entrance"
   end
+  text("hintLine",left+38,286,short(hint,32),17,muted)
+  local function small(id,col,row,label,fn,colour) link(id,left+38+col*143,316+row*53,134,label,fn,colour) end
   if state.mode=="remove" then
     small("cancel",0,0,"Cancel",back)
-    small("confirm",1,0,"Remove",function() app.remove(true) end,gold)
-  elseif state.mode=="move" then
-    small("cancel",0,0,"Cancel",back)
+    small("confirm",1,0,"Remove",function() app.remove(true) end,red)
+  elseif state.mode=="move" then small("cancel",0,0,"Cancel",back)
   else
     if pin and pin.x then
       small("rename",0,0,"Rename",function() app.picker(pin) end)
       if valid and pin.zone==me.zone then small("move",1,0,"Move",function() app.open("map",pin,"move") end) end
     end
-    if state.mode=="draft" then
-      small("cancel",0,1,"Cancel",back)
-    elseif pin and pin.x then
-      small("remove",0,1,"Remove",function() app.open("map",pin,"remove") end)
-    elseif active then
-      small("stop",0,1,"End route",function() app.go(nil) end)
-    end
+    if state.mode=="draft" then small("cancel",0,pin.x and 1 or 0,"Clear",back)
+    elseif pin and pin.x then small("remove",0,1,"Remove",function() app.open("map",pin,"remove") end)
+    elseif active then small("stop",0,0,"End route",function() app.go(nil) end) end
     if #(storage.character.pins or {})>0 then small("pins",1,1,"Saved pins",function()app.open("pins")end) end
-    if pin then
-      button("directions",a,y+318*u,280,"Directions",function() app.preview(pin) end,teal)
-    end
+    if pin then primary("directions","Directions",function() app.preview(pin) end)
+    else primary("find","Find a zone",function() app.picker() end) end
   end
 end
 return M

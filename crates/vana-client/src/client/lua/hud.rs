@@ -921,7 +921,15 @@ pub(super) fn install(lua: &Lua, g: &Table, vm: &super::vm::Vm) -> mlua::Result<
             out.set("width", f.window[0] as i64)?;
             out.set("height", f.window[1] as i64)?;
             // The modern UI's point, else the classic layout's unit.
-            out.set("ui_scale", f.modern_ppp.unwrap_or(if f.k.0 > 0.0 { 1.0 / f.k.0 } else { 1.0 }))?;
+            let (scale, em) = match f.modern_units {
+                Some((ppp, size)) => (ppp, ppp * size),
+                None => {
+                    let unit = |k: f32| if k > 0.0 { 1.0 / k } else { 1.0 };
+                    (unit(f.k.0), crate::render::mtext::TEXT_EM * unit(f.k.1))
+                }
+            };
+            out.set("ui_scale", scale)?;
+            out.set("text_em", em)?;
             Ok(out)
         })?,
     )?;
@@ -1026,6 +1034,15 @@ fn game_drawn(e: &Elem) -> bool {
     !e.top && matches!(e.kind, Kind::Text { font: Some(HudFace::Game), .. })
 }
 
+/// The Android map takes the whole screen. Keep its hit rectangles in the foreground pass.
+pub(in crate::client) fn modal(_w: &World) -> Option<&'static str> {
+    #[cfg(target_os = "android")]
+    if super::mobile_picker::open(_w) {
+        return Some("wayfinder");
+    }
+    None
+}
+
 /// The HUD under the windows; `top`: the elements over them (the classic UI draws those after its windows), which
 /// take no pointer.
 pub(super) fn draw(gu: &mut super::super::game_ui::GameUi, w: &World, top: bool) {
@@ -1041,7 +1058,11 @@ pub(super) fn draw(gu: &mut super::super::game_ui::GameUi, w: &World, top: bool)
     let mut rects = Vec::new();
     // Panels are the modern UI's: in the classic UI anchored elements wait.
     let panels = if w.modern { info.borrow().native_rects.clone() } else { Default::default() };
-    for (mod_id, e) in elements(host).into_iter().filter(|(_, e)| e.top == top && (!w.modern || game_drawn(e))) {
+    let panel = if w.modern { None } else { modal(w) };
+    for (mod_id, e) in elements(host)
+        .into_iter()
+        .filter(|(id, e)| (e.top || panel == Some(id.as_str())) == top && (!w.modern || game_drawn(e)))
+    {
         let Some((px, py)) = place(&e, &panels, win) else { continue };
         // Its HUD window's opacity, over everything it draws.
         let o = host.window_opacity(&w.window_opacity, &format!("hud:{mod_id}:{}", e.window));
@@ -1188,10 +1209,13 @@ pub(super) fn draw(gu: &mut super::super::game_ui::GameUi, w: &World, top: bool)
                 [x, y, pw, ph]
             }
         };
-        rects.push((mod_id, e.id.clone(), [r[0] / k.0, r[1] / k.1, r[2] / k.0, r[3] / k.1]));
+        if !e.top {
+            rects.push((mod_id, e.id.clone(), [r[0] / k.0, r[1] / k.1, r[2] / k.0, r[3] / k.1]));
+        }
     }
     gu.opacity(None);
     if top {
+        host.add_hud_rects(rects);
         return;
     }
     info.borrow_mut().hud_rects = rects;

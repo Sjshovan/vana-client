@@ -57,7 +57,7 @@ fn plan(ground: &Ground, start: Vec3, goals: Vec<Goal>, stop: &AtomicBool) -> Op
     let mut search = Search::new(start, goals);
     while !cancelled() {
         if let Progress::Finished(path) = search.advance(ground, slice) {
-            return path;
+            return vana_navigation::smooth(ground, &path?, cancelled);
         }
     }
     None
