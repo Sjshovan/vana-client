@@ -19838,6 +19838,9 @@ impl App {
                             }
                             None
                         };
+                        if let Phase::World(w) = &mut self.phase {
+                            lua::mobile_picker::journal_button(ui.ctx(), w);
+                        }
                         self.touch_pad.set_mini_frame(frame);
                         self.touch_pad.paint(ui.ctx(), |key| theme.color(key));
                     }

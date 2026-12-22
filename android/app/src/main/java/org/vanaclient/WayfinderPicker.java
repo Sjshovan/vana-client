@@ -33,7 +33,7 @@ import java.util.List;
 import java.util.Map;
 import java.util.TreeMap;
 
-/** Scrollable region browser, shared by Classic and Modern. The game owns the area names and ranking. */
+/** Destination browser, shared by Classic and Modern. The game owns the area names and ranking. */
 final class WayfinderPicker extends Dialog {
     private static final int INK = 0xff0c1824, FIELD = 0xff193040, AQUA = 0xff5ee3d0;
     private static final int TEXT = 0xffe6f2f8, MUTED = 0xffa0bbcb, GOLD = 0xffffcc70;
@@ -50,15 +50,37 @@ final class WayfinderPicker extends Dialog {
     private int selection = -1;
     private final boolean rename;
     private ListView areas, places;
-    private TextView heading;
+    private TextView heading, regionHeading, back, reference;
+    private DestinationIndex.Item manual;
+    private final DestinationIndex index = new DestinationIndex();
+    private final Map<String, TextView> tabs = new LinkedHashMap<>();
+    private final boolean journalReady;
+    private String category = "Zones", entry = "";
 
+    private static native String zoneNames(long id, String query);
     private static native int[] matches(long id, String query);
     static native void complete(long id, int zone, String label);
 
     private static final class Zone {
         final int id;
         final String name, area;
+        final DestinationIndex.Item item;
+        Zone(DestinationIndex.Item target, boolean steps, boolean single) {
+            item = target;
+            id = target.id;
+            name = steps ? target.detail : target.title;
+            area = steps ? target.area : target.key.isEmpty() || single
+                    ? target.detail + "  ·  " + target.area
+                    : target.available ? "See locations" : target.detail;
+        }
+        Zone(Zone zone, String name, int choice) {
+            id = choice;
+            item = null;
+            this.name = name;
+            area = zone.name + (choice < -1 ? "  ·  Guide location" : "  ·  Zone only");
+        }
         Zone(JSONArray row) throws JSONException {
+            item = null;
             id = row.getInt(0);
             name = row.getString(1);
             area = row.getString(2);
@@ -71,6 +93,15 @@ final class WayfinderPicker extends Dialog {
         id = request;
         JSONObject data = new JSONObject(payload);
         rename = !data.isNull("label");
+        journalReady = data.optBoolean("ready");
+        entry = data.isNull("focus") ? "" : data.getString("focus");
+        if (!entry.isEmpty()) category = entry.startsWith("m:") ? "Missions" : "Quests";
+        JSONArray items = data.optJSONArray("items");
+        for (int i = 0; items != null && i < items.length(); i++) {
+            JSONObject item = items.getJSONObject(i);
+            index.add(item.getString("kind"), item.getString("key"), item.getString("title"),
+                    item.getString("detail"), item.getString("area"), item.getBoolean("available"));
+        }
         JSONArray rows = data.getJSONArray("zones");
         for (int i = 0; i < rows.length(); i++) {
             Zone zone = new Zone(rows.getJSONArray(i));
@@ -93,11 +124,19 @@ final class WayfinderPicker extends Dialog {
         page.setPadding(dp(22), dp(10), dp(22), dp(8));
         page.setBackgroundColor(INK);
         LinearLayout top = strip(LinearLayout.HORIZONTAL);
-        TextView title = text(rename ? "Rename pin" : "Find a zone", 20, TEXT, true);
-        title.setGravity(Gravity.CENTER_VERTICAL);
-        top.addView(title, flex());
-        TextView back = action("Back to map", false);
-        back.setOnClickListener(v -> dismiss());
+        if (rename) {
+            top.addView(text("Rename pin", 20, TEXT, true), flex());
+        } else {
+            for (String name : new String[]{"Zones","NPCs","Missions","Quests","Players"}) {
+                TextView tab = text(name, 15, TEXT, true);
+                tab.setGravity(Gravity.CENTER);
+                tab.setOnClickListener(v -> browse(name, ""));
+                tabs.put(name, tab);
+                top.addView(tab, flex());
+            }
+        }
+        back = action("Back to map", false);
+        back.setOnClickListener(v -> goBack());
         top.addView(back);
         page.addView(top, row(46));
 
@@ -121,7 +160,7 @@ final class WayfinderPicker extends Dialog {
         }
         bar.addView(input, flex());
         ImageButton mic = new ImageButton(activity);
-        mic.setContentDescription(rename ? "Dictate pin name" : "Speak zone name");
+        mic.setContentDescription(rename ? "Dictate pin name" : "Speak destination");
         mic.setImageResource(android.R.drawable.ic_btn_speak_now);
         mic.setColorFilter(INK);
         mic.setBackground(fill(AQUA));
@@ -134,6 +173,24 @@ final class WayfinderPicker extends Dialog {
         bar.addView(mic, new LinearLayout.LayoutParams(dp(56), dp(48)));
         page.addView(bar, row(48));
 
+        if (!rename) {
+            reference = text("", 14, GOLD, false);
+            reference.setPadding(dp(10),dp(4),dp(10),dp(4));
+            reference.setMaxLines(2);
+            reference.setEllipsize(android.text.TextUtils.TruncateAt.END);
+            reference.setOnClickListener(v -> {
+                if (manual != null) new android.app.AlertDialog.Builder(owner)
+                        .setTitle(manual.title).setMessage(manual.area)
+                        .setPositiveButton("Close", null).show();
+            });
+            page.addView(reference, new LinearLayout.LayoutParams(-1, -2));
+            if (index.needsSearch(category, entry)) {
+                manual = index.results(category, entry, "").get(0);
+                category = "NPCs";
+                entry = "";
+            }
+        }
+
         if (rename) {
             TextView save = action("Save name", true);
             save.setOnClickListener(v -> saveName());
@@ -142,7 +199,8 @@ final class WayfinderPicker extends Dialog {
             page.addView(save, button);
         } else {
             LinearLayout heads = strip(LinearLayout.HORIZONTAL);
-            heads.addView(text("REGIONS", 12, MUTED, true), weighted(0.36f));
+            regionHeading = text("REGIONS", 12, MUTED, true);
+            heads.addView(regionHeading, weighted(0.36f));
             heading = text("", 12, GOLD, true);
             heads.addView(heading, weighted(0.64f));
             page.addView(heads, row(34));
@@ -160,7 +218,23 @@ final class WayfinderPicker extends Dialog {
                 hideKeyboard();
             });
             places.setOnItemClickListener((parent,v,pos,key) -> {
-                selection = results.get(pos).id;
+                Zone row = results.get(pos);
+                if (row.item != null) {
+                    if (!row.item.available) {
+                        if (!row.item.key.isEmpty()) {
+                            manual = row.item;
+                            browse("NPCs", "");
+                        }
+                        return;
+                    }
+                    if (entry.isEmpty() && !row.item.key.isEmpty()) {
+                        if (index.onlyStop(category, row.item.key) == -1) {
+                            browse(category, row.item.key);
+                            return;
+                        }
+                    }
+                }
+                selection = row.id;
                 dismiss();
             });
             input.addTextChangedListener(new TextWatcher() {
@@ -174,10 +248,11 @@ final class WayfinderPicker extends Dialog {
             if (rename) saveName(); else hideKeyboard();
             return true;
         });
-        title.setFocusableInTouchMode(true);
-        title.requestFocus();
+        top.setFocusableInTouchMode(true);
+        top.requestFocus();
         setContentView(page);
         setOnDismissListener(dialog -> {
+            input.removeCallbacks(retryNames);
             complete(id,selection,selection==0 ? input.getText().toString().trim() : "");
             owner.pickerClosed(this);
         });
@@ -199,6 +274,32 @@ final class WayfinderPicker extends Dialog {
                 WindowManager.LayoutParams.SOFT_INPUT_STATE_ALWAYS_HIDDEN);
     }
 
+    void showOrPreview() {
+        int only = index.onlyStop(category, entry);
+        if (only == -1) {
+            show();
+        } else {
+            complete(id, only, "");
+            owner.pickerClosed(this);
+        }
+    }
+
+    private void browse(String kind, String key) {
+        if (!kind.equals("NPCs") && !kind.equals("Zones")) manual = null;
+        category = kind;
+        entry = key;
+        hideKeyboard();
+        if (input.length() == 0) refresh();
+        else input.setText("");
+    }
+
+    private void goBack() {
+        if (entry.isEmpty()) dismiss();
+        else browse(category, "");
+    }
+
+    @Override public void onBackPressed() { goBack(); }
+
     private void saveName() {
         if (input.getText().toString().trim().isEmpty()) {
             input.setError("Enter a name");
@@ -219,10 +320,65 @@ final class WayfinderPicker extends Dialog {
         owner.getSystemService(InputMethodManager.class).hideSoftInputFromWindow(input.getWindowToken(),0);
     }
 
+    private final Runnable retryNames = () -> {
+        if (isShowing() && category.equals("NPCs")) refresh();
+    };
+
+    private void appendZoneNames(String query) {
+        if (query.length() < 3) return;
+        String json = zoneNames(id, query);
+        if (json == null) return;
+        if (json.isEmpty()) {
+            input.postDelayed(retryNames, 300);
+            return;
+        }
+        try {
+            JSONArray rows = new JSONArray(json);
+            for (int i = 0; i < rows.length(); i++) {
+                JSONArray row = rows.getJSONArray(i);
+                Zone zone = zones.get(row.getInt(0));
+                String name = row.getString(1);
+                if (zone == null) continue;
+                boolean exact = false;
+                for (Zone existing : results) {
+                    if (existing.item != null && name.equalsIgnoreCase(existing.name)
+                            && zone.name.equals(existing.item.area)) {
+                        exact = true;
+                        break;
+                    }
+                }
+                if (!exact) results.add(new Zone(zone, name, row.optInt(2, zone.id)));
+            }
+        } catch (JSONException ignored) {
+            // Nearby results are independent of the optional name index.
+        }
+    }
+
     private void refresh() {
+        input.removeCallbacks(retryNames);
         String q = input.getText().toString().trim();
         results.clear();
-        if (!q.isEmpty()) {
+        boolean zonesOnly = category.equals("Zones");
+        reference.setVisibility(manual == null ? View.GONE : View.VISIBLE);
+        if (manual != null) reference.setText(manual.title + "  ·  No guide yet. Search manually or tap for details.\n"
+                + manual.area.replace('\n', ' '));
+        areas.setVisibility(zonesOnly ? View.VISIBLE : View.GONE);
+        regionHeading.setVisibility(zonesOnly ? View.VISIBLE : View.GONE);
+        for (Map.Entry<String, TextView> tab : tabs.entrySet()) {
+            boolean active = tab.getKey().equals(category);
+            tab.getValue().setTextColor(active ? AQUA : MUTED);
+            tab.getValue().setBackground(active ? fill(0xff1d454c) : null);
+        }
+        back.setText(entry.isEmpty() ? "Back to map" : "All " + category);
+        input.setHint(entry.isEmpty() ? "Type or say a name" : "Find a stop, NPC or zone");
+        if (!zonesOnly) {
+            boolean steps = !entry.isEmpty();
+            for (DestinationIndex.Item item : index.results(category, entry, q)) {
+                boolean single = !steps && index.onlyStop(category, item.key) != -1;
+                results.add(new Zone(item, steps, single));
+            }
+            if (category.equals("NPCs")) appendZoneNames(q);
+        } else if (!q.isEmpty()) {
             int[] ranked = matches(id,q);
             if (ranked != null) for (int key : ranked) {
                 Zone z = zones.get(key);
@@ -235,8 +391,19 @@ final class WayfinderPicker extends Dialog {
                 }
             }
         }
-        heading.setText(results.isEmpty() ? "No matches. Try a shorter name." :
-                (q.isEmpty() ? region : "Best matches") + "   ·   " + results.size());
+        if (zonesOnly && q.isEmpty()) results.sort((a,b) -> a.name.compareToIgnoreCase(b.name));
+        String empty = "No matches. Try a shorter name.";
+        if (q.isEmpty()) {
+            if (!entry.isEmpty()) empty = "This journal entry is no longer active.";
+            else if (category.equals("Players")) empty = "No other visible players nearby.";
+            else if (category.equals("Missions") || category.equals("Quests"))
+                empty = journalReady ? "No active entries." : "Open your in-game journal to load progress.";
+        }
+        String section = zonesOnly ? (q.isEmpty() ? region : "Best matches") :
+                (category.equals("Players") ? "Nearby players  ·  Location at selection" :
+                (category.equals("NPCs") ? "Search 3+ letters for more locations and zone records" : "Active " + category));
+        if (!entry.isEmpty() && !results.isEmpty()) section = results.get(0).item.title + "  ·  Choose a location";
+        heading.setText(results.isEmpty() ? empty : section + "   ·   " + results.size());
         ((BaseAdapter) areas.getAdapter()).notifyDataSetChanged();
         ((BaseAdapter) places.getAdapter()).notifyDataSetChanged();
         if (!results.isEmpty()) places.setSelection(0);
@@ -246,6 +413,11 @@ final class WayfinderPicker extends Dialog {
         ListView list = new ListView(owner);
         list.setDividerHeight(1);
         list.setAdapter(new BaseAdapter() {
+            @Override public boolean areAllItemsEnabled() { return left; }
+            @Override public boolean isEnabled(int i) {
+                return left || results.get(i).item == null || results.get(i).item.available
+                        || !results.get(i).item.key.isEmpty();
+            }
             public int getCount() { return left ? regions.size() : results.size(); }
             public Object getItem(int i) { return left ? regions.get(i) : results.get(i); }
             public long getItemId(int i) { return i; }
@@ -262,10 +434,10 @@ final class WayfinderPicker extends Dialog {
                 } else {
                     Zone z = results.get(i);
                     LinearLayout label = strip(LinearLayout.VERTICAL);
-                    label.addView(text(z.name,17,TEXT,true));
+                    label.addView(text(z.name,17,isEnabled(i) ? TEXT : MUTED,true));
                     label.addView(text(z.area,13,MUTED,false));
                     line.addView(label, weighted(1));
-                    line.addView(text("›",25,AQUA,true));
+                    if (isEnabled(i)) line.addView(text("›",25,AQUA,true));
                 }
                 return line;
             }

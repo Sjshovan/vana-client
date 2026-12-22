@@ -357,9 +357,16 @@ function M.show(me,screen,u,state,app,arrive)
     end
     if arrive then
       local x,y=W/2-176,H/2-113
-      box("arrival",x,y,352,121,ink,8,18,edge)
+      local entry=active.entry
+      box("arrival",x,y,352,entry and 178 or 121,ink,8,18,edge)
       click("arrival",function() end)
-      text("arrived",W/2,y+16,"Arrived. Remove this pin?",22,pale,true,"center")
+      text("arrived",W/2,y+16,entry and "At your objective" or "Arrived. Remove this pin?",22,pale,true,"center")
+      if entry then
+        button("otherSteps",x+16,y+114,320,46,"Choose another step",function()
+          app.open("map")
+          app.picker(nil,entry)
+        end,blue,teal,edge)
+      end
       button("keep",x+16,y+58,154,46,"Keep",app.keep)
       button("delete",x+182,y+58,154,46,"Remove",function() app.remove(false) end,teal,dark)
     elseif active then
@@ -402,7 +409,7 @@ function M.show(me,screen,u,state,app,arrive)
     click(id,fn)
   end
   local function search(x,y,w)
-    link("zones",x+32,y,w-32,"Find a zone",function()app.picker()end)
+    link("zones",x+32,y,w-32,"Search places",function()app.picker()end)
     box("glass",x+2,y+12,14,14,ink,11,7,teal)
     line("handle",x+14,y+24,6,6,2,teal)
   end
@@ -707,7 +714,7 @@ function M.show(me,screen,u,state,app,arrive)
   dot("toHole",left+15,240,4,dark,nil,12)
   text("to",left+38,219,"To",16,muted)
   text("label",left+38,243,title,24,pale,true)
-  local hint=valid and "Drop a pin or find a zone" or "Browse zones by region"
+  local hint=valid and "Drop a pin or find a destination" or "Find places and objectives"
   if state.mode=="move" then hint="Tap the new location"
   elseif state.mode=="remove" then hint="Remove this pin and end the route?"
   elseif pin and pin.x then hint=("%s   (%d, %d)"):format(short(M.name(pin.zone),16),math.floor(pin.x),math.floor(pin.z))
@@ -734,7 +741,7 @@ function M.show(me,screen,u,state,app,arrive)
     elseif active then small("stop",0,0,"End route",function() app.go(nil) end) end
     if #(storage.character.pins or {})>0 then small("pins",1,1,"Saved pins",function()app.open("pins")end) end
     if pin then primary("directions","Directions",function() app.preview(pin) end)
-    else primary("find","Find a zone",function() app.picker() end) end
+    else primary("find","Find a destination",function() app.picker() end) end
   end
 end
 return M

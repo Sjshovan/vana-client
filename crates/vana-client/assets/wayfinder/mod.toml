@@ -1,7 +1,7 @@
 name = "Navigator"
-version = "0.5.0"
+version = "0.6.0"
 authors = ["LoTekkie (Sjshovan)"]
-description = "Preview a walking route, review turns and zone crossings, then follow an arrow, ground trail or both."
+description = "Find zones, NPCs, nearby players and journal objectives. Preview a walking route and follow an arrow, ground trail or both."
 permissions = ["input.capture"]
 
 [commands.gps]

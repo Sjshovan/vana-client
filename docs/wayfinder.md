@@ -29,7 +29,7 @@ the Lua files alone cannot add these features to an older client.
   Tap an owned map to drop a pin. **Rename** opens Android text input. **Clear** discards a proposed destination.
 - Drag a pin for fine adjustments. With a local pin already guiding you, drag it or tap a new spot to update
   the route on release. **Undo** restores the previous pin. **Move** also lets you tap a new spot.
-- **Find a zone** opens the region and nearby exit picker. Enter a name or zone number or speak it.
+- **Find a destination** or **Search places** opens the picker. Choose a category, then type or speak a name.
   Android speech recognition may use a network provider. Vana matches places locally.
 - Tap **Directions** for a preview, then **View steps** to see the numbered turns and crossings.
   The map shows the remaining route in this zone when a map is available. Later zones are provisional
@@ -54,6 +54,67 @@ the Lua files alone cannot add these features to an older client.
 - Use `//gps save Home` to mark where you stand. `//gps go Home` returns to that pin.
   `//gps zone La Theine Plateau` and `//gps zone 102` select the same zone.
   `//gps pins`, `//gps zones` and `//gps clear` are shortcuts. Pins and the active destination use per-character storage.
+
+## Finding an objective
+
+In Classic, open a current quest or mission description. In Modern, select its row. With Navigator enabled,
+**Get directions** opens that entry's steps. Choose the stop you need, review the route, and press **Start**.
+Closing a preview leaves the previous destination active. At an objective, **Choose another step** lets you
+choose the next stop. Arrival alone does not prove that you interacted with a target or finished a step.
+
+The same search works without opening the journal first.
+
+| Category | Coverage |
+| --- | --- |
+| Zones | Named zones from the current installation, grouped by region. A named area may have no known walking route. |
+| NPCs | Nearby visible NPCs and guide locations. Enter at least three letters to search the installed name files as well. **Zone only** indicates a name record without coordinates. These files also contain monsters and event actors. |
+| Missions and Quests | Current entries in the loaded journal. Open the in-game journal if the client is still waiting for progress. **Find a place** keeps the journal description available while you search manually. |
+| Players | Visible nearby players. Coordinates are checked when selected and stay fixed even if the player moves. |
+
+The starter guide covers Windurst 1-1 and 1-2, plus the hand-in locations for Teacher's Pet, Mihgo's Amigo,
+The Old Lady and Elder Memories. Gizmos are selectable individually. You choose which ones to visit.
+The journal does not reliably report the current substep or which gizmo is broken.
+
+### Updating guide data
+
+The [starter catalogue](../crates/vana-client/data/navigator.json) is the fallback. An optional full replacement
+named `navigator.json` in Vana's private data directory (beside `touch-pad.json`) is read when the Navigator mod
+loads. Reload the mod after changing the file. This is a local developer option. There is no automatic download.
+A malformed, oversized (over 2 MiB), unsupported or incomplete file with a missing place reference falls back
+to the bundled catalogue.
+
+- Version 1 uses `places` keyed by label, with the zone ID and `pos` in Vana's X, Y, Z order. Y increases down.
+  Set `npc` to true for places that should also appear under NPCs. Omit `pos` for a zone-only reference.
+- Each `guides` key is `m:<mission log>:<entry index>` or `q:<quest area>:<entry number>`.
+  The ordered rows pair a place label with a short action. Reuse a place for return trips.
+- Verify each log key against the installed journal and test the approach on the intended server.
+  Landmarks and objectives can vary by server. Avoid marking a cutscene-only copy of an NPC.
+
+Locations and step ordering were checked against LandSandBoat's
+[zone records](https://github.com/LandSandBoat/server/tree/736fc75db6d59c202687c97681df0ff0a425aa80/data/zones),
+[Windurst missions](https://github.com/LandSandBoat/server/tree/736fc75db6d59c202687c97681df0ff0a425aa80/scripts/missions/windurst)
+and [quest scripts](https://github.com/LandSandBoat/server/tree/736fc75db6d59c202687c97681df0ff0a425aa80/scripts/quests).
+No game files are included in the guide.
+
+### Local reference packs
+
+An optional offline importer adds references for more entries. It checks server records against the local
+name tables, including both actor ID and name. A **Journal client** identifies the client, a **Related contact**
+appears in the script, and a **Journal zone** is named in the journal text. These can be optional, past or future
+locations. A **Guide stop** or **Guide option** comes from a named mission target in QuestHelper.
+These are selectable leads. They do not imply automatic progress detection or a complete walkthrough.
+
+For a private development build, set `FFXI_CONFIG` to a local configuration with the installed game,
+`VANA_SERVER_SOURCE` to a [LandSandBoat](https://github.com/LandSandBoat/server) checkout, and
+`VANA_GUIDE_OUTPUT` to a new file outside the repository. Optionally set `VANA_QUESTHELPER` to an
+[Oxos QuestHelper](https://github.com/oxos-ffxi/Questhelper/tree/e1ac86a3471be18fd8e77fa7a55555613ff2402e)
+checkout. Its walkthrough data credits [FFXIclopedia](https://ffxiclopedia.fandom.com/) under
+[CC BY-SA 3.0](https://creativecommons.org/licenses/by-sa/3.0/). The importer adapts selected location
+and step references. It never runs downloaded Lua. It requires Python 3 on the build host.
+
+Run `cargo test -p vana-client --lib generate_local_guide -- --ignored --nocapture`.
+Only a validated pack is written. Set `VANA_NAVIGATOR_PACK` to its absolute path when building a private APK.
+Unset it for standard builds. Keep generated packs local. Data sources retain their own terms and credits.
 
 ## Scope and tests
 
@@ -93,7 +154,7 @@ Other mods can set a verified objective with
 `mods.call("wayfinder", "destination", {zone=zone_id, x=x, z=z, y=y, map=page, label=step_name})`.
 Use Vana entity coordinates, with Y increasing down. Only zone, X and Z are required. The call returns whether
 Navigator accepted the destination. It does not establish that the objective exists or that a path is available.
-No mission text, NPC or monster database is bundled.
+This call immediately changes the destination. The built-in journal browser previews a target before starting guidance.
 
 The source lives in [assets/wayfinder](../crates/vana-client/assets/wayfinder). Package the folder as
 `wayfinder/` with `mod.toml`, its top-level Lua files, `panel.png`, `accent.png`, `map.png` and

@@ -1,0 +1,73 @@
+//! Names in zone DATs give us a zone to visit, never an exact location.
+#[derive(Default)]
+pub struct Directory(Vec<(String, u16, String)>);
+
+fn compact(s: &str) -> String {
+    s.chars().filter(|c| c.is_alphanumeric()).flat_map(char::to_lowercase).collect()
+}
+
+/// The optional reference pack disambiguates the same name in different zones.
+pub fn lookup(label: &str) -> String {
+    let name = label
+        .rsplit_once(" (")
+        .filter(|(_, n)| n.strip_suffix(')').is_some_and(|v| v.parse::<u16>().is_ok()))
+        .map_or(label, |(name, _)| name);
+    compact(name)
+}
+
+impl Directory {
+    pub fn build<S: AsRef<str>>(entries: impl IntoIterator<Item = (u16, S)>) -> Self {
+        let mut rows = Vec::new();
+        for (zone, name) in entries {
+            let name = name.as_ref().trim();
+            if name.starts_with("NPC[")
+                || name.contains(char::REPLACEMENT_CHARACTER)
+                || name.chars().any(char::is_control)
+            {
+                continue;
+            }
+            let key = compact(name);
+            if !key.is_empty() {
+                rows.push((key, zone, name.to_string()));
+            }
+        }
+        rows.sort_unstable();
+        rows.dedup_by(|a, b| a.1 == b.1 && a.0 == b.0);
+        Self(rows)
+    }
+
+    pub fn find(&self, query: &str) -> Vec<(u16, &str)> {
+        let q = compact(query);
+        if q.chars().count() < 3 {
+            return vec![];
+        }
+        let first = self.0.partition_point(|(k, _, _)| k < &q);
+        let prefix = self.0[first..].iter().take_while(|(k, _, _)| k.starts_with(&q));
+        let other = self.0.iter().filter(|(k, _, _)| !k.starts_with(&q) && k.contains(&q));
+        prefix.chain(other).take(40).map(|(_, z, n)| (*z, n.as_str())).collect()
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn installed_names_resolve_to_distinct_zones_without_guessing_a_position() {
+        let names = Directory::build([
+            (241, "Nanaa Mihgo"),
+            (241, "Nanaa Mihgo"),
+            (239, "Nanaa Mihgo"),
+            (240, "BOAT"),
+            (240, "Hakkuru-Rinkuru"),
+            (240, ""),
+            (240, "NPC[1]"),
+        ]);
+        assert_eq!(names.find("nanaa mihgo"), vec![(239, "Nanaa Mihgo"), (241, "Nanaa Mihgo")]);
+        assert_eq!(names.find("Hakkuru rinkuru"), vec![(240, "Hakkuru-Rinkuru")]);
+        assert!(names.find("npc").is_empty());
+        assert!(names.find("mi").is_empty());
+        assert_eq!(lookup("Nanaa Mihgo (241)"), "nanaamihgo");
+        assert_eq!(lookup("Home Point #3"), "homepoint3");
+    }
+}

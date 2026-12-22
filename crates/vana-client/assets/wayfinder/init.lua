@@ -186,10 +186,10 @@ function app.keep()
   screen_key=nil
 end
 
-function app.picker(pin)
+function app.picker(pin,entry)
   if nav and nav.picker then
     local ids,nearby=panel.ids()
-    local ok,shown=pcall(nav.picker,ids,nearby,pin and pin.label or nil)
+    local ok,shown=pcall(nav.picker,ids,nearby,pin and pin.label or nil,entry)
     if ok and shown then
       pending={pin=pin}
       return
@@ -200,11 +200,15 @@ end
 
 local function poll_choice()
   if not pending then return end
-  local zone,text=nav.choice()
+  local zone,text,objective=nav.choice()
   if not zone then return end
   local pin=pending.pin
   pending=nil
-  if zone>0 then
+  if objective then
+    app.preview(objective)
+  elseif zone==-2 then
+    chat.add("Navigator: That destination is no longer available.")
+  elseif zone>0 then
     app.open("map",{zone=zone,label=panel.name(zone)},"draft")
   elseif zone==0 and pin and text~="" then
     local renamed={zone=pin.zone,x=pin.x,y=pin.y,z=pin.z,map=pin.map,label=text}
@@ -269,13 +273,17 @@ input.on_touch(panel.touch)
 events.on("frame",function(dt)
   local me,info=game.player(),game.info()
   local available=me and me.pos and me.zone and not (info.event or info.menu_open or info.chat_open)
-  local requested=nav and nav.drawer and nav.drawer(not not available)
+  local requested,entry
+  if nav and nav.drawer then requested,entry=nav.drawer(not not available) end
   if not available then
     -- Menus, chat and cutscenes hide guidance without invalidating this zone's route.
     if screen_key or state then app.close() sampled=nil end
     return
   end
-  if requested and not state then app.reopen() end
+  if requested and not state then
+    if entry then app.open("map") app.picker(nil,entry)
+    else app.reopen() end
+  end
   panel.run_tap()
   poll_choice()
   local s=hud.screen()

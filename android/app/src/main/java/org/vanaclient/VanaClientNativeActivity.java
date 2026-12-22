@@ -56,7 +56,7 @@ public class VanaClientNativeActivity extends NativeActivity {
             }
             try {
                 picker = new WayfinderPicker(this, id, json);
-                picker.show();
+                picker.showOrPreview();
             } catch (org.json.JSONException | WindowManager.BadTokenException e) {
                 picker = null;
                 WayfinderPicker.complete(id, -1, "");

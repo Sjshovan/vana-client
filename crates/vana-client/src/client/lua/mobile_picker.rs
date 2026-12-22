@@ -1,10 +1,11 @@
 //! The zone browser and pin editor hand a single confirmed choice back to the requesting VM.
-use super::{World, api};
+use super::{World, api, destinations};
 use crate::dat::names::NameSource;
+use destinations::names::Directory;
 use jni::objects::{JClass, JString, JValue};
 use mlua::{Lua, Table};
 use std::sync::{
-    Mutex,
+    Arc, Mutex, OnceLock,
     atomic::{AtomicI64, Ordering},
 };
 use vana_navigation::places::Places;
@@ -14,6 +15,9 @@ struct Picker {
     here: u16,
     nearby: Vec<u16>,
     names: Places,
+    targets: Vec<destinations::Row>,
+    exact: std::collections::HashMap<(u16, String), i32>,
+    directory: Arc<OnceLock<Directory>>,
     reply: Option<(i32, String)>,
 }
 static PICKER: Mutex<Option<Picker>> = Mutex::new(None);
@@ -24,6 +28,8 @@ struct Panel {
     visible: bool,
     available: bool,
     requested: bool,
+    entry: Option<String>,
+    directory: Option<Arc<OnceLock<Directory>>>,
     request: Option<i64>,
 }
 
@@ -99,15 +105,52 @@ pub(in crate::client) fn tools(
     }
 }
 
+/// A single action over both journal styles. It is only present for a running, opted-in Navigator.
+pub(in crate::client) fn journal_button(ctx: &egui::Context, w: &mut World) {
+    if w.missions.is_none() && w.quests.is_none() {
+        return;
+    }
+    let Some(key) = destinations::selected(w) else { return };
+    let Some(lua) = panel(w) else { return };
+    let supported = lua.app_data_ref::<destinations::Guide>().is_some_and(|g| g.supports(&key));
+    let scale = (ctx.content_rect().height() / 480.).clamp(0.8, 2.5);
+    let click = egui::Area::new(egui::Id::unique("Navigator journal directions"))
+        .order(egui::Order::Foreground)
+        .anchor(egui::Align2::CENTER_TOP, [0., 9. * scale])
+        .show(ctx, |ui| {
+            let accent = egui::Color32::from_rgb(127, 238, 238);
+            let title = if supported { "Get directions" } else { "Find a place" };
+            let button = egui::Button::new(egui::RichText::new(title).size(17. * scale).color(accent))
+                .min_size(egui::vec2(166. * scale, 44. * scale))
+                .fill(egui::Color32::from_rgb(15, 31, 52))
+                .stroke(egui::Stroke::new(1.5 * scale, accent))
+                .corner_radius(12.);
+            ui.add(button).clicked()
+        })
+        .inner;
+    if !click {
+        return;
+    }
+    let Some(mut p) = lua.app_data_mut::<Panel>() else { return };
+    p.entry = Some(key);
+    drop(p);
+    w.quests = None;
+    w.missions = None;
+    w.journal_on_list = false;
+    w.menu = None;
+}
+
 pub(super) fn install(lua: &Lua, nav: &Table) -> mlua::Result<()> {
     super::super::tools_map::install(lua, nav)?;
     lua.set_app_data(Panel::default());
+    lua.set_app_data(destinations::Guide::load());
     nav.set(
         "drawer",
         lua.create_function(|lua, available: bool| {
-            let Some(mut p) = lua.app_data_mut::<Panel>() else { return Ok(false) };
+            let Some(mut p) = lua.app_data_mut::<Panel>() else { return Ok((false, None)) };
             p.available = available;
-            Ok(std::mem::take(&mut p.requested) && available)
+            let entry = p.entry.take().filter(|_| available);
+            Ok(((std::mem::take(&mut p.requested) || entry.is_some()) && available, entry))
         })?,
     )?;
     nav.set(
@@ -119,14 +162,16 @@ pub(super) fn install(lua: &Lua, nav: &Table) -> mlua::Result<()> {
             Ok(())
         })?,
     )?;
+    type Request = (Table, Vec<u16>, Option<String>, Option<String>);
     nav.set(
         "picker",
-        lua.create_function(|lua, (zones, near, label): (Table, Vec<u16>, Option<String>)| {
+        lua.create_function(|lua, (_zones, near, label, focus): Request| {
             api::need(lua, "input.capture")?;
             let world = api::world(lua)?;
             let gu = api::gu(lua).ok();
             let mut names = Places::default();
             let mut rows = Vec::new();
+            let mut zone_ids = Vec::new();
             if label.is_none() {
                 let mut regions = std::collections::HashMap::new();
                 if let Some(ui) = gu {
@@ -139,18 +184,74 @@ pub(super) fn install(lua: &Lua, nav: &Table) -> mlua::Result<()> {
                     }
                 }
                 let Some(source) = world.names.as_ref() else { return Ok(false) };
-                for id in zones.sequence_values::<u16>().take(512) {
-                    let id = id?;
-                    let Some(name) = source.place(id.into()).filter(|s| !s.is_empty()) else { continue };
+                for id in 1..source.place_count().min(u16::MAX as usize) as u16 {
+                    let Some(name) =
+                        source.place(id.into()).filter(|s| !s.trim().is_empty() && s != "none" && s != "???")
+                    else {
+                        continue;
+                    };
+                    zone_ids.push(id);
                     names.add(id, &name);
                     let area = regions.get(&id).map(String::as_str).unwrap_or("Other areas");
                     rows.push(serde_json::json!([id, name, area]));
                 }
             }
+            // Read the installed name tables once for this world, away from the render and UI threads.
+            let directory = if label.is_none() {
+                let Some(mut panel) = lua.app_data_mut::<Panel>() else { return Ok(false) };
+                panel
+                    .directory
+                    .get_or_insert_with(|| {
+                        let result = Arc::new(OnceLock::new());
+                        let out = Arc::clone(&result);
+                        if let Some(index) = world.index.clone()
+                            && std::thread::Builder::new()
+                                .name("navigator-names".into())
+                                .spawn(move || {
+                                    let entries = zone_ids.into_iter().flat_map(|z| {
+                                        super::super::read_npc_names(&index, z)
+                                            .unwrap_or_default()
+                                            .into_values()
+                                            .map(move |name| (z, name))
+                                    });
+                                    let _ = out.set(Directory::build(entries));
+                                })
+                                .is_ok()
+                        {
+                            return result;
+                        }
+                        let _ = result.set(Directory::default());
+                        result
+                    })
+                    .clone()
+            } else {
+                Arc::default()
+            };
             let id = NEXT.fetch_add(1, Ordering::Relaxed);
-            let request = serde_json::json!({"label":label,"here":world.zone,"near":near,"zones":rows}).to_string();
+            let targets = if label.is_none() {
+                lua.app_data_ref::<destinations::Guide>().map(|g| g.rows(world)).unwrap_or_default()
+            } else {
+                Vec::new()
+            };
+            let here = world.zone.unwrap_or_default();
+            let mut exact = std::collections::HashMap::new();
+            let mut shown = targets.len();
+            for (i, row) in targets.iter().enumerate() {
+                if let Some((zone, name)) = row.remote(here)
+                    && row.index_only()
+                {
+                    shown = shown.min(i);
+                    exact.insert((zone, destinations::names::lookup(name)), -2 - i as i32);
+                }
+            }
+            let request = serde_json::json!({
+                "label":label, "here":world.zone, "near":near, "zones":rows, "focus":focus,
+                "items":targets[..shown].iter().map(destinations::Row::item).collect::<Vec<_>>(),
+                "ready":world.journal.complete()
+            })
+            .to_string();
             let Ok(mut slot) = PICKER.lock() else { return Ok(false) };
-            *slot = Some(Picker { id, here: world.zone.unwrap_or_default(), nearby: near, names, reply: None });
+            *slot = Some(Picker { id, here, exact, nearby: near, names, targets, directory, reply: None });
             drop(slot);
             let ok = crate::android_fs::with_activity(|env, activity| {
                 let payload = env.new_string(request)?;
@@ -176,20 +277,74 @@ pub(super) fn install(lua: &Lua, nav: &Table) -> mlua::Result<()> {
     nav.set(
         "choice",
         lua.create_function(|lua, ()| {
-            let Some(mut panel) = lua.app_data_mut::<Panel>() else { return Ok((None, None)) };
+            let Some(mut panel) = lua.app_data_mut::<Panel>() else { return Ok((None, None, None)) };
             if let Some(id) = panel.request
                 && let Ok(mut slot) = PICKER.lock()
                 && let Some(p) = slot.as_mut().filter(|p| p.id == id)
                 && let Some((zone, label)) = p.reply.take()
             {
                 panel.request = None;
+                // -1 cancels, 0 renames, positive IDs select zones. Other choices belong to this snapshot.
+                let target = if zone <= -2 { p.targets.get((-2 - zone) as usize) } else { None };
+                let pin = if let Some(row) = target {
+                    let world = api::world(lua)?;
+                    if let Some(point) = row.resolve(world) {
+                        let t = lua.create_table()?;
+                        t.set("zone", point.zone)?;
+                        t.set("label", point.label)?;
+                        if let Some([x, y, z]) = point.pos {
+                            t.set("x", x)?;
+                            t.set("y", y)?;
+                            t.set("z", z)?;
+                        }
+                        if !row.key.is_empty() && p.targets.iter().filter(|r| r.key == row.key).nth(1).is_some() {
+                            t.set("entry", row.key.clone())?;
+                        }
+                        Some(t)
+                    } else {
+                        None
+                    }
+                } else {
+                    None
+                };
                 *slot = None;
-                return Ok((Some(zone), Some(label)));
+                return Ok((Some(zone.max(-2)), Some(label), pin));
             }
-            Ok((None, None))
+            Ok((None, None, None))
         })?,
     )?;
     Ok(())
+}
+
+/// A zone file can contain monsters and event actors too. These matches never imply an exact position.
+#[unsafe(no_mangle)]
+pub extern "system" fn Java_org_vanaclient_WayfinderPicker_zoneNames(
+    mut env: jni::JNIEnv<'_>,
+    _: JClass<'_>,
+    id: i64,
+    text: JString<'_>,
+) -> jni::sys::jstring {
+    let Ok(slot) = PICKER.lock() else { return std::ptr::null_mut() };
+    let Some(p) = slot.as_ref().filter(|p| p.id == id) else { return std::ptr::null_mut() };
+    let Ok(query) = env.get_string(&text) else { return std::ptr::null_mut() };
+    let query: String = query.into();
+    let result = p
+        .directory
+        .get()
+        .map(|names| {
+            let rows: Vec<_> = names
+                .find(&query)
+                .into_iter()
+                .map(|(zone, name)| {
+                    let target = p.exact.get(&(zone, destinations::names::lookup(name)));
+                    (zone, name, target)
+                })
+                .collect();
+            serde_json::json!(rows).to_string()
+        })
+        .unwrap_or_default();
+    drop(slot);
+    env.new_string(result).map_or(std::ptr::null_mut(), |s| s.into_raw())
 }
 
 #[unsafe(no_mangle)]

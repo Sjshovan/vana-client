@@ -609,3 +609,46 @@ assert(ui.brand.text=="Directions" and ui.stop and not ui.start and count==2,
 tap("stop")
 tap("gps")
 assert(ui.brand.text=="Navigator" and not ui.route1 and not storage.character.destination and count==2)
+
+-- Journal actions carry a stable log key and preview without replacing the active destination.
+tap("close")
+handlers.gps("zone","241")
+local previous=storage.character.destination
+local focus,requested=nil,true
+nav.drawer=function(available)
+  if available and requested then requested=false return true,"m:2:0" end
+end
+nav.picker=function(ids,near,label,key) focus=key return true end
+local target={zone=me.zone,x=15,y=0,z=0,label="Hakkuru-Rinkuru"}
+nav.choice=function() return -2,"",target end
+ready_to_finish=true
+frame()
+assert(focus=="m:2:0","open the selected journal entry")
+assert(ui.brand.text=="Directions" and ui.label.text==target.label and ui.start,
+  ui.brand.text.." / "..ui.label.text.." / "..(ui.status and ui.status.text or "ready"))
+assert(storage.character.destination==previous,"preview must not replace an active route")
+nav.drawer=nil
+tap("close")
+tap("gps")
+assert(ui.stop and storage.character.destination==previous,"resume the old route on cancel")
+
+-- Missing entities and cancelled searches leave the live route alone.
+local warning
+chat.add=function(s) warning=s end
+nav.choice=function() return -2,"",nil end
+tap("zones")
+assert(warning and warning:find("no longer available") and storage.character.destination==previous)
+nav.choice=function() return -1,"" end
+tap("zones")
+assert(ui.stop and storage.character.destination==previous)
+-- Reaching a quest target offers the other steps, without advancing automatically.
+target.entry="m:2:0"
+nav.choice=function() return -2,"",target end
+tap("zones")
+tap("start")
+me.pos={x=target.x,y=target.y,z=target.z}
+frame()
+assert(ui.arrived and ui.otherSteps and storage.character.destination==target,"choose a step at arrival")
+nav.choice=function() return -1,"" end
+tap("otherSteps")
+assert(focus==target.entry and storage.character.destination==target)

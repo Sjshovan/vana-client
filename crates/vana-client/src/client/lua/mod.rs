@@ -7,6 +7,8 @@ mod actions;
 mod android_wayfinder;
 mod api;
 pub(super) mod audio;
+#[cfg(any(target_os = "android", test))]
+mod destinations;
 mod devices;
 mod docs;
 mod draw;
