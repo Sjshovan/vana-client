@@ -2,18 +2,44 @@
 
 <p align="center"><a href="https://ko-fi.com/K3K51TO6S1"><img src="https://ko-fi.com/img/githubbutton_sm.svg" alt="Support me on Ko-fi"></a></p>
 
-# vana-client
+# Vana Client for Android
 
-A native client for FINAL FANTASY XI, written in Rust, for [LandSandBoat](https://github.com/LandSandBoat/server)
-(LSB) servers. It runs without Wine and without PlayOnline: it reads the game's data files and talks to the
-server directly.
+This is **Sjshovan’s Android fork** of [lenonk’s Vana Client](https://github.com/lenonk/vana-client), a
+native FINAL FANTASY XI client written in Rust. It builds on
+[arusiasotto’s Android port](https://github.com/arusiasotto/vana-client) and focuses on playing XI on
+a phone without carrying a controller or keyboard.
+
+## What this fork adds
+
+- **[PS2-style touch controls](docs/gamepad.md#android-touch-controller)** include two analogue sticks, a D-pad,
+  face buttons and shoulder buttons. Move, resize or remap controls and adjust their opacity. Tap L2 or R2
+  to toggle a macro palette, or switch to **Hold** in the pad editor.
+- **[Speech-to-text](docs/gamepad.md#keyboard-and-dictation-on-android)** turns “party hello” into
+  `/party hello` and “emote wave” into `/wave`. Vana uses the game's commands and zone names to correct
+  some recognition errors. Review the draft before pressing Enter to send it.
+- **[Command compatibility](docs/modlog/2026-12-21-command-layout.md)** fixes `/heal`, `/yes`, `/no` and
+  `/wave` for older installations with the affected command IDs.
+- **[Wayfinder GPS](docs/wayfinder.md)** is experimental and **off by default**. It shows directions to a
+  pin or another zone while you control your character. Check your server's rules before enabling it
+  under **Settings → Mods → Wayfinder**.
+
+## Getting started on Android
+
+This fork currently provides source code. To try these changes, [build the ARM64 APK](android/README.md#building)
+and install it on a Vulkan-capable Android device. Then follow the [Android setup guide](docs/installing-android.md#2-grant-all-files-access)
+to grant storage access and select your own FINAL FANTASY XI game files.
+
+## About the original client
+
+Vana Client reads the game's data files and connects directly to [LandSandBoat](https://github.com/LandSandBoat/server)
+(LSB) servers without Wine or PlayOnline.
 
 The goal is a faithful clone of the retail client first. Its menus, sprites, fonts, motions and cameras are rebuilt
 from the game's files and from the behaviour of the original executable. Improvements come after that.
 Retail limits that only existed because of 2002 hardware, like the 30 fps cap, become settings.
 
-It runs on Linux (x86-64 and ARM), Windows and macOS (Apple Silicon and Intel); builds of each are on the
-[releases page](https://github.com/lenonk/vana-client/releases).
+For Linux (x86-64 and ARM), Windows and macOS (Apple Silicon and Intel), see the
+[original project's desktop releases](https://github.com/lenonk/vana-client/releases).
 
 If you're having trouble or just want to chat, join us on [Discord](https://discord.gg/9WNtDsdw9y).
 
