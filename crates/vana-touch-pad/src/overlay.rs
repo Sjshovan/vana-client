@@ -154,6 +154,7 @@ pub enum Phase {
 pub enum Request {
     Keyboard,
     Speak,
+    Clear,
 }
 
 #[derive(Clone, Copy, PartialEq)]
@@ -181,6 +182,7 @@ impl Slider {
 enum Action {
     Keyboard,
     Speak,
+    Clear,
     Drawer,
     Restore,
     Power,
@@ -235,6 +237,7 @@ pub struct Overlay {
     dirty: bool,
     pub save_failed: bool,
     keyboard: Option<[f32; 4]>,
+    chat: bool,
     request: Option<Request>,
 }
 
@@ -277,6 +280,7 @@ impl Overlay {
             dirty: false,
             save_failed: false,
             keyboard: None,
+            chat: false,
             request: None,
         }
     }
@@ -302,15 +306,17 @@ impl Overlay {
         self.request.take()
     }
 
-    /// Attach the mic and dismiss keys to the existing Classic or Modern software keyboard.
-    pub fn keyboard(&mut self, bounds: Option<[f32; 4]>) {
-        if bounds.is_some() != self.keyboard.is_some() {
+    /// Attach the toolbar to the Classic or Modern keyboard. Only chat has a draft we can clear.
+    pub fn keyboard(&mut self, bounds: Option<[f32; 4]>, chat: bool) {
+        let chat = chat && self.world && bounds.is_some();
+        if bounds.is_some() != self.keyboard.is_some() || self.chat != chat {
             self.release();
             self.draft = None;
             self.expanded = false;
             self.button = None;
         }
         self.keyboard = bounds;
+        self.chat = chat;
     }
 
     fn visible(&self) -> bool {
@@ -511,7 +517,7 @@ impl Overlay {
         let mut bars = Vec::new();
         if let Some(bounds) = self.keyboard {
             let [x, y, w, h] = bounds.map(|v| v / self.unit);
-            let right = (x + w).clamp(134., self.screen.x - 4.);
+            let right = (x + w).clamp(if self.chat { 188. } else { 134. }, self.screen.x - 4.);
             let cy = if y >= 44. {
                 y - 23.
             } else if y + h + 44. <= self.screen.y {
@@ -519,6 +525,13 @@ impl Overlay {
             } else {
                 23.
             };
+            if self.chat {
+                bars.push(Bar {
+                    area: Rect::from_center_size(pos2(right - 155., cy), vec2(52., 36.)),
+                    action: Clear,
+                    label: "Clear",
+                });
+            }
             bars.push(Bar {
                 area: Rect::from_center_size(pos2(right - 84., cy), vec2(78., 36.)),
                 action: Speak,
@@ -576,6 +589,11 @@ impl Overlay {
             *target = Touch::Blocked;
         }
         match action {
+            Clear => {
+                if self.world && self.chat {
+                    self.request = Some(Request::Clear);
+                }
+            }
             Keyboard | Speak => {
                 if self.world {
                     self.request = Some(if action == Keyboard { Request::Keyboard } else { Request::Speak });

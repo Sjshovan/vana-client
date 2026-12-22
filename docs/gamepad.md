@@ -36,7 +36,8 @@ tap **Save**. **Reset** puts it back between the original Select and Start posit
 Tap it in game to open Vana's existing keyboard over the
 active field, or opens chat if no field is active. This shortcut works even with Software Keyboard off.
 Tap the microphone marked **Speak**, speak once, then review or edit the draft. Only Enter sends it.
-**Close** hides the keyboard and keeps your chat draft.
+**Clear** empties the entire unsent chat line and keeps the keyboard open for another try. It leaves your
+chat log and sent history alone. **Close** hides the keyboard and keeps your draft.
 
 In chat, try the following English cues.
 

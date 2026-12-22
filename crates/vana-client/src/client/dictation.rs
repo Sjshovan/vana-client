@@ -164,6 +164,22 @@ mod android {
         let Some(k) = w.swkbd.as_mut() else {
             return;
         };
+        if request == vana_touch_pad::Request::Clear {
+            if w.typing {
+                // Drop late recognition and queued keystrokes before starting a fresh draft.
+                k.speech.pending = None;
+                k.speech.translate_next = false;
+                w.swkbd_out.clear();
+                w.ime_preedit.clear();
+                w.chat_input.clear();
+                w.chat_anchor = None;
+                w.chat_caret = None;
+                w.cmd_tab = None;
+                w.fep = None;
+                w.line_hist.reset();
+            }
+            return;
+        }
         if k.speech.pending.is_some() {
             return;
         }

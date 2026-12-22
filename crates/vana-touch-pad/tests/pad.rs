@@ -7,6 +7,26 @@ fn screen() -> Overlay {
 }
 
 #[test]
+fn one_tap_clears_only_the_chat_draft_and_keeps_the_keyboard_open() {
+    use vana_touch_pad::Request;
+    let mut pad = screen();
+    pad.keyboard(Some([200., 180., 400., 150.]), false);
+    assert!(!pad.touch(1, Down, [447., 157.])); // A search field must not offer Clear.
+    pad.keyboard(Some([200., 180., 400., 150.]), true);
+    assert!(pad.touch(1, Down, [447., 157.]));
+    pad.touch(1, Cancel, [447., 157.]);
+    assert_eq!(pad.request(), None);
+    tap(&mut pad, 447., 157.);
+    assert_eq!(pad.request(), Some(Request::Clear));
+    assert_eq!(pad.request(), None);
+    assert_eq!(pad.poll().buttons, 0);
+    tap(&mut pad, 523., 157.);
+    assert_eq!(pad.request(), Some(Request::Speak));
+    tap(&mut pad, 580., 157.);
+    assert_eq!(pad.request(), Some(Request::Keyboard));
+}
+
+#[test]
 fn floating_panel_moves_without_moving_controls_or_losing_the_draft() {
     let mut pad = screen();
     tap(&mut pad, 24., 328.);
@@ -403,13 +423,13 @@ fn keyboard_and_speech_buttons_are_separate_from_pad_and_never_type_at_login() {
     assert_eq!(pad.request(), Some(Request::Keyboard));
     assert_eq!(pad.poll().buttons, 0);
     assert_eq!(pad.request(), None);
-    pad.keyboard(Some([200., 180., 400., 150.]));
+    pad.keyboard(Some([200., 180., 400., 150.]), false);
     assert!(!pad.touch(1, Down, [351., 295.])); // The live keyboard owns this area now.
     tap(&mut pad, 523., 157.);
     assert_eq!(pad.request(), Some(Request::Speak));
     tap(&mut pad, 580., 157.);
     assert_eq!(pad.request(), Some(Request::Keyboard));
-    pad.keyboard(None);
+    pad.keyboard(None, false);
     pad.viewport([800, 400], false);
     assert!(!pad.touch(1, Down, [400., 295.]));
     assert!(!pad.lobby_ime(true, false));

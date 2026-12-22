@@ -19527,7 +19527,8 @@ impl App {
             } else {
                 None
             };
-            self.touch_pad.keyboard(bounds);
+            let chat = matches!(&self.phase, Phase::World(w) if w.typing);
+            self.touch_pad.keyboard(bounds, chat);
             if matches!(&self.phase,Phase::World(w) if lua::mobile_picker::open(w)) {
                 self.touch_pad.release();
             }
