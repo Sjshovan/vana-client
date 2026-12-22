@@ -131,7 +131,7 @@ local function instructions(view,pin,detail)
   local zones,d=view.zones,view.distance
   if detail then
     for _,turn in ipairs(view.turns) do
-      if turn.index>=view.first then
+      if turn.index>=view.first and (not view.entry or turn.remaining<=view.entry.remaining) then
         add(turn.label,math.max(0,math.ceil(d-turn.remaining))..(#list==0 and " yalms ahead" or " yalms later"))
         d=turn.remaining
       end
@@ -294,7 +294,8 @@ function M.show(me,screen,u,state,app,arrive)
       lo,hi=math.min(lo,py),math.max(hi,py)
     end
     if local_pin then include(pin) end
-    if view and view.path then for i=view.first,#view.path do include(view.path[i]) end end
+    local route=view and (view.path or view.leg)
+    if route then for i=view.first,#route do include(route[i]) end end
     local scale=math.min(a/512,(H-138)/math.max(1,hi-lo))
     if state.overview then scale=math.min(H,a)/512 end
     local mid=256
@@ -321,18 +322,18 @@ function M.show(me,screen,u,state,app,arrive)
     click("map",drop)
     box("tint",0,0,a,H,{5,28,38,68},6)
     local tx,ty
-    if view and view.path then
-      local ax,ay=project(me.pos)
+    if route then
+      local ax,ay=project(view.path and me.pos or route[view.first])
       local n=0
-      for i=view.first,#view.path do
-        local bx,by=project(view.path[i])
+      for i=view.first,#route do
+        local bx,by=project(i==view.first and view.entry or route[i])
         if bx and ax then
           local dx,dy=bx-ax,by-ay
           local cx,cy
-          if i<#view.path then cx,cy=project(view.path[i+1]) end
+          if i<#route then cx,cy=project(route[i+1]) end
           local straight=cx and (cx-bx)*dx+(cy-by)*dy>0
             and ((cx-bx)*dy-(cy-by)*dx)^2<0.01*(dx*dx+dy*dy)
-          if not straight and (dx*dx+dy*dy>4 or i==#view.path) then
+          if not straight and (dx*dx+dy*dy>4 or i==#route) then
             local tail=n==0 and "" or tostring(n).."_"
             local cyan={70,210,244,255}
             line("border"..tail,ax,ay,dx,dy,13,dark,7)

@@ -153,9 +153,9 @@ fn check_crossing(from: u16, to: u16, token: &str, origin: Option<[f32; 2]>) {
         let nav = lua.globals().get::<Table>("nav")?;
         nav.set(
             "step",
-            scope.create_function_mut(move |lua, (a, b): (Option<Table>, Option<Table>)| {
+            scope.create_function_mut(move |lua, (a, b, rejoin): (Option<Table>, Option<Table>, Option<bool>)| {
                 let start = std::time::Instant::now();
-                let result = planner.step(lua, terrain, a, b)?;
+                let result = planner.step(lua, terrain, a, b, rejoin.unwrap_or(false))?;
                 let elapsed = start.elapsed();
                 total += elapsed;
                 slowest = slowest.max(elapsed);
@@ -174,17 +174,35 @@ fn check_crossing(from: u16, to: u16, token: &str, origin: Option<[f32; 2]>) {
             "raycast",
             scope.create_function(|_, (a, b): (Table, Table)| Ok(ground.raycast(point(a)?, point(b)?)))?,
         )?;
+        nav.set(
+            "reaches",
+            scope.create_function(|_, (a, b): (Table, Table)| {
+                use vana_navigation::Terrain;
+                Ok(ground.traverse(point(a)?, point(b)?).is_some())
+            })?,
+        )?;
         let path = lua
             .load(
                 r#"
-            local walk = require("walk")
-            local goals = require("routes").exits(from,to,{line})
-            local start = { x=sx, z=sz }
-            start.y = assert(game.floor(start.x,start.z,sy), "no ground at start")
-            local step = walk.search(start,goals)
+            local Guide = require("guide")
+            game.zone_lines=function() return {line} end
+            local me={zone=from,pos={x=sx,z=sz,y=assert(game.floor(sx,sz,sy),"no ground at start")}}
+            local guide=Guide.new({zone=to})
             for i=1,70000 do
-              local done,path = step()
-              if done then return assert(path, "no path to exit") end
+              local view=guide:update(me)
+              if not guide.search then
+                local path=assert(guide.path,view.status or "no path to exit")
+                for j=1,#path do
+                  me.pos=path[j]
+                  view=guide:update(me)
+                  assert(guide.path==path and not guide.search,"replanned a checked step at "..j)
+                  if view.status~="Cross the exit" then
+                    assert(view.point and nav.reaches(me.pos,view.point),"obstructed heading at "..j)
+                    assert(view.trail and nav.reaches(me.pos,view.trail[1]),"unreachable ribbon at "..j)
+                  end
+                end
+                return path
+              end
             end
             error("search did not finish")
         "#,

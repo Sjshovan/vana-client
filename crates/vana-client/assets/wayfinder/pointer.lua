@@ -106,7 +106,12 @@ function M.show(me,pin,view,name,screen,u,mode)
     last,last_mode=view,mode
     if mode~="arrow" and draw.tri and view.trail then trail(p,view.trail) end
   end
-  if mode~="trail" and view.point and draw.tri then arrow(p,view.point) end
+  -- Keep the sampled heading between updates. Walking past a short target must
+  -- not flip the arrow backwards before the next guidance sample.
+  if mode~="trail" and view.point and draw.tri then
+    local h=view.heading
+    arrow(p,h and {x=p.x+h.x,z=p.z+h.z} or view.point)
+  end
   local at=draw.to_screen({x=p.x,y=p.y-2.65,z=p.z})
   local x,y=screen.width/2,screen.height*0.23
   if at and at.on_screen then

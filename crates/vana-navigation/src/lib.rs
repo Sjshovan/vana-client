@@ -47,6 +47,8 @@ pub struct Search {
     closed: HashSet<(i32, i32, i32)>,
     nodes: Vec<Node>,
     step: f32,
+    rejoining: bool,
+    best: Option<(f32, usize, Vec3)>,
 }
 
 pub enum Progress {
@@ -67,10 +69,32 @@ impl Search {
             open: BinaryHeap::new(),
             closed: HashSet::new(),
             nodes: Vec::new(),
+            rejoining: false,
+            best: None,
             step: if near { 2.0 } else { 3. },
         };
         search.seed();
         search
+    }
+
+    /// For a connector, the goal is the least walking distance back to the leg.
+    /// Use the unweighted lower bound and include the final sweep in the cost.
+    pub fn rejoin(start: Vec3, goals: Vec<Goal>) -> Self {
+        let mut search = Self::new(start, goals);
+        search.rejoining = true;
+        search.step = 2.;
+        search
+    }
+
+    fn finish(&self, index: usize, at: Vec3) -> Progress {
+        let mut path = vec![at];
+        let mut prev = Some(index);
+        while let Some(i) = prev {
+            path.push(self.nodes[i].p);
+            prev = self.nodes[i].parent;
+        }
+        path.reverse();
+        Progress::Finished(Some(path))
     }
 
     fn seed(&mut self) {
@@ -93,7 +117,13 @@ impl Search {
     pub fn advance(&mut self, ground: &impl Terrain, budget: Duration) -> Progress {
         let deadline = Instant::now() + budget;
         loop {
-            if self.nodes.len() >= 48_000 || self.open.len() > 96_000 || self.open.is_empty() {
+            let limit = self.nodes.len() >= 48_000 || self.open.len() > 96_000;
+            if let Some((cost, index, at)) = self.best
+                && (limit || self.open.peek().is_none_or(|edge| edge.1 >= cost))
+            {
+                return self.finish(index, at);
+            }
+            if limit || self.open.is_empty() {
                 if self.step > 2. {
                     self.step = 1.5;
                     self.seed();
@@ -119,7 +149,9 @@ impl Search {
             let index = self.nodes.len();
             self.nodes.push(node);
             for g in &self.goals {
-                if distance(p, g.centre) > self.step * 1.6 {
+                let gap = distance(p, g.centre);
+                let cost = node.cost + gap;
+                if gap > self.step * 1.6 || self.best.is_some_and(|best| cost >= best.0) {
                     continue;
                 }
                 let mut end = g.centre;
@@ -131,14 +163,10 @@ impl Search {
                 if let Some(at) = ground.traverse(p, end)
                     && (at.y - g.centre.y).abs() <= g.tolerance
                 {
-                    let mut path = vec![at];
-                    let mut prev = Some(index);
-                    while let Some(i) = prev {
-                        path.push(self.nodes[i].p);
-                        prev = self.nodes[i].parent;
+                    if !self.rejoining {
+                        return self.finish(index, at);
                     }
-                    path.reverse();
-                    return Progress::Finished(Some(path));
+                    self.best = Some((cost, index, at));
                 }
             }
             for i in -1..=1 {
@@ -155,7 +183,10 @@ impl Search {
                     }
                     let h = self.goals.iter().map(|g| distance(next, g.centre)).fold(f32::INFINITY, f32::min);
                     let cost = node.cost + len;
-                    self.open.push(Edge(Node { p: next, cost, parent: Some(index) }, cost + 1.65 * h));
+                    let estimate = cost + if self.rejoining { h } else { 1.65 * h };
+                    if self.best.is_none_or(|best| estimate < best.0) {
+                        self.open.push(Edge(Node { p: next, cost, parent: Some(index) }, estimate));
+                    }
                 }
             }
         }

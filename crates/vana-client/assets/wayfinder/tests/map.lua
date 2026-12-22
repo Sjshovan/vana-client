@@ -205,6 +205,14 @@ tap("start")
 assert(searches==1 and storage.character.destination.zone==241)
 assert(shapes.arrow1 and not shapes.trail1)
 assert(ui.route and ui["end"] and ui.stops)
+for _,kind in ipairs({"menu_open","chat_open","event"}) do
+  game.info=function() return {[kind]=true} end
+  frame()
+  assert(not next(shapes))
+  game.info=function() return {} end
+  frame()
+  assert(shapes.arrow1 and searches==1,"hiding the HUD must not calculate a new leg")
+end
 tap("route")
 assert(ui.start and ui.steps and searches==1)
 tap("close")
@@ -221,6 +229,11 @@ tap("cancel")
 assert(storage.character.destination.zone==241 and not ui.pinDot)
 tap("close")
 assert(shapes.arrow1)
+tap("gps")
+tap("map",mx,my)
+tap("directions")
+tap("close")
+assert(searches==2 and shapes.arrow1, "cancelling a new preview restores the original active leg")
 tap("gps")
 tap("stop")
 assert(not storage.character.destination and not next(shapes))
@@ -258,3 +271,12 @@ assert(ui.panel and ui.accent and ui.map and not ui.gps)
 tap("close")
 frame()
 assert(not ui.panel and not ui.gps)
+
+-- While a connection is blocked, the map still displays the checked leg without
+-- drawing an untested line from the player to its first visible point.
+local path={{x=0,y=0,z=-50},{x=40,y=0,z=-50},{x=80,y=0,z=-50}}
+local waiting={zones={117,116,241},status="Rejoining route",first=1,leg=path}
+hud.clear()
+require("panel").show(me,screen,2,{tab="map",mode="preview",pin={zone=241},view=waiting},{},false)
+assert(ui.route1 and ui.status and not ui.start,"retain route geometry while waiting")
+assert(not ui.route1_1, "the remaining route is straight and detached from the player")

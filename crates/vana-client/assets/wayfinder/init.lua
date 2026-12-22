@@ -4,7 +4,7 @@ local pointer = require("pointer")
 local walk = require("walk")
 local state, guide, view, screen_key, pending
 local elapsed, near, dismissed = 0,false,false
-local sampled
+local sampled,suspended
 local app={}
 
 local function finish_route()
@@ -61,6 +61,10 @@ end
 -- live navigation, so starting a confirmed leg doesn't launch a second search.
 function app.preview(pin,mode)
   if not guide or not same(guide.pin,pin) then
+    if guide and guide.path and same(guide.pin,storage.character.destination) then
+      suspended=guide
+      suspended.search,suspended.repair=nil,nil
+    end
     finish_route()
     guide=Guide.new(pin)
   end
@@ -179,6 +183,7 @@ commands.register("gps",function(cmd,...)
 end)
 
 local function reset()
+  suspended=nil
   finish_route()
   app.open(nil)
 end
@@ -189,7 +194,8 @@ events.on("frame",function(dt)
   local available=me and me.pos and me.zone and not (info.event or info.menu_open or info.chat_open)
   local requested=nav and nav.drawer and nav.drawer(not not available)
   if not available then
-    if screen_key or state then reset() end
+    -- Menus, chat and cutscenes hide guidance without invalidating this zone's route.
+    if screen_key or state then app.open(nil) sampled=nil end
     return
   end
   if requested then app.open("map") end
@@ -201,11 +207,19 @@ events.on("frame",function(dt)
   local pin=storage.character.destination
   local map=(state or pin and pin.map) and game.map()
   local preview=state and state.mode=="preview"
+  if suspended and not preview then
+    if same(suspended.pin,pin) then
+      finish_route()
+      guide=suspended
+    end
+    suspended=nil
+  end
   if guide and not same(guide.pin,preview and state.pin or pin) then finish_route() end
   if preview then
     local pos=me.pos
     local last=state.from
-    if not last or guide.search or (guide.retry and os.clock()>=guide.retry)
+    local retry=guide.retry or guide.retry_join
+    if not last or guide.search or (retry and os.clock()>=retry)
         or walk.distance(pos,last)>1.5 or math.abs(pos.y-last.y)>1 then
       local old=state.view
       view=guide:update(me)
@@ -238,7 +252,7 @@ events.on("frame",function(dt)
   guide=guide or Guide.new(pin)
   elapsed=elapsed+dt
   local moved=not sampled or walk.distance(me.pos,sampled)>0.08 or math.abs(me.pos.y-sampled.y)>0.1
-  if not view or guide.search or (elapsed>=0.12 and (moved or guide.retry)) or guide.zone~=me.zone then
+  if not view or not sampled or guide.search or (elapsed>=0.12 and (moved or guide.retry or guide.retry_join)) or guide.zone~=me.zone then
     sampled={x=me.pos.x,y=me.pos.y,z=me.pos.z}
     view=guide:update(me)
     elapsed=0

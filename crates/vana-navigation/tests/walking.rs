@@ -8,6 +8,26 @@ struct Room {
 }
 
 #[test]
+fn rejoining_pays_for_the_last_edge_and_uses_the_nearer_opening() {
+    let room = Room { opening: true };
+    let goal = |x, z| Goal { centre: Vec3::new(x, 0., z), tolerance: 0.25 };
+    for (start, goals, expected) in [
+        (Vec3::ZERO, vec![goal(3., 0.), goal(1., 0.)], Vec3::X),
+        // The closest point as the crow flies is across the wall. Joining at
+        // its northern end is cheaper than going around it and doubling back.
+        (Vec3::new(4., 0., 0.), vec![goal(6., 0.), goal(6., 4.), goal(6., -5.)], Vec3::new(6., 0., 4.)),
+    ] {
+        let mut search = Search::rejoin(start, goals);
+        assert!(matches!(search.advance(&room, Duration::ZERO), Progress::Searching));
+        let Progress::Finished(Some(path)) = search.advance(&room, Duration::from_secs(1)) else {
+            panic!("missing rejoin")
+        };
+        assert_eq!(path.last(), Some(&expected));
+        assert!(path.windows(2).all(|step| room.traverse(step[0], step[1]).is_some()));
+    }
+}
+
+#[test]
 fn an_open_staircase_becomes_one_heading_without_skipping_collision() {
     let room = Room { opening: true };
     let steps = [

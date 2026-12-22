@@ -68,10 +68,10 @@ local function path(node)
 end
 
 -- Start on the actual player position, with separate cells for vertically stacked floors.
-function M.search(start, goals)
+function M.search(start, goals, rejoin)
   if nav and nav.step then
     return function()
-      local done, path = nav.step(start,goals)
+      local done, path = nav.step(start,goals,rejoin)
       start, goals = nil, nil
       return done, path
     end
@@ -79,13 +79,14 @@ function M.search(start, goals)
   local deadline
   local function search()
     local best, heap, count = {}, {}, 0
+    local finish,cost=nil,math.huge
     local function visit(i, j, y, g, prev)
       local key = i .. ":" .. j .. ":" .. math.floor(y/2 + 0.5)
       if best[key] and best[key] <= g then return end
       local n = { i=i, j=j, x=start.x+i*STEP, y=y, z=start.z+j*STEP, prev=prev, key=key, g=g }
       local h = math.huge
       for _, b in ipairs(goals) do h = math.min(h, M.distance(n, b)) end
-      n.f = g + 1.18*h
+      n.f = g + (rejoin and 1 or 1.18)*h
       best[key] = g
       count = count + 1
       push(heap, n)
@@ -93,12 +94,15 @@ function M.search(start, goals)
     visit(0, 0, start.y, 0)
     while #heap > 0 and count < LIMIT do
       local a = pop(heap)
+      if a.f>=cost then break end
       if best[a.key] == a.g then
         for _, b in ipairs(goals) do
-          if M.distance(a, b) <= STEP*1.5 then
+          local gap=M.distance(a,b)
+          if gap<=STEP*1.5 and a.g+gap<cost then
             local y = trace(a, b.x, b.z)
             if y and (not b.y or math.abs(y - b.y) <= (b.tolerance or 1.25)) then
-              return path({ x=b.x, z=b.z, y=y, prev=a })
+              finish,cost={ x=b.x, z=b.z, y=y, prev=a },a.g+gap
+              if not rejoin then return path(finish) end
             end
           end
         end
@@ -110,6 +114,7 @@ function M.search(start, goals)
         end
       end
     end
+    if finish then return path(finish) end
   end
   local thread = coroutine.create(search)
   return function()

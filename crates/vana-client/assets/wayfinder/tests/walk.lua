@@ -37,3 +37,9 @@ game.floor = function(x, z)
   if x >= -4 and x <= 16 and math.abs(z) < 9 and math.abs(x - 5) > 0.9 then return 0 end
 end
 assert(not solve(goal), "missing ground between nodes")
+
+-- Completion cost matters even if two candidates lie within the goal radius.
+game.floor=function() return 0 end
+local connect=walk.search(start,{{x=3,y=0,z=0},{x=1,y=0,z=0}},true)
+local done,shortest=connect()
+assert(done and shortest[#shortest].x==1,"choose the shortest checked return, independent of goal order")

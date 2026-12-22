@@ -24,7 +24,7 @@ the Lua files alone cannot add these features to an older client.
 
 ## Directions
 
-- Tap the folded map or enter `//gps`. Tap an owned map to drop a pin. Drag the pin or use **Move**
+- Tap **Open** under **Navigator** or enter `//gps`. Tap an owned map to drop a pin. Drag the pin or use **Move**
   and tap a different spot. **Rename** opens Android text input. **Clear** discards a proposed destination. **Cancel** leaves move or removal mode.
 - **Find a zone** opens the region and nearby exit picker. Enter a name or zone number or speak it.
   Android speech recognition may use a network provider. Vana matches places locally.
@@ -55,9 +55,19 @@ route with the client's walking simulation, including both sides of any detour i
 searches again with the full walking check at each step. It uses that full check from the start for short trips.
 The worker straightens grid steps only after sweeping each shortcut against the terrain. It keeps samples
 along the line for reconnecting, and retains the checked bends around obstacles.
-Changing the destination or zoning cancels the old search.
-Minor deviations change only the connection to the existing leg. If necessary Navigator searches for
-a short route to rejoin it. A failed repair or large departure triggers a full search. The Lua fallback uses floor samples and raycasts.
+The active route stays in memory for the current zone. Opening chat, using menus or dismissing a
+different route preview leaves it intact. Zoning or starting a new destination replaces it. Restarting
+the app or reloading the mod rebuilds the leg from the saved destination.
+
+Navigator measures progress along the segments between samples. A small sidestep changes just the
+connection from your feet to the route. The arrow follows that same line and looks ahead to the next
+bend. The world draws a short stretch of the trail at a time even when the map shows the whole leg.
+
+When a direct connection is blocked or more than six yalms away, the worker uses unweighted A*
+to compare up to 64 nearby points on the remaining route, including the final step onto it. The
+return can bend around terrain. If you stray again, the search still targets the original route.
+On failure the route stays in memory and Navigator retries the connection without pointing through
+the obstacle. The Lua fallback uses floor samples and raycasts.
 Searches have limits and can miss narrow passages, moving obstacles, steep surfaces and connections between
 floors. Navigator stops showing the arrow when it cannot find a path. Walk to a different spot
 to retry. A map tap uses the available floor near the player's height. Save a named pin while standing at
@@ -79,4 +89,4 @@ With a configured English installation, run
 `cargo test -p vana-client --release --lib -- --ignored wayfinder --test-threads=1 --nocapture`
 for region matching and offline crossings. These include two separate legs from Tahrongi Canyon
 through East Sarutabaruta to Windurst Woods. The test replays the steps against walking collision
-and checks that the route reaches the exit trigger. It does not connect to a server.
+and checks the arrow, the first trail segment and the exit trigger without connecting to a server.

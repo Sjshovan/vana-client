@@ -35,12 +35,12 @@ impl Terrain for Preview<'_> {
     }
 }
 
-fn plan(ground: &Ground, start: Vec3, goals: Vec<Goal>, stop: &AtomicBool) -> Option<Vec<Vec3>> {
+fn plan(ground: &Ground, start: Vec3, goals: Vec<Goal>, rejoin: bool, stop: &AtomicBool) -> Option<Vec<Vec3>> {
     let cancelled = || stop.load(Ordering::Relaxed);
     let slice = Duration::from_millis(2);
     // Long legs can expand thousands of cells. Spend the full movement simulation on the
     // winning route first. Keep exact search for short legs and difficult terrain.
-    if goals.iter().all(|g| start.distance(g.centre) >= 80.) {
+    if !rejoin && goals.iter().all(|g| start.distance(g.centre) >= 80.) {
         let mut trial = Search::new(start, goals.clone());
         let preview = Preview(ground);
         while !cancelled() {
@@ -54,7 +54,7 @@ fn plan(ground: &Ground, start: Vec3, goals: Vec<Goal>, stop: &AtomicBool) -> Op
             }
         }
     }
-    let mut search = Search::new(start, goals);
+    let mut search = if rejoin { Search::rejoin(start, goals) } else { Search::new(start, goals) };
     while !cancelled() {
         if let Progress::Finished(path) = search.advance(ground, slice) {
             return vana_navigation::smooth(ground, &path?, cancelled);
@@ -83,14 +83,14 @@ impl Drop for Pending {
 }
 
 impl Pending {
-    fn start(ground: Ground, start: Vec3, goals: Vec<Goal>) -> mlua::Result<Self> {
+    fn start(ground: Ground, start: Vec3, goals: Vec<Goal>, rejoin: bool) -> mlua::Result<Self> {
         let (send, result) = mpsc::sync_channel(1);
         let cancel = Arc::new(AtomicBool::new(false));
         let stop = cancel.clone();
         std::thread::Builder::new()
             .name("wayfinder".into())
             .spawn(move || {
-                let _ = send.send(plan(&ground, start, goals, &stop));
+                let _ = send.send(plan(&ground, start, goals, rejoin, &stop));
             })
             .map_err(mlua::Error::external)?;
         Ok(Self { cancel, result })
@@ -104,6 +104,7 @@ impl Planner {
         ground: &Ground,
         start: Option<Table>,
         goals: Option<Table>,
+        rejoin: bool,
     ) -> mlua::Result<(bool, Option<Table>)> {
         if let Some(start) = start {
             self.0 = None;
@@ -120,7 +121,7 @@ impl Planner {
             if targets.is_empty() {
                 return Ok((true, None));
             }
-            self.0 = Some(Pending::start(ground.clone(), point(&start)?, targets)?);
+            self.0 = Some(Pending::start(ground.clone(), point(&start)?, targets, rejoin)?);
         }
         let Some(search) = self.0.as_mut() else { return Ok((true, None)) };
         match search.result.try_recv() {
@@ -162,9 +163,9 @@ pub(super) fn install(lua: &Lua) -> mlua::Result<()> {
     )?;
     nav.set(
         "step",
-        lua.create_function_mut(move |lua, (start, goals): (Option<Table>, Option<Table>)| {
+        lua.create_function_mut(move |lua, (start, goals, rejoin): (Option<Table>, Option<Table>, Option<bool>)| {
             let Some(g) = api::world(lua)?.ground.as_ref() else { return Ok((true, None)) };
-            planner.borrow_mut().step(lua, g, start, goals)
+            planner.borrow_mut().step(lua, g, start, goals, rejoin.unwrap_or(false))
         })?,
     )?;
     nav.set(
