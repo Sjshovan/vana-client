@@ -4,7 +4,7 @@ This experimental build installs beside the original Android app. The two apps h
 
 ## Choose a server
 
-In the Android source preview, grant **All files access**, then tap **Choose server / Custom server** in Step 2. If you already play, tap **Server** or **Host** at login. Use touch or the D-pad, Cross to select and Circle to go back. Your usual control layout returns when the picker closes.
+In the Android source preview, grant **All files access** and return to Vana. On a clean install, **Choose a server** opens automatically before login. Tap **More** for manual setup. Existing players can tap **Server** or **Host** at login. Swipe to scroll and tap to select, or use the D-pad, Cross to select and Circle to go back. Your usual control layout returns when the picker closes.
 
 1. Choose a preset or **Custom server**. Presets fill in the host. A custom profile takes a name and a hostname or IPv4 address. Use **Advanced ports** if the operator gave you different login, data or view ports.
 2. Choose an installation method below. To import, open **Choose existing folder** and select the folder containing `FINAL FANTASY XI` or the game folder itself. For example, a Horizon copy from the Termux installer usually lives in `Game/HorizonXI-Vana/SquareEnix`.
@@ -43,6 +43,12 @@ Use **Custom server** for addresses outside the preset list. These examples expl
 ## Optional catalogues
 
 Under **Catalogue** at login, a server can recommend a GitHub repository for optional Lua mods and DAT packs. The [catalogue template](https://github.com/arusiasotto/vana-server-catalogue-template) reads `catalogue/mods.json` and `catalogue/dats.json` from `master`. For example, its [VanaDreams pack](https://github.com/arusiasotto/vana-server-catalogue-template/blob/master/catalogue/dats.json) is intended only for that server. Installed packs share disk space. Switching profiles restores the enabled DAT choices and leaves Lua settings alone. No catalogue is required for sign-in or a base installation.
+
+### Publishing a replacement DAT pack
+
+For a server with a known compatible base, use a server-specific pack ID and publish a complete set of the authorized replacements over that base. When updating a pack, Vana replaces the prior pack directory. Keep all changes still needed in the new version and drop any that should revert to the base. Increment the version and update each archive’s size and SHA-256 digest.
+
+A scheduled workflow can compare public server manifests against a pinned base and flag changes for review. Only publish files the operator permits you to distribute. Check that each replacement is a ROM path known to the base tables. Changes to file tables, the command DLL, music or the login protocol need a different installation or client update. The current catalogue does not validate the target base build or automatically provision a server during setup.
 
 ## Managed downloads
 

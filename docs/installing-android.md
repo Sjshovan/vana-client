@@ -16,37 +16,24 @@ Download `vana-client-android-aarch64.apk` from the GitHub Releases page on your
 
 ## 2. Grant All files access
 
-On first launch, `vana-client` opens the **FINAL FANTASY XI game files** setup screen.
+In the Android source preview, a clean installation opens **Set up Vana**. Tap **Open Android settings**, allow **All files access** for Vana and return to the app. This lets Vana save and read game files in shared storage. If access is already granted, setup proceeds directly to the server list.
 
-In **Step 1 (All files access)**, tap **Open settings** and allow **All files access** for `vana-client`. The game files and installer volumes are read as plain paths on shared storage, so **Start** stays disabled until this permission is **Active**.
-
-![First-run screen with All files access Not active](screenshots/android/02-all-files-not-active.jpg)
-
-Once granted, return to `vana-client` and confirm **Step 1** shows **Active**:
-
-![First-run screen with All files access Active](screenshots/android/03-all-files-active.jpg)
+Earlier builds show **FINAL FANTASY XI game files**. Use **Open settings** in Step 1 and then **Choose a server** in Step 2 if available. A recovery screen means Vana found files or a partial installation. Check the existing files before starting another download.
 
 ## 3. Set up the game files
 
-In **Step 2**, choose how to provide the FINAL FANTASY XI game files:
+Choose a server **before login**. Swipe the list to scroll, or use the D-pad, Cross and Circle. The [server guide](android-server-installs.md) explains each source and update method.
 
-- **Download and install**: downloads Square Enix's official installer and unpacks it into the **Install to** folder (`/sdcard/Game/FFXI` by default, or tap **Browse install folder** to pick another location).
-- **Existing install**: if you already copied a `FINAL FANTASY XI` folder onto your device (for example from a PC install), tap **Existing install**, browse to the folder that **contains** `FINAL FANTASY XI` (such as `/storage/emulated/0/Game` or `/sdcard/SquareEnix`), and tap **Use this folder**.
+- **HorizonXI** downloads the complete game directly on the phone. Select **Install HorizonXI**, review the download and tap **Download and install**. Allow about 30 GB free. This uses BitTorrent and peers can see your IP.
+- **Retail** offers **Download Square Enix files**. **Custom server** offers that same base installer or a compatible server-provided HTTPS profile. Confirm the required client build with the operator.
+- **Import only** means this preview requires prepared files. The server’s desktop launcher may also be required for login. Check before downloading.
+- **Choose existing folder** scans an installation already on the phone. Choose **Use these files** after checking the results.
 
-![Choosing an existing game folder](screenshots/android/04-choose-existing-folder.jpg)
-
-Once the folder is set, tap **Start**:
-
-![Folder set and ready to tap Start](screenshots/android/05-folder-set-start.jpg)
-
-> [!NOTE]
-> You can change the game folder later from **Config > Game data** on the title screen. App configuration, mods, logs, and caches stay in app storage.
+Use **More** for manual setup. The old setup screen still lets you browse installation folders. Once you have selected or installed the game files, Vana loads the title screen. For existing installations you can also use **Config → Game data** to change the default.
 
 ## 4. Log in to a server
 
-When the title screen loads, set **Server Type** to **Private** (or **PlayOnline** for retail), enter your server address, account name, and password, and optionally tick **Remember password**.
-
-![Title and login screen](screenshots/android/06-title-login.jpg)
+Use the selected server’s account and password on Vana’s sign-in form. To switch later, tap **Server** or **Host**. For retail choose **Retail** and use the PlayOnline form.
 
 - Tap **Update** on the title screen if your game files need retail patches or if a newer `vana-client` APK release is available.
 - If a private server uses a self-signed TLS certificate and its key changes later, see [Server certificates](certificates.md).
