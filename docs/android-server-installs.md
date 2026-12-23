@@ -4,12 +4,12 @@ This experimental build installs beside the original Android app. The two apps h
 
 ## Choose a server
 
-In the Android source preview, grant **All files access** and return to Vana. On a clean install, **Choose a server** opens automatically before login. Tap **More** for manual setup. Existing players can tap **Server** or **Host** at login. Swipe to scroll and tap to select, or use the D-pad, Cross to select and Circle to go back. Your usual control layout returns when the picker closes.
+The Android source preview opens on a dashboard. Tap **Choose server** on a fresh install or **Servers** to switch. Grant **All files access** when prompted and return to Vana. Use **Settings** for the opening movie, sound, interface, LoTekkie’s Tools and advanced setup. Swipe to scroll and tap to select, or use **Show controller**, the D-pad, Cross to select and Circle to go back.
 
-1. Choose a preset or **Custom server**. Presets fill in the host. A custom profile takes a name and a hostname or IPv4 address. Use **Advanced ports** if the operator gave you different login, data or view ports.
+1. Choose a preset, **Add from URL** for a [server profile](#custom-zip-profile-format), or **Custom server** to enter a name and hostname or IPv4 address. Use **Advanced ports** if the operator gave you different login, data or view ports.
 2. Choose an installation method below. To import, open **Choose existing folder** and select the folder containing `FINAL FANTASY XI` or the game folder itself. For example, a Horizon copy from the Termux installer usually lives in `Game/HorizonXI-Vana/SquareEnix`.
-3. Review the file check and select **Use these files**. For a saved profile, **Use this server** returns straight to Vana’s sign-in form. Choose **Check game files** to repeat the scan. Back out before selecting a folder to keep your current login.
-4. Sign in with an account for that server. Vana still handles passwords, one-time codes and PlayOnline. The first installation becomes the default. Picking another private profile leaves the default folder intact. Retail uses the default, so selecting different Retail files updates that path.
+3. Review the plan before downloading, or the file check before accepting an imported folder. For a saved profile choose **Use this server**. On the dashboard, **Verify** scans the selected files and **Game files** opens the installation and update options.
+4. Tap **Play now** to start the game, including the opening movie if enabled and available. Sign in with an account for the selected server. You can still change servers at login. The first installation becomes the default. Picking another private profile leaves the default folder intact. Retail uses the default, so selecting different Retail files updates that path.
 
 Only use files you have permission to use. Confirm that the server allows this client before signing in. A listing in the [private server directory](https://github.com/XiPrivateServers/Servers/blob/main/SERVERS.md) does not establish support.
 
@@ -18,8 +18,8 @@ Only use files you have permission to use. Confirm that the server allows this c
 | Choice | How to get the files | How to update |
 | --- | --- | --- |
 | HorizonXI | **Install HorizonXI** downloads a complete copy. You can start here on a new device. | **Check for updates** on a managed copy uses the [install feed](https://api.horizonxi.com/api/v1/launcher/install-game) and the update feed for the installed build. |
-| [CatsEyeXI](https://catseyexi.com/download) | Experimental. Follow the server guide, prepare a copy on PC and import the folder. The [custom DAT repository](https://github.com/CarverXI/catseyexi_dats) alone is incomplete. | Use the server’s updater and refresh your separate copy. Native sign-in and automatic updates are unverified. |
-| [Eden](https://edenxi.com/install) | Experimental. Import a copy prepared with Eden’s installer. Eden publishes a [custom loader](https://github.com/EdenServer/xiloader). | Use Eden’s updater on PC and refresh the copy. Importing files does not establish login compatibility. |
+| [CatsEyeXI](https://catseyexi.com/download) | Experimental. **Install CatsEyeXI** copies matching files from a compatible base and downloads changes from the public game and overlay lists. Vana can install a base first. Allow about 35 GB for a new setup. | **Check for updates** repeats the comparison. At most four transfers run at once. More than 4,096 missing files stops the download. The launcher's short file tags identify changes but cannot authenticate files. Sign-in is unverified. |
+| [Eden](https://edenxi.com/install) | Import only. The official build 535 archive failed the command check for `/heal`, `/yes`, `/no` and `/wave`. The launcher warns before installation. | Use a separate updated copy and review the command check. Eden uses a [custom loader](https://github.com/EdenServer/xiloader). No compatible login has been verified. |
 | Retail | Choose an existing Square Enix folder or **Download Square Enix files**. | Use Vana’s usual game and Viewer update flow. Retail sign-in was not tested for this preview. |
 | Custom or LAN | Import compatible files, download a separate Square Enix base, or use **Install from server URL** with the JSON format below. | Managed ZIP installs use their saved feed. The base downloader patches at setup. Check with the operator before updating a separate base or imported folder. |
 
@@ -59,6 +59,22 @@ Review the destination, version and size before downloading. The older folder co
 The server install is separate from the Square Enix downloader, APK updates and optional mod catalogues. A managed folder is excluded from the retail game updater. A pending write blocks using that folder until a retry succeeds. File replacement is per file. There is no complete snapshot rollback. Stock DAT and music files underneath Pivot replacements are retained in the destination so that an update can restore the stock layer before applying new overlays.
 
 ## Custom ZIP profile format
+
+Choose **Servers → Add from URL** and enter the public HTTPS link to the JSON file. Check the host, folder and download size before accepting. This uses the standard ports 54231, 54230 and 54001. For other ports, choose **Custom server → Advanced ports**, then **Install from server URL**. To get newer builds, open **Game files → Check for updates**.
+
+### For a server operator
+
+If you can distribute a complete game ZIP and ordered ZIP patches, generate the profile locally with Python 3.11 or newer. Each ZIP starts with `SquareEnix/FINAL FANTASY XI/`. Keep account data, plugins and executables out of it. Use a new filename for each patch.
+
+```sh
+python scripts/server_profile.py --name "Island" --host play.example.org --url https://files.example.org/game/ base.zip patch-2.zip > server.json
+```
+
+The script checks the layout, counts bytes and calculates SHA-256. It creates no archives and uploads nothing. Host the ZIPs at the given URL and publish the JSON as UTF-8 at a stable public HTTPS address. Share only the JSON link with players. For an update, repeat the command with the same ordered files and the new patch at the end. Keep earlier builds immutable. Vana skips completed builds and rejects gaps and downgrades.
+
+If the server already publishes a different manifest, a server-side converter can generate this JSON when the ZIPs change. A Windows installer alone is insufficient. Ask the operator for an authorized archive source or import a compatible installation. A server that uses standard files can use **Custom server → Download Square Enix files**. Use a [catalogue](https://github.com/arusiasotto/vana-server-catalogue-template) for optional DAT replacements over a known compatible base. New archive protocols or login requirements may require client changes.
+
+### Example profile
 
 The login hostname alone does not identify an installer. Use an existing legal installation or supply the HTTPS URL of a compatible profile from a trusted source. You can put just the URL in **Download/vana-server.txt** and tap **Read URL**. The URL is retained in the installation marker in shared storage. Use a public URL without credentials. Never put passwords, tokens or account details in a profile.
 
