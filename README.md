@@ -24,8 +24,8 @@ play on a phone without a controller or keyboard.
 ## What this fork adds
 
 - **[Android launcher and server profiles](docs/android-server-installs.md)** are in the source preview.
-  Choose a server, check or update its files, adjust settings, then tap **Play now**. You can also use
-  the D-pad. **Add from URL** accepts a server owner's download profile. CatsEyeXI and Eden installs
+  Use touch to choose a server, check or update its files, adjust settings, then tap **Play now**.
+  **Custom server → Add from URL** accepts a server owner's download profile. CatsEyeXI and Eden installs
   are experimental and sign-in is unverified.
 - **[LoTekkie’s Tools](docs/gamepad.md#android-touch-controller)** puts Gamepad, Navigator and Mini Map
   in one drawer. Tap the grid tab to open it or drag it to any edge. The gear next to **About** lets

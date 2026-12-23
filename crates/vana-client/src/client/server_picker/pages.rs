@@ -18,16 +18,14 @@ fn shade(p: &egui::Painter, r: Rect, from: C, to: C, horizontal: bool) {
     p.add(egui::Shape::mesh(mesh));
 }
 
-fn button(ui: &mut Ui, rect: Rect, text: &str, back: bool, u: f32) -> bool {
-    let response = ui.interact(rect, ui.scope_id().with(back), egui::Sense::click());
+fn back_button(ui: &mut Ui, rect: Rect, text: &str, u: f32) -> bool {
+    let response = ui.interact(rect, ui.scope_id().with("back"), egui::Sense::click());
     let p = ui.painter();
     let edge = if response.is_pointer_button_down_on() { GOLD } else { C::from_rgb(92, 132, 161) };
     p.rect(rect, 10. * u, C::from_rgba_unmultiplied(9, 24, 40, 220), Stroke::new(1. * u, edge), StrokeKind::Inside);
-    if back {
-        let at = rect.left_center() + vec2(18., 0.) * u;
-        p.line(vec![at + vec2(3., -5.) * u, at - vec2(2., 0.) * u, at + vec2(3., 5.) * u], Stroke::new(1.9 * u, SKY));
-    }
-    let at = rect.center() + vec2(if back { 7. * u } else { 0. }, 0.);
+    let at = rect.left_center() + vec2(18., 0.) * u;
+    p.line(vec![at + vec2(3., -5.) * u, at - vec2(2., 0.) * u, at + vec2(3., 5.) * u], Stroke::new(1.9 * u, SKY));
+    let at = rect.center() + vec2(7. * u, 0.);
     p.text(at, Align2::CENTER_CENTER, text, FontId::proportional(14.5 * u), C::WHITE);
     response.clicked()
 }
@@ -77,10 +75,9 @@ impl Picker {
         let w = full.width() / u;
         let h = full.height() / u;
         let page = self.page;
-        let pad = self.pad_visible();
-        let split = if pad { w } else { (w * 0.37).min(390.) };
-        let left = if pad { 155. } else { split + 18. };
-        let right = if pad { w - 155. } else { w - 24. };
+        let split = (w * 0.37).min(390.);
+        let left = split + 18.;
+        let right = w - 24.;
         let mut result = Action::Stay;
         egui::Area::new(egui::Id::unique("Vana launcher pages"))
             .order(egui::Order::Foreground)
@@ -93,18 +90,13 @@ impl Picker {
                 let p = ui.painter().clone();
                 p.rect_filled(full, 0., NAVY);
                 let (illustration, section, description) = self.section();
-                let scene = Rect::from_min_max(full.min, point(split, if pad { h * 0.62 } else { h }));
+                let scene = Rect::from_min_max(full.min, point(split, h));
                 if let Some(art) = &self.art {
                     p.image(art.id(), scene, dashboard::landscape_uv(illustration, scene), C::WHITE);
                 }
-                if pad {
-                    p.rect_filled(scene, 0., C::from_black_alpha(125));
-                    shade(&p, scene, C::TRANSPARENT, NAVY, false);
-                } else {
-                    shade(&p, Rect::from_min_max(point(split * 0.68, 0.), scene.max), C::TRANSPARENT, NAVY, true);
-                    shade(&p, Rect::from_min_max(point(0., h * 0.17), scene.max), C::TRANSPARENT, NAVY, false);
-                    shade(&p, Rect::from_min_max(point(0., h * 0.53), scene.max), C::TRANSPARENT, NAVY, false);
-                }
+                shade(&p, Rect::from_min_max(point(split * 0.68, 0.), scene.max), C::TRANSPARENT, NAVY, true);
+                shade(&p, Rect::from_min_max(point(0., h * 0.17), scene.max), C::TRANSPARENT, NAVY, false);
+                shade(&p, Rect::from_min_max(point(0., h * 0.53), scene.max), C::TRANSPARENT, NAVY, false);
                 let back_label = if self.setup && self.history.is_empty() {
                     "More"
                 } else if self.history.is_empty() {
@@ -113,35 +105,18 @@ impl Picker {
                     "Back"
                 };
                 if page != Page::Busy
-                    && button(ui, Rect::from_min_size(point(20., 13.), vec2(88., 39.) * u), back_label, true, u)
+                    && back_button(ui, Rect::from_min_size(point(20., 13.), vec2(88., 39.) * u), back_label, u)
                 {
                     result = self.back();
                     return;
                 }
-                let toggle = button(
-                    ui,
-                    Rect::from_min_size(point(w - 161., 13.), vec2(137., 39.) * u),
-                    if pad { "Hide controller" } else { "Show controller" },
-                    false,
-                    u,
-                );
-
-                if pad {
-                    heading(&p, point(w * 0.5, 32.), Align2::CENTER_CENTER, self.title(), (w - 340.) * u, 24., u);
-                } else {
-                    let max = (split - 42.) * u;
-                    let y = h - 125.;
-                    p.rect_filled(Rect::from_min_size(point(24., y - 13.), vec2(36., 3.) * u), 2. * u, GOLD);
-                    heading(&p, point(23., y + 19.), Align2::LEFT_CENTER, self.title(), max, 32., u);
-                    let detail = p.layout(description.to_string(), FontId::proportional(15. * u), MUTE, max);
-                    p.galley(point(24., y + 48.), detail, MUTE);
-                    p.text(point(left, 32.), Align2::LEFT_CENTER, section, FontId::proportional(18. * u), SKY);
-                }
-                if toggle {
-                    self.toggle_pad();
-                    ctx.request_repaint();
-                    return;
-                }
+                let max = (split - 42.) * u;
+                let y = h - 125.;
+                p.rect_filled(Rect::from_min_size(point(24., y - 13.), vec2(36., 3.) * u), 2. * u, GOLD);
+                heading(&p, point(23., y + 19.), Align2::LEFT_CENTER, self.title(), max, 32., u);
+                let detail = p.layout(description.to_string(), FontId::proportional(15. * u), MUTE, max);
+                p.galley(point(24., y + 48.), detail, MUTE);
+                p.text(point(left, 32.), Align2::LEFT_CENTER, section, FontId::proportional(18. * u), SKY);
                 let line = Stroke::new(0.8 * u, C::from_rgb(39, 63, 85));
                 p.line_segment([point(left, 62.), point(right, 62.)], line);
                 let bottom = if self.note.is_empty() { h - 14. } else { h - 78. };

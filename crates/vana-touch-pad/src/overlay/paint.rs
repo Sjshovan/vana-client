@@ -13,7 +13,7 @@ const FACES: [C; 4] =
 
 use egui::{FontFamily, Mesh, Painter, TextureHandle};
 
-/// The same panel for the tools drawer and Android's server picker.
+/// Shared panel for the in-game tools.
 pub fn tools_panel(p: &Painter, bounds: Rect, u: f32, color: impl Fn(&str) -> C) {
     let accent = color("accent");
     glow(p, bounds.translate(vec2(0., 7. * u)).expand(3. * u), 11. * u, 20. * u, C::from_black_alpha(135));

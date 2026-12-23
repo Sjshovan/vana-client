@@ -16583,7 +16583,6 @@ impl App {
             self.ui_drawn = true;
             self.lobby_ime.set(None);
             let launcher = picker.in_launcher();
-            let pad_visible = picker.pad_visible();
             match picker.show(ctx, &self.cfg) {
                 server_picker::Action::Stay => {}
                 server_picker::Action::Close if launcher => self.exit_requested = true,
@@ -16634,11 +16633,7 @@ impl App {
                         self.android_reload_profile();
                     }
                     if launcher || first {
-                        let mut dashboard = server_picker::Picker::dashboard(&self.cfg);
-                        if pad_visible {
-                            dashboard.toggle_pad();
-                        }
-                        self.server_picker = Some(dashboard);
+                        self.server_picker = Some(server_picker::Picker::dashboard(&self.cfg));
                     }
                     self.window_dirty = true;
                     self.scene_loads();
@@ -23033,15 +23028,12 @@ impl ApplicationHandler for App {
         }
         #[cfg(target_os = "android")]
         match &event {
-            WindowEvent::Focused(false) | WindowEvent::Resized(_) => {
-                self.touch_pad.release();
-                if let Some(picker) = &mut self.server_picker {
-                    picker.release_pad();
-                }
-            }
+            WindowEvent::Focused(false) | WindowEvent::Resized(_) => self.touch_pad.release(),
             WindowEvent::Touch(t)
-                if self.opening.is_none()
-                    && (self.server_picker.is_some() || self.cfg.lotekkie_tools && self.first_run.is_none()) =>
+                if self.cfg.lotekkie_tools
+                    && self.server_picker.is_none()
+                    && self.first_run.is_none()
+                    && self.opening.is_none() =>
             {
                 use vana_touch_pad::Phase as Finger;
                 let phase = match t.phase {
@@ -23050,11 +23042,7 @@ impl ApplicationHandler for App {
                     TouchPhase::Ended => Finger::Up,
                     TouchPhase::Cancelled => Finger::Cancel,
                 };
-                if let Some(picker) = &mut self.server_picker {
-                    if picker.pad_touch(t.id, phase, [t.location.x as f32, t.location.y as f32]) {
-                        return;
-                    }
-                } else if !matches!(&self.phase,Phase::World(w) if lua::mobile_picker::open(w))
+                if !matches!(&self.phase,Phase::World(w) if lua::mobile_picker::open(w))
                     && self.touch_pad.touch(t.id, phase, [t.location.x as f32, t.location.y as f32])
                 {
                     if let Some(request) = self.touch_pad.request()

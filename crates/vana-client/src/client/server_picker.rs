@@ -1,6 +1,5 @@
-//! A shared touch and controller picker on the Android setup and sign-in screens.
+//! Touch pages for Android setup and server selection.
 mod dashboard;
-mod pad;
 mod pages;
 use super::{distribution, firstrun, folder_pick, horizon, modern};
 use crate::config::{self, Config, ServerProfile};
@@ -39,17 +38,14 @@ fn preset(name: &str, host: &str) -> ServerProfile {
 fn guide(host: &str) -> Option<(&'static str, &'static str)> {
     match host {
         "connect.catseyexi.com" => Some((
-            "Install here or use an existing folder. Create a character on the server website. Login is untested.",
+            "Create your character on the CatsEyeXI website before signing in.",
             "https://catseyexi.com/download",
         )),
         "play.edenxi.com" => Some((
-            "Eden 535 uses incompatible command IDs. Import a separately updated copy and check the files before playing. Sign-in is untested.",
+            "Update your game with the Eden launcher, then choose its game folder.",
             "https://edenxi.com/install",
         )),
-        HORIZON => Some((
-            "Includes the full game and server updates. No separate base installation required.",
-            "https://horizonxi.com/play-now",
-        )),
+        HORIZON => Some(("HorizonXI includes the full game.", "https://horizonxi.com/play-now")),
         _ => None,
     }
 }
@@ -139,7 +135,6 @@ enum Finished {
 
 pub struct Picker {
     launcher: bool,
-    pad: Option<pad::MenuPad>,
     inspecting: bool,
     ready_cache: Option<(std::time::Instant, bool)>,
     art: Option<egui::TextureHandle>,
@@ -149,7 +144,8 @@ pub struct Picker {
     nav: Nav,
     home_row: usize,
     opening: bool,
-    entries: Vec<ServerProfile>,
+    retail: ServerProfile,
+    private: Vec<ServerProfile>,
     chosen: ServerProfile,
     form: Form,
     cwd: PathBuf,
@@ -176,7 +172,7 @@ struct Nav {
 }
 
 impl Nav {
-    // The physical controller and the PS2 overlay already emit these lobby keys.
+    // Preserve hardware navigation and Android Back without displaying an overlay.
     fn input(&mut self, ctx: &egui::Context) -> bool {
         self.activate = false;
         self.moved = false;
@@ -325,15 +321,15 @@ impl Nav {
 }
 impl Picker {
     pub fn new(cfg: &Config) -> Self {
-        let mut entries = vec![
+        let mut private = vec![
             preset("HorizonXI", HORIZON),
             preset("CatsEyeXI", "connect.catseyexi.com"),
             preset("Eden", "play.edenxi.com"),
-            preset("Retail", RETAIL),
         ];
+        let retail = preset("Retail", RETAIL);
         for profile in cfg.server_profiles.values() {
-            if !entries.iter().any(|p| p.key() == profile.key()) {
-                entries.push(profile.clone());
+            if profile.key() != retail.key() && !private.iter().any(|p| p.key() == profile.key()) {
+                private.push(profile.clone());
             }
         }
         // Keep the addresses from earlier builds, including a mapped folder with no successful login yet.
@@ -341,23 +337,25 @@ impl Picker {
             cfg.logins.iter().filter(|l| l.profile.is_empty()).map(|l| &l.server).chain(cfg.server_game_dirs.keys())
         {
             if let Ok(p) = ServerProfile::new(host, host, 54231, 54230, 54001)
-                && !entries.iter().any(|e| e.key() == p.key())
+                && !private.iter().any(|e| e.key() == p.key())
             {
-                entries.push(p);
+                private.push(p);
             }
         }
-        let active = ServerProfile::from_config(cfg);
-        let home_row = entries.iter().position(|p| p.key() == active.key()).unwrap_or(0);
+        let active = ServerProfile::from_config(cfg).key();
+        // The two fixed rows are Retail and Custom server. The divider has no focus stop.
+        let current = private.iter().position(|p| p.key() == active);
+        let home_row = current.map_or(0, |i| i + 2);
         Self {
-            chosen: entries[home_row].clone(),
+            chosen: current.map_or_else(|| retail.clone(), |i| private[i].clone()),
             launcher: false,
-            pad: None,
             inspecting: false,
             ready_cache: None,
             art: None,
             import_profile: false,
-            nav: Nav { row: home_row, count: entries.len() + 2, ..Default::default() },
-            entries,
+            nav: Nav { row: home_row, count: private.len() + 2, ..Default::default() },
+            retail,
+            private,
             home_row,
             opening: true,
             page: Page::Home,
@@ -584,17 +582,12 @@ impl Picker {
         }));
     }
     pub fn show(&mut self, ctx: &egui::Context, cfg: &Config) -> Action {
-        self.read_pad(ctx);
         if self.art.is_none() {
             self.art = dashboard::art(ctx)
         }
-        let had_pad = self.pad_visible();
         let before = self.page;
         let result = if self.page == Page::Dashboard { self.home(ctx, cfg) } else { self.subpage(ctx, cfg) };
-        if had_pad && self.pad_visible() {
-            self.draw_pad(ctx)
-        }
-        if before != self.page || had_pad != self.pad_visible() {
+        if before != self.page {
             ctx.request_repaint()
         }
         result
@@ -630,7 +623,7 @@ impl Picker {
                 let verify = self.page == Page::Verify;
                 let active = ServerProfile::from_config(cfg).key();
                 let mut found = false;
-                for p in &self.entries {
+                for p in self.private.iter().chain(std::iter::once(&self.retail)) {
                     let Some(dir) = Self::folder_for(cfg, p) else { continue };
                     let game = dir.join("FINAL FANTASY XI");
                     let complete = firstrun::install_complete(&game) && horizon::check_owner(&dir, &p.host).is_ok();
@@ -712,41 +705,48 @@ impl Picker {
             }
             Page::Home => {
                 self.import_profile = false;
-                for (i, p) in self.entries.iter().enumerate() {
-                    let bound = cfg.server_game_dirs.contains_key(&p.key());
-                    let detail = if p.host == RETAIL {
-                        "Download on phone  /  Square Enix files".to_owned()
-                    } else if bound {
-                        format!("{}   /   Saved", p.host)
-                    } else if p.host == HORIZON {
-                        "Download on phone  /  Complete game and updates".into()
-                    } else if p.host == distribution::CAT {
-                        "Download on phone  /  Experimental".into()
-                    } else if p.host == distribution::EDEN {
-                        "Import only  /  Build 535 incompatible".into()
-                    } else {
-                        p.host.clone()
-                    };
-                    if self.nav.button(ui, u, &p.name, &detail) {
-                        self.home_row = i;
+                if self.nav.button(ui, u, "Retail", "") {
+                    self.home_row = self.nav.row;
+                    self.chosen = self.retail.clone();
+                    self.source.clear();
+                    self.go(Page::Details);
+                    return Action::Stay;
+                }
+                if self.nav.button(ui, u, "Custom server", "") {
+                    self.home_row = self.nav.row;
+                    self.go(Page::Custom);
+                    return Action::Stay;
+                }
+                let (line, _) = ui.allocate_exact_size(vec2(ui.available_width(), 24. * u), egui::Sense::hover());
+                let heading = ui.painter().text(
+                    line.left_center(),
+                    Align2::LEFT_CENTER,
+                    "Private servers",
+                    FontId::proportional(15. * u),
+                    dashboard::SKY,
+                );
+                ui.painter().line_segment(
+                    [heading.right_center() + vec2(12. * u, 0.), line.right_center()],
+                    Stroke::new(u, C::from_rgb(46, 67, 91)),
+                );
+                for p in &self.private {
+                    let detail = if guide(&p.host).is_some() { "" } else { &p.host };
+                    if self.nav.button(ui, u, &p.name, detail) {
+                        self.home_row = self.nav.row;
                         self.chosen = p.clone();
                         self.source.clear();
                         self.go(Page::Details);
                         return Action::Stay;
                     }
                 }
+            }
+            Page::Custom => {
                 if self.nav.button(ui, u, "Add from URL", "Use a server owner’s HTTPS profile") {
                     self.import_profile = true;
                     self.source.clear();
                     self.go(Page::Manifest);
                     return Action::Stay;
                 }
-                if self.nav.button(ui, u, "+  Custom server", "Base game or server download  /  Custom host") {
-                    self.home_row = self.entries.len() + 1;
-                    self.go(Page::Custom);
-                }
-            }
-            Page::Custom => {
                 let form = &mut self.form;
                 self.nav.text(ui, u, "Server name", &mut form.name, 32);
                 self.nav.text(ui, u, "Host or IPv4 address", &mut form.host, 253);
@@ -764,7 +764,7 @@ impl Picker {
                     match form.profile() {
                         Err(e) => self.note = e,
                         Ok(p) => {
-                            self.chosen = self.entries.iter().find(|e| e.key() == p.key()).cloned().unwrap_or(p);
+                            self.chosen = self.private.iter().find(|e| e.key() == p.key()).cloned().unwrap_or(p);
                             self.source.clear();
                             self.go(Page::Files);
                         }
@@ -790,16 +790,11 @@ impl Picker {
                 });
                 if let Some(ref dir) = dir
                     && ready
-                    && self.nav.button(ui, u, "Use this server", "Return with this profile selected")
+                    && self.nav.button(ui, u, "Use this server", "")
                 {
                     return self.select(dir);
                 }
-                if self.nav.button(
-                    ui,
-                    u,
-                    if ready { "Manage game files" } else { "Set up game files" },
-                    if ready { "Check or update this installation" } else { "Download or choose an existing folder" },
-                ) {
+                if self.nav.button(ui, u, if ready { "Manage game files" } else { "Set up game files" }, "") {
                     self.go(Page::Files);
                     return Action::Stay;
                 }
@@ -828,7 +823,7 @@ impl Picker {
                     && (!retail || source.is_none())
                     && firstrun::install_complete(&d.join("FINAL FANTASY XI"))
                 {
-                    if self.nav.button(ui, u, "Check game files", "Check DAT tables, basic commands and emotes") {
+                    if self.nav.button(ui, u, "Check game files", "") {
                         self.inspect_folder(d);
                         return Action::Stay;
                     }
@@ -840,7 +835,7 @@ impl Picker {
                     } else {
                         "Install CatsEyeXI"
                     };
-                    if self.nav.button(ui, u, label, "Separate installation  /  Experimental") {
+                    if self.nav.button(ui, u, label, "") {
                         self.go(Page::Install);
                         return Action::Stay;
                     }
@@ -1002,14 +997,13 @@ impl Picker {
                     );
                 }
                 ui.label(if report.commands {
-                    "Basic command IDs match"
+                    "Basic commands recognized"
                 } else {
-                    "Command IDs unrecognized. Some commands may fail."
+                    "Some commands may not work. Check for a game update."
                 });
                 ui.label(if report.emotes { "English emote file found" } else { "English emote file not found" });
-                ui.label("These checks cover local files only. Login and server compatibility are untested.");
                 if !matches!(self.history.last(), Some((Page::Folders, _))) {
-                    if self.nav.button(ui, u, "Done", "Return without changing your server") {
+                    if self.nav.button(ui, u, "Done", "") {
                         return self.back();
                     }
                     return Action::Stay;
@@ -1243,37 +1237,41 @@ mod tests {
     }
 
     #[test]
-    fn launcher_pad_is_optional_even_when_the_tools_are_disabled() {
-        let cfg = Config { lotekkie_tools: false, ..Default::default() };
-        let mut p = Picker::dashboard(&cfg);
+    fn launcher_pages_have_no_controller_prompt() {
         let ctx = egui::Context::default();
-        assert!(!p.pad_visible());
-        for key in [Key::ArrowDown, Key::Enter] {
-            launcher_key(&mut p, &cfg, &ctx, Some(key));
+        for enabled in [true, false] {
+            let cfg = Config { lotekkie_tools: enabled, ..Default::default() };
+            let mut picker = Picker::dashboard(&cfg);
+            for page in [Page::Dashboard, Page::Home, Page::Library, Page::Verify, Page::Preferences, Page::Custom] {
+                picker.enter(page);
+                launcher_key(&mut picker, &cfg, &ctx, None);
+                let raw = RawInput {
+                    screen_rect: Some(Rect::from_min_size(egui::Pos2::ZERO, vec2(800., 400.))),
+                    ..Default::default()
+                };
+                let mut out = ctx.run_ui(raw, |ui| {
+                    assert!(matches!(picker.show(ui.ctx(), &cfg), Action::Stay));
+                });
+                out.textures_delta.clear();
+                let labels: Vec<_> = out
+                    .shapes
+                    .iter()
+                    .filter_map(|s| match &s.shape {
+                        egui::Shape::Text(t) => Some(t.galley.text()),
+                        _ => None,
+                    })
+                    .collect();
+                assert!(labels.contains(&picker.title()), "Missing title for {page:?}");
+                if page == Page::Home {
+                    let choices = ["Retail", "Custom server", "Private servers", "HorizonXI", "CatsEyeXI", "Eden"];
+                    assert!(labels.windows(choices.len()).any(|rows| rows == choices), "{labels:?}");
+                }
+                assert!(
+                    !labels.iter().any(|s| s.contains("controller") || s.contains("D-pad")),
+                    "{page:?}: {labels:?}"
+                );
+            }
         }
-        assert_eq!(p.title(), "Vana Client");
-        assert!(p.pad_visible());
-        launcher_key(&mut p, &cfg, &ctx, Some(Key::Enter));
-        assert!(!p.pad_visible());
-        assert!(!cfg.lotekkie_tools);
-    }
-
-    #[test]
-    fn launcher_cross_and_circle_work_with_in_game_tools_off() {
-        use vana_touch_pad::Phase;
-        let cfg = Config { lotekkie_tools: false, installed: false, game_dir: PathBuf::new(), ..Default::default() };
-        let mut p = Picker::dashboard(&cfg);
-        let ctx = egui::Context::default();
-        p.toggle_pad();
-        launcher_key(&mut p, &cfg, &ctx, None);
-        for (at, page) in [([720., 254.], Page::Storage), ([762., 212.], Page::Dashboard)] {
-            assert!(p.pad_touch(1, Phase::Down, at));
-            launcher_key(&mut p, &cfg, &ctx, None);
-            assert!(p.pad_touch(1, Phase::Up, at));
-            launcher_key(&mut p, &cfg, &ctx, None);
-            assert_eq!(p.page, page);
-        }
-        assert!(!cfg.lotekkie_tools);
     }
 
     #[test]
@@ -1425,16 +1423,16 @@ mod tests {
         };
         assert_eq!(frame(false, None), "Set up Vana");
         assert_eq!(frame(true, None), "Choose a server");
-        assert_eq!(frame(true, Some(Key::Enter)), "HorizonXI");
+        assert_eq!(frame(true, Some(Key::Enter)), "Retail");
         assert_eq!(frame(true, Some(Key::Escape)), "Choose a server");
         frame(true, None);
-        assert_eq!(frame(true, Some(Key::ArrowUp)), "Choose a server");
+        assert_eq!(frame(true, Some(Key::ArrowDown)), "Choose a server");
         assert_eq!(frame(true, Some(Key::Enter)), "Custom server");
         assert!(cfg.username.is_empty() && cfg.game_dir.as_os_str().is_empty());
     }
 
     #[test]
-    fn server_profiles_swipe_to_custom_without_opening_a_row() {
+    fn server_profiles_swipe_to_a_saved_server_without_opening_a_row() {
         let mut cfg = Config::default();
         for i in 1..=3 {
             let p = preset(&format!("Local {i}"), &format!("host{i}.example"));
@@ -1479,7 +1477,7 @@ mod tests {
             frame(320., None);
         }
         frame(360., Some(true));
-        assert_eq!(frame(360., Some(false)), "Custom server");
+        assert_eq!(frame(360., Some(false)), "Local 3");
     }
 
     #[test]
@@ -1511,14 +1509,20 @@ mod tests {
             }
             picker.title().to_string()
         };
-        assert_eq!(tap(370., 95.), "HorizonXI");
+        assert_eq!(tap(370., 95.), "Retail");
+        assert_eq!(tap(60., 32.), "Servers");
+        assert_eq!(tap(370., 148.), "Custom server");
+        assert_eq!(tap(370., 95.), "Server download");
+        assert_eq!(tap(60., 32.), "Custom server");
+        assert_eq!(tap(60., 32.), "Servers");
+        assert_eq!(tap(370., 230.), "HorizonXI");
         // Back stays at the upper left of the full page at every depth.
         assert_eq!(tap(60., 32.), "Servers");
     }
 
     #[test]
     fn server_profiles_navigate_back_without_changing_login() {
-        let cfg = Config::default();
+        let cfg = Config { server: HORIZON.to_owned(), ..Config::default() };
         let mut picker = Picker::new(&cfg);
         let ctx = egui::Context::default();
         let mut frame = |key| {
@@ -1545,6 +1549,6 @@ mod tests {
         assert_eq!(frame(Key::Enter), "CatsEyeXI");
         assert_eq!(frame(Key::Escape), "Servers");
         assert_eq!(frame(Key::Enter), "CatsEyeXI");
-        assert_eq!(cfg.server, "127.0.0.1");
+        assert_eq!(cfg.server, HORIZON);
     }
 }

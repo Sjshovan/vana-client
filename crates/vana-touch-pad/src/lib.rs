@@ -161,14 +161,14 @@ mod tests {
     use super::*;
 
     #[test]
-    fn server_picker_controls_leave_the_list_clear_and_release_on_exit() {
+    fn lobby_pad_handles_direction_and_confirm_and_releases_on_focus_loss() {
         let mut pad = Overlay::new(Settings::default());
         pad.viewport([800, 400], false);
-        pad.server_menu(true);
         assert!(!pad.touch(1, Phase::Down, [400., 200.]));
-        assert!(pad.touch(2, Phase::Down, [720., 254.]));
-        assert_eq!(pad.poll().buttons, 1 << 3);
-        pad.server_menu(false);
+        assert!(pad.touch(2, Phase::Down, [90., 250.]));
+        assert!(pad.touch(3, Phase::Down, [710., 250.]));
+        assert_eq!(pad.poll().buttons, (1 << 7) | (1 << 3));
+        pad.release();
         assert_eq!(pad.poll().buttons, 0);
     }
 

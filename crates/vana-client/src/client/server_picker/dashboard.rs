@@ -4,11 +4,11 @@ use egui::{ColorImage, TextureHandle, pos2};
 
 pub(super) fn step(i: usize, key: Key) -> usize {
     match key {
-        Key::ArrowRight => [1, 2, 2, 4, 4, 6, 6][i],
-        Key::ArrowLeft => [0, 0, 1, 0, 3, 5, 5][i],
-        Key::ArrowDown => [5, 3, 4, 5, 6, 5, 6][i],
-        Key::ArrowUp => [0, 1, 2, 1, 2, 0, 4][i],
-        Key::Tab => (i + 1) % 7,
+        Key::ArrowRight => [1, 2, 2, 4, 4, 5][i],
+        Key::ArrowLeft => [0, 0, 1, 0, 3, 3][i],
+        Key::ArrowDown => [0, 3, 4, 3, 5, 5][i],
+        Key::ArrowUp => [0, 1, 2, 1, 2, 4][i],
+        Key::Tab => (i + 1) % 6,
         _ => i,
     }
 }
@@ -83,9 +83,6 @@ impl Picker {
     pub(in crate::client) fn in_launcher(&self) -> bool {
         self.launcher
     }
-    pub(in crate::client) fn pad_visible(&self) -> bool {
-        self.pad.is_some()
-    }
     fn ready(&self, cfg: &Config) -> bool {
         let f = cfg.ffxi_dir();
         cfg.installed
@@ -115,7 +112,7 @@ impl Picker {
                 if let egui::Event::Key { key, pressed: true, repeat, .. } = e {
                     match key {
                         Key::Enter | Key::Space if !repeat => clicked = Some(self.nav.row),
-                        Key::Escape => clicked = Some(7),
+                        Key::Escape => clicked = Some(6),
                         Key::ArrowLeft | Key::ArrowRight | Key::ArrowUp | Key::ArrowDown | Key::Tab => {
                             self.nav.row = step(self.nav.row, *key)
                         }
@@ -127,10 +124,8 @@ impl Picker {
             })
         });
         let rect = ctx.content_rect();
-        let unit = (rect.width() / 800.).min(rect.height() / 400.).max(0.1);
-        let available = rect.width() - if self.pad_visible() { 308. * unit } else { 0. };
-        let u = (available / 800.).min(rect.height() / 400.).max(0.1);
-        let w = (available / u - 44.).min(900.);
+        let u = (rect.width() / 800.).min(rect.height() / 400.).max(0.1);
+        let w = (rect.width() / u - 44.).min(900.);
         let start = rect.center() - vec2(w, 400.) * (0.5 * u);
         let point = |x: f32, y: f32| start + vec2(x, y) * u;
         let area = |x, y, dx, dy| Rect::from_min_size(point(x, y), vec2(dx, dy) * u);
@@ -213,36 +208,14 @@ impl Picker {
                     label(x + 14., y + 84., left, title, 21., C::WHITE);
                     label(x + 14., y + 112., left, sub, 13.5, MUTE);
                 }
-                let pad = press(5, area(0., 353., 175., 46.));
-                let coffee = press(6, area(w - 170., 353., 170., 46.));
-                label(
-                    2.,
-                    376.,
-                    left,
-                    if self.pad_visible() { "Hide controller" } else { "Show controller" },
-                    14.,
-                    if pad { GOLD } else { MUTE },
-                );
+                let coffee = press(5, area(w - 170., 353., 170., 46.));
                 label(w - 3., 376., right, "Support on Ko-fi", 14., if coffee { GOLD } else { MUTE });
-                label(
-                    w / 2.,
-                    376.,
-                    Align2::CENTER_CENTER,
-                    if self.note.is_empty() {
-                        if self.pad_visible() {
-                            "Cross to select    Circle to go back"
-                        } else {
-                            "Touch or use the D-pad"
-                        }
-                    } else {
-                        &self.note
-                    },
-                    13.,
-                    if self.note.is_empty() { MUTE } else { GOLD },
-                );
+                if !self.note.is_empty() {
+                    label(2., 376., left, &self.note, 13., GOLD);
+                }
             });
         if let Some(i) = clicked {
-            if i == 7 {
+            if i == 6 {
                 return self.back();
             }
             self.nav.row = i;
@@ -252,8 +225,7 @@ impl Picker {
                 2 => self.open_storage(Page::Library),
                 3 => self.open_storage(Page::Verify),
                 4 => self.go(Page::Preferences),
-                5 => self.toggle_pad(),
-                6 => {
+                5 => {
                     #[cfg(target_os = "android")]
                     crate::android_fs::open_url("https://ko-fi.com/T8V12CVV2B");
                 }

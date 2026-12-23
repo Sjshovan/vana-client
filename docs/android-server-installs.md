@@ -6,9 +6,9 @@ This experimental build installs beside the original Android app. The two apps h
 
 The Android preview opens on the dashboard. Tap **Choose server** on a fresh install or **Servers** to switch. If Android asks for **All files access**, grant it and return to Vana to continue where you left off.
 
-Each page supports touch. Swipe to scroll, tap a row to open it and use **Back** to return. **Show controller** adds a D-pad, Cross to select and Circle to go back. The launcher's controller works even when LoTekkie’s Tools is off in the game.
+The launcher uses touch. Swipe to scroll, tap a row to open it and use **Back** to return. If LoTekkie’s Tools and Gamepad are enabled, the on-screen controller appears at login and stays available during character selection and gameplay.
 
-1. Choose a preset, **Add from URL** for a [server profile](#custom-zip-profile-format), or **Custom server** to enter a name and hostname or IPv4 address. Use **Advanced ports** if the operator gave you different login, data or view ports.
+1. Choose **Retail**, **Custom server** or a connection under **Private servers**. On **Custom server**, tap **Add from URL** for a [server profile](#custom-zip-profile-format) or enter a name and hostname or IPv4 address. Use **Advanced ports** if the operator gave you different login, data or view ports.
 2. On a preset, tap **Set up game files** or **Manage game files**. On a custom server, tap **Choose game files**. Pick an installation method below. To import, open **Choose existing folder** and select the folder containing `FINAL FANTASY XI` or the game folder itself. For example, a Horizon copy from the Termux installer usually lives in `Game/HorizonXI-Vana/SquareEnix`.
 3. Review the plan before downloading, or the file check before accepting an imported folder. For a saved profile with game files ready, choose **Use this server**.
 4. Tap **Play now** to start the game, including the opening movie if enabled and available. Sign in with an account for the selected server. You can still change servers at login. The first installation becomes the default. Picking another private profile leaves the default folder intact. Retail uses the default, so selecting different Retail files updates that path.
@@ -69,7 +69,7 @@ The server install is separate from the Square Enix downloader, APK updates and 
 
 ## Custom ZIP profile format
 
-Choose **Servers → Add from URL** and enter the public HTTPS link to the JSON file. Check the host, folder and download size before accepting. This uses the standard ports 54231, 54230 and 54001. For other ports, choose **Custom server → Advanced ports**, then **Choose game files → Install from server URL**. To get newer builds, open **Game files**, select the installation and tap **Check for updates**.
+Choose **Servers → Custom server → Add from URL** and enter the public HTTPS link to the JSON file. Check the host, folder and download size before accepting. This uses the standard ports 54231, 54230 and 54001. For other ports, choose **Custom server → Advanced ports**, then **Choose game files → Install from server URL**. To get newer builds, open **Game files**, select the installation and tap **Check for updates**.
 
 ### For a server operator
 
