@@ -161,11 +161,18 @@ public class VanaClientNativeActivity extends NativeActivity {
 
     @Override
     protected void onDestroy() {
+        boolean finishing = isFinishing() && !isChangingConfigurations();
         if (picker != null) picker.dismiss();
         if (!isChangingConfigurations()) {
             GameSessionService.update(this, false);
         }
         super.onDestroy();
+        // NativeActivity has now joined android_main. winit only permits one event loop
+        // per process, so a relaunch after Exit needs a fresh process. Home, Settings
+        // and configuration changes must leave the live game alone.
+        if (finishing) {
+            android.os.Process.killProcess(android.os.Process.myPid());
+        }
     }
 
     /** Status and navigation bars hidden; a swipe from the edge shows them for a moment. */
