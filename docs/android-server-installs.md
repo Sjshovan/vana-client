@@ -4,14 +4,23 @@ This experimental build installs beside the original Android app. The two apps h
 
 ## Choose a server
 
-The Android source preview opens on a dashboard. Tap **Choose server** on a fresh install or **Servers** to switch. Grant **All files access** when prompted and return to Vana. Use **Settings** for the opening movie, sound, interface, LoTekkie’s Tools and advanced setup. Swipe to scroll and tap to select, or use **Show controller**, the D-pad, Cross to select and Circle to go back.
+The Android preview opens on the dashboard. Tap **Choose server** on a fresh install or **Servers** to switch. If Android asks for **All files access**, grant it and return to Vana to continue where you left off.
+
+Each page supports touch. Swipe to scroll, tap a row to open it and use **Back** to return. **Show controller** adds a D-pad, Cross to select and Circle to go back. The launcher's controller works even when LoTekkie’s Tools is off in the game.
 
 1. Choose a preset, **Add from URL** for a [server profile](#custom-zip-profile-format), or **Custom server** to enter a name and hostname or IPv4 address. Use **Advanced ports** if the operator gave you different login, data or view ports.
-2. Choose an installation method below. To import, open **Choose existing folder** and select the folder containing `FINAL FANTASY XI` or the game folder itself. For example, a Horizon copy from the Termux installer usually lives in `Game/HorizonXI-Vana/SquareEnix`.
-3. Review the plan before downloading, or the file check before accepting an imported folder. For a saved profile choose **Use this server**. On the dashboard, **Verify** scans the selected files and **Game files** opens the installation and update options.
+2. On a preset, tap **Set up game files** or **Manage game files**. On a custom server, tap **Choose game files**. Pick an installation method below. To import, open **Choose existing folder** and select the folder containing `FINAL FANTASY XI` or the game folder itself. For example, a Horizon copy from the Termux installer usually lives in `Game/HorizonXI-Vana/SquareEnix`.
+3. Review the plan before downloading, or the file check before accepting an imported folder. For a saved profile with game files ready, choose **Use this server**.
 4. Tap **Play now** to start the game, including the opening movie if enabled and available. Sign in with an account for the selected server. You can still change servers at login. The first installation becomes the default. Picking another private profile leaves the default folder intact. Retail uses the default, so selecting different Retail files updates that path.
 
 Only use files you have permission to use. Confirm that the server allows this client before signing in. A listing in the [private server directory](https://github.com/XiPrivateServers/Servers/blob/main/SERVERS.md) does not establish support.
+
+## Manage the launcher
+
+- **Servers** opens connection profiles. Select a server to see its host and ports, switch to it or set up its files.
+- **Game files** lists installations on this device. Pick one to see its folder, check the files or look for updates where supported. Use **Add installation** to set up another server.
+- **Verify** lets you choose which installation to check. **Done** returns to the list without switching servers.
+- **Settings** controls the opening movie, sound, interface and in-game tools. It also links to advanced setup.
 
 ## Files and updates
 
@@ -60,7 +69,7 @@ The server install is separate from the Square Enix downloader, APK updates and 
 
 ## Custom ZIP profile format
 
-Choose **Servers → Add from URL** and enter the public HTTPS link to the JSON file. Check the host, folder and download size before accepting. This uses the standard ports 54231, 54230 and 54001. For other ports, choose **Custom server → Advanced ports**, then **Install from server URL**. To get newer builds, open **Game files → Check for updates**.
+Choose **Servers → Add from URL** and enter the public HTTPS link to the JSON file. Check the host, folder and download size before accepting. This uses the standard ports 54231, 54230 and 54001. For other ports, choose **Custom server → Advanced ports**, then **Choose game files → Install from server URL**. To get newer builds, open **Game files**, select the installation and tap **Check for updates**.
 
 ### For a server operator
 
