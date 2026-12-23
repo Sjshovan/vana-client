@@ -1,7 +1,9 @@
 //! Shared mobile game-file pipeline. The launcher lists are data, never instructions to execute.
 use super::horizon::{self, Progress};
+use crate::dat::library::{Index, Writer};
 use anyhow::{Context, Result, bail, ensure};
 use ring::digest::{self, SHA1_FOR_LEGACY_USE_ONLY, SHA256};
+use std::sync::Mutex;
 use std::{
     collections::{BTreeMap, HashSet},
     fs,
@@ -177,23 +179,33 @@ fn parallel<T: Sync>(items: &[T], progress: &Progress, task: impl Fn(usize, &T) 
 
 /// Publish only complete streams. The Windows launcher's six-digit SHA-1 prefix is
 /// an update hint, not a signature. HTTPS authenticates the source.
-fn receive(root: &Path, rel: &str, input: &mut dyn Read, tag: &str, progress: &Progress) -> Result<()> {
+fn receive(
+    root: &Path,
+    rel: &str,
+    input: &mut dyn Read,
+    tag: &str,
+    progress: &Progress,
+    writer: &Mutex<Writer>,
+) -> Result<()> {
     let path = horizon::checked(root, Path::new(rel))?;
     fs::create_dir_all(path.parent().unwrap())?;
     let part = path.with_extension("vana-part");
     ensure!(!part.is_symlink(), "Linked partial file");
-    let (actual, _) = stream(input, fs::File::create(&part)?, 1 << 30, progress)?;
+    let (actual, hash) = stream(input, fs::File::create(&part)?, 1 << 30, progress)?;
     ensure!(actual == tag, "Incomplete or outdated file {rel}");
-    fs::rename(part, path)?;
+    if !writer.lock().unwrap().adopt(Path::new(rel), &part, &hash)? {
+        fs::rename(part, path)?;
+    }
     Ok(())
 }
 
-fn local_match(file: &Path, tag: &str, progress: &Progress) -> Result<bool> {
+fn matching_hash(file: &Path, tag: &str, progress: &Progress) -> Result<Option<String>> {
     if !file.is_file() || file.metadata()?.len() == 0 {
-        return Ok(false);
+        return Ok(None);
     }
     ensure!(!file.is_symlink(), "Linked game file");
-    Ok(stream(&mut fs::File::open(file)?, io::sink(), 1 << 30, progress)?.0 == tag)
+    let (short, hash) = stream(&mut fs::File::open(file)?, io::sink(), 1 << 30, progress)?;
+    Ok((short == tag).then_some(hash))
 }
 
 fn sync(
@@ -201,21 +213,64 @@ fn sync(
     source: &Path,
     files: &Assets,
     progress: &Progress,
-    fetch: impl Fn(&str, &Asset) -> Result<()> + Sync,
+    fetch: impl Fn(&str, &Asset, &Mutex<Writer>) -> Result<()> + Sync,
+) -> Result<()> {
+    let profile = if root.ends_with(FFXI) { root.ancestors().nth(2).unwrap() } else { root };
+    let writer = Mutex::new(Writer::open(profile)?);
+    let source_index = if source == root { Index::default() } else { Index::open(source)? };
+    let result = sync_assets(root, source, &source_index, files, progress, &writer, fetch);
+    // The pending marker blocks play until all files validate. Keep good downloads on retry.
+    let mut completed = writer.into_inner().unwrap();
+    if result.is_ok() {
+        completed.retain(files.keys().map(Path::new));
+    }
+    completed.commit()?;
+    result
+}
+
+fn sync_assets(
+    root: &Path,
+    source: &Path,
+    source_index: &Index,
+    files: &Assets,
+    progress: &Progress,
+    writer: &Mutex<Writer>,
+    fetch: impl Fn(&str, &Asset, &Mutex<Writer>) -> Result<()> + Sync,
 ) -> Result<()> {
     let tasks: Vec<_> = files.iter().collect();
+    let other_profile = source != root && horizon::managed(source);
     let missing = std::sync::Mutex::new(Vec::new());
     let done = AtomicUsize::new(0);
     parallel(&tasks, progress, |_, &(name, file)| {
-        let path = horizon::checked(root, Path::new(name))?;
-        if !local_match(&path, &file.tag, progress)? {
-            let local = if name == "FFXiMain.dll" {
+        let rel = Path::new(name);
+        let known = writer.lock().unwrap().lookup(rel);
+        let path = match &known {
+            Some(path) => path.clone(),
+            None => horizon::checked(root, rel)?,
+        };
+        if let Some(hash) = matching_hash(&path, &file.tag, progress)? {
+            if known.is_some() {
+                ensure!(writer.lock().unwrap().reuse(rel, &path, hash)?, "Damaged shared DAT {name}");
+            }
+        } else {
+            // A different managed server can supply numbered DATs only. Its DLL and file
+            // tables must never be used as a base on the strength of a short launcher tag.
+            let shared = source_index.lookup(rel);
+            let allowed = !other_profile || shared.is_some();
+            let local = if let Some(object) = shared {
+                object
+            } else if name == "FFXiMain.dll" {
                 crate::dat::ffximain(source)
             } else {
-                horizon::checked(source, Path::new(name))?
+                horizon::checked(source, rel)?
             };
-            if source != root && local_match(&local, &file.tag, progress)? {
-                receive(root, name, &mut fs::File::open(local)?, &file.tag, progress)?;
+            if allowed
+                && source != root
+                && let Some(hash) = matching_hash(&local, &file.tag, progress)?
+            {
+                if !writer.lock().unwrap().reuse(rel, &local, hash)? {
+                    receive(root, name, &mut fs::File::open(local)?, &file.tag, progress, writer)?;
+                }
             } else {
                 missing.lock().unwrap().push((name, file));
             }
@@ -235,7 +290,7 @@ fn sync(
     let downloaded = AtomicUsize::new(0);
     progress.note(format!("Downloading changes  •  0 / {}", missing.len()));
     parallel(&missing, progress, |_, &(name, file)| {
-        fetch(name, file)?;
+        fetch(name, file, writer)?;
         let n = downloaded.fetch_add(1, Ordering::Relaxed) + 1;
         progress.note(format!("Downloading changes  •  {n} / {}", missing.len()));
         Ok(())
@@ -257,14 +312,21 @@ pub(super) fn catseye(root: &Path, source: &Path, progress: &Progress) -> Result
     horizon::managed_install(root, CAT, "catseye:main", || {
         horizon::checked(root, Path::new(FFXI))?;
         fs::create_dir_all(&dest)?;
-        sync(&dest, source, &map, progress, |name, asset| {
+        sync(&dest, source, &map, progress, |name, asset, writer| {
             for attempt in 0..3 {
                 progress.check()?;
                 let result = agent.get(&asset.url).call();
                 match result {
                     Ok(mut response) => {
                         ensure!(response.status() == 200, "Unexpected HTTP response for {name}");
-                        return receive(&dest, name, &mut response.body_mut().as_reader(), &asset.tag, progress);
+                        return receive(
+                            &dest,
+                            name,
+                            &mut response.body_mut().as_reader(),
+                            &asset.tag,
+                            progress,
+                            writer,
+                        );
                     }
                     Err(ureq::Error::StatusCode(429)) => bail!("Server requested a pause. Resume later."),
                     Err(ureq::Error::StatusCode(n)) if n < 500 => bail!("Server refused {name} (HTTP {n})."),
@@ -333,6 +395,41 @@ fn eden(root: &Path, zip: &Path, progress: &Progress) -> Result<PathBuf> {
 mod tests {
     use super::*;
     #[test]
+    fn server_sync_reuses_shared_dats_but_fetches_the_target_dll() -> Result<()> {
+        let scratch = std::env::temp_dir().join(format!("vana-shared-sync-{}", std::process::id()));
+        fs::create_dir(&scratch)?;
+        let profiles = scratch.join("Library/profiles");
+        let one = profiles.join("one");
+        let two = profiles.join("two");
+        fs::create_dir_all(one.join(FFXI))?;
+        fs::create_dir_all(two.join(FFXI))?;
+        let name = Path::new("ROM/0/1.DAT");
+        let mut writer = Writer::open(&one)?;
+        assert!(writer.put(name, &mut &b"abc"[..])?);
+        writer.commit()?;
+        fs::write(one.join(FFXI).join("FFXiMain.dll"), b"abc")?;
+        let src = one.join(FFXI);
+        let dest = two.join(FFXI);
+        let mut files = Assets::new();
+        add_manifest(&mut files, "game", "FINAL FANTASY XI/ROM/0/1.DAT=a9993e\nFINAL FANTASY XI/FFXiMain.dll=a9993e")?;
+        let p = Progress::default();
+        sync(&dest, &src, &files, &p, |file, asset, w| {
+            assert_eq!(file, "FFXiMain.dll");
+            receive(&dest, file, &mut &b"abc"[..], &asset.tag, &p, w)
+        })?;
+        assert!(dest.join("FFXiMain.dll").is_file());
+        assert!(!dest.join(name).exists());
+        assert_eq!(Index::open(&dest)?.lookup(name), writer.lookup(name));
+        sync(&dest, &dest, &files, &p, |_, _, _| panic!("install changed"))?;
+        files.remove("ROM/0/1.DAT");
+        sync(&dest, &dest, &files, &p, |_, _, _| panic!("unexpected download"))?;
+        assert!(Index::open(&dest)?.lookup(name).is_none());
+        assert_eq!(fs::read(writer.lookup(name).unwrap())?, b"abc");
+        fs::remove_dir_all(scratch)?;
+        Ok(())
+    }
+
+    #[test]
     fn sync_reuses_matches_and_retries_only_bad_assets() -> Result<()> {
         let root = std::env::temp_dir().join(format!("vana-sync-{}", std::process::id()));
         fs::create_dir(&root)?;
@@ -343,13 +440,15 @@ mod tests {
         let mut files = Assets::new();
         add_manifest(&mut files, "game", "FINAL FANTASY XI/ROM/0/1.DAT=a9993e\nFINAL FANTASY XI/ROM/0/2.DAT=a9993e")?;
         let p = Progress::default();
-        let fetch = |name: &str, a: &Asset| {
+        let fetch = |name: &str, a: &Asset, writer: &Mutex<Writer>| {
             assert_eq!(name, "ROM/0/2.DAT");
-            receive(&dest, name, &mut &b"abc"[..], &a.tag, &p)
+            receive(&dest, name, &mut &b"abc"[..], &a.tag, &p, writer)
         };
         sync(&dest, &src, &files, &p, fetch)?;
-        assert!(receive(&dest, "ROM/0/2.DAT", &mut &b"bad"[..], "a9993e", &p).is_err());
-        sync(&dest, &src, &files, &p, |_, _| panic!("matching files should be reused"))?;
+        assert!(
+            receive(&dest, "ROM/0/2.DAT", &mut &b"bad"[..], "a9993e", &p, &Mutex::new(Writer::open(&dest)?)).is_err()
+        );
+        sync(&dest, &src, &files, &p, |_, _, _| panic!("matching files should be reused"))?;
         assert_eq!(fs::read(src.join("ROM/0/1.DAT"))?, b"abc");
         assert!(!src.join("ROM/0/2.DAT").exists());
         p.cancel.store(true, Ordering::Relaxed);
