@@ -471,7 +471,7 @@ impl Overlay {
             let left = |y| centre + vec2(-167., y) * u;
             label(centre - vec2(0., 87.) * u, "Tools settings", 19., text);
             regular(left(-59.), Align2::LEFT_CENTER, "All Maps", 15., text);
-            regular(left(-39.), Align2::LEFT_CENTER, "View maps without key items", 12.5, muted);
+            regular(left(-39.), Align2::LEFT_CENTER, "No key item required", 12.5, muted);
             regular(left(28.), Align2::LEFT_CENTER, "Opacity affects the drawer and tab only", 12.5, muted);
         }
         if let Some(card) = bars.iter().find(|b| b.action == Action::DrawerPanel) {
