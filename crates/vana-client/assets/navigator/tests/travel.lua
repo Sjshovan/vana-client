@@ -94,6 +94,11 @@ me.pos={x=222.1,y=-6.2,z=110}
 assert(g:update(me).point and goal.z<80,"guide to the dock after the gate")
 me.pos=goal
 assert(g:update(me).status=="Board Airship")
+-- Walking onto the deck changes the interior before the port zone changes.
+local interior=416
+nav.sub_area=function() return interior end
+me.pos={x=242.281,y=-3.522,z=61.994}
+assert(g:update(me).status=="Ride Airship","don't send a boarded passenger back to the Windurst dock")
 me.zone=225
 nav.step=function() error("walking search aboard an airship") end
 for i=1,20 do
@@ -103,6 +108,7 @@ end
 me.zone,me.pos=246,{x=16,y=12,z=-117}
 game.zone_lines=function() return {{name="z6u2",centre={x=10,y=0,z=1},size={y=5},corners={}}} end
 nav.step=original
+interior=nil
 local landed=g:update(me)
 assert(landed.point and goal.z< -58,"guide to arrivals after disembarking")
 me.pos={x=-13,y=8,z=-56}
@@ -111,6 +117,31 @@ me.pos={x=-13,y=8,z=-36}
 landed=g:update(me)
 assert(goal.x==10 and landed.point,"resume the walking exit")
 assert(landed.zones[2]==245 and landed.zones[3]==110 and not landed.zones.rides)
+
+do
+  local dock={x=16,y=12,z=-117}
+  local here={zone=246,pos=dock}
+  local returnTrip={zone=241,travel="ship",landing=240}
+  local flight=Guide.new(returnTrip)
+  for _,other in ipairs({472,474,475,477}) do
+    interior=other
+    assert(flight:update(here).status=="Board Airship","only the selected service counts")
+  end
+  local floor=game.floor
+  here.pos={x=-6,y=10.45,z=-117}
+  game.floor=function() return nil end
+  nav.step=function() error("no walking back from a docked airship") end
+  interior=476
+  for _,guide in ipairs({flight,Guide.new(returnTrip)}) do
+    local aboard=guide:update(here)
+    assert(aboard.status=="Ride Airship" and aboard.at_stop and aboard.zones[2]==240)
+    assert(not (aboard.path or aboard.trail or aboard.point or aboard.next_turn or guide.search))
+  end
+  game.floor,nav.step=floor,original
+  here.pos,interior=dock,nil
+  assert(flight:update(here).status=="Board Airship","stepping off before departure restores boarding")
+  nav.sub_area=nil
+end
 
 -- New walking destinations behind a gate need the public exit, including
 -- when the original airship trip has been replaced or was never started.

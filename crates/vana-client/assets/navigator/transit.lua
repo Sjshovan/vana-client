@@ -6,20 +6,21 @@
 local links=require("links")
 local M={}
 local ports={}
-local function service(from,to,x,y,z,pass)
+-- Port zone.yaml dock boundaries identify the ship interiors in the zone RID.
+local function service(from,to,x,y,z,pass,boundary)
   ports[from]=ports[from] or {}
-  table.insert(ports[from],{to=to,x=x,y=y,z=z,pass=pass,
+  table.insert(ports[from],{to=to,x=x,y=y,z=z,pass=pass,boundary=boundary,
     label=(pass==8 or pass==9) and "Airship" or "Ferry"})
 end
-service(232,246,-19,-8,27,8)
-service(236,246,-62,1,-8,8)
+service(232,246,-19,-8,27,8,369)
+service(236,246,-62,1,-8,8,315)
 -- Aim at Honorio, not the approximate position in the door script's comment.
-service(240,246,220.671,-5.898,114.196,8)
-service(250,246,-4,-3,14,9)
-service(246,232,-76,8,54,8)
-service(246,236,-61,7,-54,8)
-service(246,240,3,7,-54,8)
-service(246,250,-12,8,54,9)
+service(240,246,220.671,-5.898,114.196,8,416)
+service(250,246,-4,-3,14,9,512)
+service(246,232,-76,8,54,8,474)
+service(246,236,-61,7,-54,8,475)
+service(246,240,3,7,-54,8,476)
+service(246,250,-12,8,54,9,477)
 service(248,249,17.98,-2.39,-58.8)
 service(249,248,7.06,-2.36,2.49)
 service(249,50,7.06,-2.36,2.49,781)
@@ -114,10 +115,12 @@ local windBack={x=206.65,y=-6.25,z=125.25,label="Departures exit",prompt="Exit d
 local jeunoBack={x=3,y=8,z=-40,label="Departures exit",prompt="Exit departures"}
 local jeunoEnter={x=3,y=8,z=-36,label="Departures",prompt="Enter departures"}
 local jeunoDock={x=16,y=12,z=-117,label="Airship dock",prompt="Board Airship"}
+local deck={label="Airship",prompt="Ride Airship",aboard=true}
 
 -- Gate crossings can change the target without a zone change. Derive the
 -- current section from the player's position so reopening needs no timer.
 function M.stop(me,pin,ride)
+  if ride and ride.boundary and nav and nav.sub_area and nav.sub_area()==ride.boundary then return deck end
   local p=me.pos
   local boarding=ride and ride.label=="Airship"
   if me.zone==240 then

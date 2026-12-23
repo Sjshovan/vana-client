@@ -193,6 +193,8 @@ fn check_airship_stops(zone_id: u16, legs: &[([f32; 3], [f32; 3], &str)]) -> mlu
             scope.create_function(|_, (a, b): (Table, Table)| Ok(ground.raycast(point(a)?, point(b)?)))?,
         )?;
         lua.globals().set("port", zone_id)?;
+        // This replay lends the terrain but has no live World. Start ashore.
+        nav.set("sub_area", mlua::Value::Nil)?;
         for &([x, y, z], target, action) in legs {
             let mut p = Vec3::new(x, ground.settle(x, z, y).unwrap(), z);
             eprintln!("Approach {action} from {p:?}");
@@ -234,6 +236,22 @@ fn check_airship_stops(zone_id: u16, legs: &[([f32; 3], [f32; 3], &str)]) -> mlu
             eprintln!("Approach ends at {p:?}, toward {target:?}");
             assert!(p.distance(Vec3::from_array(target)) < 4., "wrong side of gate");
         }
+        let (gangway, destination) = match zone_id {
+            240 => ([235.8, -4.98, 68.42], 246),
+            246 => ([4.94, 9.08, -117.02], 240),
+            _ => unreachable!(),
+        };
+        let interior = zone::sub_area_at(&scene.regions, gangway).expect("airship boarding trigger");
+        nav.set("sub_area", lua.create_function(move |_, ()| Ok(interior))?)?;
+        lua.globals().set("landing", destination)?;
+        lua.load(
+            r#"
+            local guide=require("guide").new({zone=landing,travel="ship",landing=landing})
+            local v=guide:update({zone=port,pos=pos})
+            assert(v.status=="Ride Airship" and v.at_stop and not v.point and not v.trail)
+            "#,
+        )
+        .exec()?;
         Ok(())
     })
 }

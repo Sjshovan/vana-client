@@ -38,6 +38,15 @@ function Guide:plan(me)
   else
     self.zones = routes.zones(me.zone, pin.zone, lines, self.blocked)
   end
+  if self.zones then
+    self.stop=transit.stop(me,pin,self.ride)
+    self.zones.stop=self.stop
+    -- A docked airship is still in the port. Its floor may still be loading.
+    if self.stop and self.stop.aboard then
+      self.status=transit.prompt(self.stop)
+      return
+    end
+  end
   if not game.floor(here.x, here.z, here.y) then
     self.status = "Waiting for ground"
     self.retry = os.clock() + 0.5
@@ -49,8 +58,6 @@ function Guide:plan(me)
     return
   end
   local goals = {pin}
-  self.stop=transit.stop(me,pin,self.ride)
-  self.zones.stop=self.stop
   if self.stop then
     if transit.at_stop(here,self.stop) then
       self.status=transit.prompt(self.stop)
@@ -337,10 +344,13 @@ local function rejoin(self,p)
   self.search=walk.search(self.departure,goals,true)
 end
 
+function Guide:changed_stop(me)
+  return self.zone==me.zone and self.stop and transit.stop(me,self.pin,self.ride)~=self.stop
+end
+
 function Guide:update(me)
   local p=me.pos
-  local crossed=self.zone==me.zone and self.stop and transit.stop(me,self.pin,self.ride)~=self.stop
-  if self.zone~=me.zone or crossed or (self.retry and (os.clock()>=self.retry or walk.distance(p,self.start)>4)) then
+  if self.zone~=me.zone or self:changed_stop(me) or (self.retry and (os.clock()>=self.retry or walk.distance(p,self.start)>4)) then
     self.blocked={}
     self:plan(me)
   end

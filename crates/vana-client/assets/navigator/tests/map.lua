@@ -826,3 +826,34 @@ do
   frame()
   assert(storage.character.destination==voyage and voyage.onFoot)
 end
+
+-- The deck may finish loading while the passenger is standing still.
+do
+  local area,mini
+  storage.character={destination={zone=241,label="Windurst Woods",travel="ship",landing=240}}
+  game.key_items=function() return {8} end
+  game.zone_lines=function() return {} end
+  game.floor=function(x,z,y) return y end
+  game.map=function() return nil end
+  me.zone,me.pos=246,{x=-6,y=10.45,z=-117}
+  draw.to_screen=function() return nil end
+  nav={sub_area=function() return area end,
+       minimap=function(_,active) mini=active end,
+       reaches=function() return true end,
+       step=function()
+         local path={}
+         for i=0,11 do path[i+1]={x=-6+i*2,y=10.45+i*1.55/11,z=-117,remaining=22-i*2} end
+         return true,path
+       end}
+  reload()
+  frame()
+  assert(mini and mini.path and ui.maneuver,mini and mini.status or "expected an approach path")
+  area=476
+  frame()
+  assert(ui.turnStatus and ui.turnStatus.text=="Ride Airship" and not ui.maneuver)
+  assert(mini.at_stop and not mini.path and not mini.trail and not next(shapes))
+  me.zone=225
+  handlers.zone_change()
+  frame()
+  assert(ui.turnStatus.text=="In transit")
+end

@@ -429,7 +429,7 @@ local function frame(dt)
     local last=state.from
     local retry=guide.retry or guide.retry_join
     local moved=not last or walk.distance(pos,last)>1.5 or math.abs(pos.y-last.y)>1
-    if moved or guide.search or (retry and os.clock()>=retry) then
+    if moved or guide.search or (retry and os.clock()>=retry) or guide:changed_stop(me) then
       local old=state.view
       view=guide:update(me)
       state.view=view
@@ -471,7 +471,8 @@ local function frame(dt)
   guide=guide or Guide.new(pin)
   elapsed=elapsed+dt
   local moved=not sampled or walk.distance(me.pos,sampled)>0.08 or math.abs(me.pos.y-sampled.y)>0.1
-  if not view or not sampled or guide.search or (elapsed>=0.12 and (moved or guide.retry or guide.retry_join)) or guide.zone~=me.zone then
+  if not view or not sampled or guide.search or guide.zone~=me.zone
+      or (elapsed>=0.12 and (moved or guide.retry or guide.retry_join or guide:changed_stop(me))) then
     sampled={x=me.pos.x,y=me.pos.y,z=me.pos.z}
     view=guide:update(me)
     elapsed=0

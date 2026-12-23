@@ -42,6 +42,9 @@ the Lua files alone cannot add these features to an older client.
   upcoming stops. **+5** means five more zones follow. Open **Directions** to see the full route.
   Navigator remembers both positions for your account. A tap activates a button, while a drag moves the whole card. The game never moves for you.
 - **Start** replaces the single active destination. Tap **Route** to review the steps or change the display.
+- On an airship route, **Board Airship** means you're at the dock. **Ride Airship** means you're
+  on the selected ship and can wait for departure. The walking trail disappears until you step
+  back off or reach the other port. **In transit** appears during the flight.
 - **X** hides Navigator. With guidance active, opening it again returns directly to **Directions** with
   **Resume**. A different preview won't displace your route until you tap **Start**. With no active route,
   a hidden preview retains your steps, zoom and map position. Each new zone gets its own leg as terrain loads.

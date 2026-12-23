@@ -174,6 +174,16 @@ pub(super) fn install(lua: &Lua) -> mlua::Result<()> {
         })?,
     )?;
     nav.set(
+        "sub_area",
+        lua.create_function(|lua, ()| {
+            let w = api::world(lua)?;
+            if !w.in_scene() {
+                return Ok(None);
+            }
+            Ok(w.sub.loading.map(|(id, _)| id).or(w.sub.current))
+        })?,
+    )?;
+    nav.set(
         "reaches",
         lua.create_function(|lua, (a, b): (Table, Table)| {
             let (a, b) = (point(&a)?, point(&b)?);
