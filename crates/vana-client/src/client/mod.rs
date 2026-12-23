@@ -56,6 +56,9 @@ mod configui2;
 mod desktop;
 #[cfg(any(target_os = "android", test))]
 mod dictation;
+#[cfg(any(target_os = "android", test))]
+#[cfg_attr(test, allow(dead_code))]
+mod distribution;
 mod doors;
 mod event;
 mod favs;

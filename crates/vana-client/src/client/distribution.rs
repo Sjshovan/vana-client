@@ -1,0 +1,406 @@
+//! Shared mobile game-file pipeline. The launcher lists are data, never instructions to execute.
+use super::horizon::{self, Progress};
+use anyhow::{Context, Result, bail, ensure};
+use ring::digest::{self, SHA1_FOR_LEGACY_USE_ONLY, SHA256};
+use std::{
+    collections::{BTreeMap, HashSet},
+    fs,
+    io::{self, Read, Write},
+    path::{Path, PathBuf},
+    sync::atomic::{AtomicBool, AtomicUsize, Ordering},
+    time::Duration,
+};
+
+pub(super) const CAT: &str = "connect.catseyexi.com";
+pub(super) const EDEN: &str = "play.edenxi.com";
+const ORIGIN: &str = "https://launcher.catseyexi.com";
+const PARALLEL: usize = 4;
+const MAX_CHANGES: usize = 4096;
+const FFXI: &str = "SquareEnix/FINAL FANTASY XI";
+// Keep the archive reader available for compatibility testing. Build 535 fails command validation.
+#[cfg(test)]
+const EDEN_HASH: &str = "35e87170c5c344eff62e08a7b6a59f6b51cd6988353013e88b542103b1cd9722";
+
+#[derive(Debug)]
+struct Asset {
+    url: String,
+    tag: String,
+}
+type Assets = BTreeMap<String, Asset>;
+
+/// Normalize FFXI's mixed case names for Android's case-sensitive filesystems.
+/// Restrict the provider to numbered resources, the resource DLL, sound, and movies.
+fn asset_path(raw: &str) -> Result<Option<String>> {
+    let path = raw.replace('\\', "/");
+    ensure!(
+        path.len() <= 240
+            && path.split('/').all(|c| !matches!(c, "" | "." | "..")
+                && c.bytes().all(|b| b.is_ascii_alphanumeric() || b"_.- ".contains(&b))),
+        "Unsafe game asset path"
+    );
+    let lower = path.to_ascii_lowercase();
+    let parts: Vec<_> = lower.split('/').collect();
+    let number = |v: &str| !v.is_empty() && v.bytes().all(|b| b.is_ascii_digit());
+    let good = match parts.as_slice() {
+        ["ffximain.dll"] => return Ok(Some("FFXiMain.dll".into())),
+        ["ftable.dat" | "vtable.dat"] => return Ok(Some(lower.to_ascii_uppercase())),
+        [dir, rest @ ..] if dir.starts_with("rom") => {
+            let n = &dir[3..];
+            ensure!(n.is_empty() || number(n), "Invalid ROM directory");
+            match rest {
+                [d, file] => number(d) && file.strip_suffix(".dat").is_some_and(number),
+                [file] => {
+                    *file == "install.dat" || *file == format!("ftable{n}.dat") || *file == format!("vtable{n}.dat")
+                }
+                _ => false,
+            }
+        }
+        ["mov", file] => file.ends_with(".pmv") || *file == "music999.bgw",
+        [dir, .., file] if dir.strip_prefix("sound").is_some_and(|s| s.is_empty() || number(s)) => {
+            file.rsplit_once('.').is_some_and(|(_, e)| matches!(e, "spw" | "bgw" | "rme" | "rmp" | "rmw"))
+                || lower == "sound/win/se/_bitinfo.inf"
+        }
+        _ => false,
+    };
+    Ok(good.then(|| if lower.starts_with("rom") { lower.to_ascii_uppercase() } else { lower }))
+}
+
+fn add_manifest(map: &mut Assets, group: &str, text: &str) -> Result<()> {
+    let (folder, prefix) = match group {
+        "game" => ("Game", "FINAL FANTASY XI/"),
+        "ashita" => ("Ashita", "polplugins/DATs/catseyexi/"),
+        "cexi-ui" => ("cexi-ui", ""),
+        _ => bail!("Unknown download group"),
+    };
+    let mut seen = HashSet::new();
+    for line in text.lines().filter(|l| !l.is_empty()) {
+        let (raw, tag) = line.rsplit_once('=').context("Invalid server file list")?;
+        let path = raw.replace('\\', "/");
+        let Some(name) = path.strip_prefix(prefix) else { continue };
+        // Other programs, docs, scripts and personal folders never enter the installation.
+        if !name.to_ascii_lowercase().ends_with(".dat")
+            && !name.eq_ignore_ascii_case("FFXiMain.dll")
+            && !name.starts_with("mov/")
+            && !name.starts_with("sound")
+        {
+            continue;
+        }
+        let Some(key) = asset_path(name)? else { continue };
+        ensure!(tag.len() == 6 && tag.bytes().all(|b| b.is_ascii_hexdigit()), "Unexpected server checksum");
+        ensure!(seen.insert(key.clone()), "Duplicate file {key}");
+        ensure!(group == "game" || key != "FFXiMain.dll", "Unexpected overlay DLL");
+        map.insert(
+            key,
+            Asset {
+                url: format!("{ORIGIN}/builds/main/{folder}/{}", path.replace(' ', "%20")),
+                tag: tag.to_ascii_lowercase(),
+            },
+        );
+    }
+    Ok(())
+}
+fn lists(agent: &ureq::Agent, progress: &Progress) -> Result<Assets> {
+    let mut map = Assets::new();
+    for group in ["game", "ashita", "cexi-ui"] {
+        progress.check()?;
+        progress.note(format!("Reading CatsEyeXI file list • {group}"));
+        let mut response = agent.get(format!("{ORIGIN}/launcher/build_main_{group}.gz")).call()?;
+        let mut text = String::new();
+        let size = flate2::read::GzDecoder::new(response.body_mut().as_reader().take(8 << 20))
+            .take(16 << 20)
+            .read_to_string(&mut text)?;
+        ensure!(size < 16 << 20 && size > 0, "Invalid file list");
+        add_manifest(&mut map, group, &text)?;
+        if group == "game" {
+            ensure!(map.len() > 45000 && map.len() < 100000, "Incomplete game file list");
+        }
+    }
+    for key in ["FTABLE.DAT", "VTABLE.DAT", "FFXiMain.dll", "ROM10/VTABLE10.DAT", "ROM10/FTABLE10.DAT"] {
+        ensure!(map.contains_key(key), "Missing {key} in the server list");
+    }
+    Ok(map)
+}
+
+fn stream(input: &mut dyn Read, mut out: impl Write, limit: u64, progress: &Progress) -> Result<(String, String)> {
+    let mut sha = digest::Context::new(&SHA256);
+    let mut tag = digest::Context::new(&SHA1_FOR_LEGACY_USE_ONLY);
+    let mut buf = vec![0; 128 * 1024];
+    let mut len = 0;
+    loop {
+        progress.check()?;
+        let n = input.read(&mut buf)?;
+        if n == 0 {
+            break;
+        }
+        len += n as u64;
+        ensure!(len <= limit, "File exceeds expected size");
+        sha.update(&buf[..n]);
+        tag.update(&buf[..n]);
+        out.write_all(&buf[..n])?;
+    }
+    ensure!(len > 0, "Empty file");
+    out.flush()?;
+    let hex = |d: digest::Digest| d.as_ref().iter().map(|b| format!("{b:02x}")).collect::<String>();
+    Ok((hex(tag.finish())[..6].to_owned(), hex(sha.finish())))
+}
+
+fn parallel<T: Sync>(items: &[T], progress: &Progress, task: impl Fn(usize, &T) -> Result<()> + Sync) -> Result<()> {
+    let next = AtomicUsize::new(0);
+    let failed = AtomicBool::new(false);
+    std::thread::scope(|scope| {
+        let mut handles = Vec::new();
+        for _ in 0..PARALLEL.min(items.len()) {
+            handles.push(scope.spawn(|| {
+                while !failed.load(Ordering::Relaxed) {
+                    progress.check()?;
+                    let i = next.fetch_add(1, Ordering::Relaxed);
+                    let Some(item) = items.get(i) else { break };
+                    if let Err(e) = task(i, item) {
+                        failed.store(true, Ordering::Relaxed);
+                        return Err(e);
+                    }
+                }
+                Ok(())
+            }));
+        }
+        let mut result = Ok(());
+        for h in handles {
+            if let Err(e) = h.join().unwrap_or_else(|_| Err(anyhow::anyhow!("Download thread stopped")))
+                && result.is_ok()
+            {
+                result = Err(e)
+            }
+        }
+        result
+    })
+}
+
+/// Publish only complete streams. The Windows launcher's six-digit SHA-1 prefix is
+/// an update hint, not a signature. HTTPS authenticates the source.
+fn receive(root: &Path, rel: &str, input: &mut dyn Read, tag: &str, progress: &Progress) -> Result<()> {
+    let path = horizon::checked(root, Path::new(rel))?;
+    fs::create_dir_all(path.parent().unwrap())?;
+    let part = path.with_extension("vana-part");
+    ensure!(!part.is_symlink(), "Linked partial file");
+    let (actual, _) = stream(input, fs::File::create(&part)?, 1 << 30, progress)?;
+    ensure!(actual == tag, "Incomplete or outdated file {rel}");
+    fs::rename(part, path)?;
+    Ok(())
+}
+
+fn local_match(file: &Path, tag: &str, progress: &Progress) -> Result<bool> {
+    if !file.is_file() || file.metadata()?.len() == 0 {
+        return Ok(false);
+    }
+    ensure!(!file.is_symlink(), "Linked game file");
+    Ok(stream(&mut fs::File::open(file)?, io::sink(), 1 << 30, progress)?.0 == tag)
+}
+
+fn sync(
+    root: &Path,
+    source: &Path,
+    files: &Assets,
+    progress: &Progress,
+    fetch: impl Fn(&str, &Asset) -> Result<()> + Sync,
+) -> Result<()> {
+    let tasks: Vec<_> = files.iter().collect();
+    let missing = std::sync::Mutex::new(Vec::new());
+    let done = AtomicUsize::new(0);
+    parallel(&tasks, progress, |_, &(name, file)| {
+        let path = horizon::checked(root, Path::new(name))?;
+        if !local_match(&path, &file.tag, progress)? {
+            let local = if name == "FFXiMain.dll" {
+                crate::dat::ffximain(source)
+            } else {
+                horizon::checked(source, Path::new(name))?
+            };
+            if source != root && local_match(&local, &file.tag, progress)? {
+                receive(root, name, &mut fs::File::open(local)?, &file.tag, progress)?;
+            } else {
+                missing.lock().unwrap().push((name, file));
+            }
+        }
+        let n = done.fetch_add(1, Ordering::Relaxed) + 1;
+        if n % 100 == 0 {
+            progress.note(format!("Checking and reusing local files  •  {n} / {}", tasks.len()))
+        }
+        Ok(())
+    })?;
+    let missing = missing.into_inner().unwrap();
+    ensure!(
+        missing.len() <= MAX_CHANGES,
+        "{} files missing. Update the original game or choose a more recent base first.",
+        missing.len()
+    );
+    let downloaded = AtomicUsize::new(0);
+    progress.note(format!("Downloading changes  •  0 / {}", missing.len()));
+    parallel(&missing, progress, |_, &(name, file)| {
+        fetch(name, file)?;
+        let n = downloaded.fetch_add(1, Ordering::Relaxed) + 1;
+        progress.note(format!("Downloading changes  •  {n} / {}", missing.len()));
+        Ok(())
+    })
+}
+
+pub(super) fn catseye(root: &Path, source: &Path, progress: &Progress) -> Result<PathBuf> {
+    let agent = ureq::Agent::config_builder()
+        .https_only(true)
+        .max_redirects(0)
+        .user_agent(concat!("vana-client/", env!("CARGO_PKG_VERSION")))
+        .timeout_connect(Some(Duration::from_secs(15)))
+        .timeout_recv_body(Some(Duration::from_secs(90)))
+        .timeout_recv_response(Some(Duration::from_secs(45)))
+        .build()
+        .into();
+    let map = lists(&agent, progress)?;
+    let dest = root.join(FFXI);
+    horizon::managed_install(root, CAT, "catseye:main", || {
+        horizon::checked(root, Path::new(FFXI))?;
+        fs::create_dir_all(&dest)?;
+        sync(&dest, source, &map, progress, |name, asset| {
+            for attempt in 0..3 {
+                progress.check()?;
+                let result = agent.get(&asset.url).call();
+                match result {
+                    Ok(mut response) => {
+                        ensure!(response.status() == 200, "Unexpected HTTP response for {name}");
+                        return receive(&dest, name, &mut response.body_mut().as_reader(), &asset.tag, progress);
+                    }
+                    Err(ureq::Error::StatusCode(429)) => bail!("Server requested a pause. Resume later."),
+                    Err(ureq::Error::StatusCode(n)) if n < 500 => bail!("Server refused {name} (HTTP {n})."),
+                    Err(e) if attempt == 2 => return Err(e.into()),
+                    _ => std::thread::sleep(Duration::from_secs(1 << attempt)),
+                }
+            }
+            bail!("Could not download {name}")
+        })
+    })
+}
+
+#[cfg(test)]
+fn unpack_eden<R: Read + io::Seek>(pak: R, root: &Path, progress: &Progress) -> Result<()> {
+    let mut archive =
+        sevenz_rust2::ArchiveReader::new(pak, sevenz_rust2::Password::empty()).map_err(|e| anyhow::anyhow!("{e}"))?;
+    let mut count = 0;
+    let mut failed = None;
+    archive
+        .for_each_entries(|entry, rd| {
+            let mut write = || -> Result<()> {
+                progress.check()?;
+                let name = entry.name().replace('\\', "/");
+                if !entry.is_directory()
+                    && let Some(p) = name.strip_prefix("SquareEnix/FINAL FANTASY XI/")
+                    && let Some(path) = asset_path(p)?
+                {
+                    let rel = Path::new(FFXI).join(path);
+                    horizon::atomic(root, &rel, rd)?;
+                    ensure!(root.join(rel).metadata()?.len() == entry.size(), "Incomplete Eden asset");
+                    count += 1;
+                    if count % 100 == 0 {
+                        progress.note(format!("Installing Eden  •  {count} files"));
+                    }
+                } else {
+                    io::copy(rd, &mut io::sink())?;
+                }
+                Ok(())
+            };
+            if let Err(e) = write() {
+                failed = Some(e);
+                return Ok(false);
+            }
+            Ok(true)
+        })
+        .map_err(|e| anyhow::anyhow!("{e}"))?;
+    if let Some(e) = failed {
+        return Err(e);
+    }
+    ensure!(count > 45000, "Incomplete Eden game archive");
+    Ok(())
+}
+
+#[cfg(test)]
+fn eden(root: &Path, zip: &Path, progress: &Progress) -> Result<PathBuf> {
+    progress.note("Checking Eden535.zip…".into());
+    let mut archive = zip::ZipArchive::new(io::BufReader::new(fs::File::open(zip)?))?;
+    let mut pak = archive.by_name_seek("data.pak")?;
+    let (_, sha) = stream(&mut pak, io::sink(), 5_615_519_352, progress)?;
+    ensure!(sha == EDEN_HASH, "This file does not match Eden build 535. Use the original archive.");
+    io::Seek::rewind(&mut pak)?;
+    horizon::managed_install(root, EDEN, "eden:535", || unpack_eden(pak, root, progress))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    #[test]
+    fn sync_reuses_matches_and_retries_only_bad_assets() -> Result<()> {
+        let root = std::env::temp_dir().join(format!("vana-sync-{}", std::process::id()));
+        fs::create_dir(&root)?;
+        let src = root.join("base");
+        let dest = root.join("game");
+        fs::create_dir_all(src.join("ROM/0"))?;
+        fs::write(src.join("ROM/0/1.DAT"), b"abc")?;
+        let mut files = Assets::new();
+        add_manifest(&mut files, "game", "FINAL FANTASY XI/ROM/0/1.DAT=a9993e\nFINAL FANTASY XI/ROM/0/2.DAT=a9993e")?;
+        let p = Progress::default();
+        let fetch = |name: &str, a: &Asset| {
+            assert_eq!(name, "ROM/0/2.DAT");
+            receive(&dest, name, &mut &b"abc"[..], &a.tag, &p)
+        };
+        sync(&dest, &src, &files, &p, fetch)?;
+        assert!(receive(&dest, "ROM/0/2.DAT", &mut &b"bad"[..], "a9993e", &p).is_err());
+        sync(&dest, &src, &files, &p, |_, _| panic!("matching files should be reused"))?;
+        assert_eq!(fs::read(src.join("ROM/0/1.DAT"))?, b"abc");
+        assert!(!src.join("ROM/0/2.DAT").exists());
+        p.cancel.store(true, Ordering::Relaxed);
+        assert!(sync(&dest, &src, &files, &p, fetch).is_err());
+        fs::remove_dir_all(root)?;
+        Ok(())
+    }
+
+    #[test]
+    #[ignore = "requires locally downloaded CatsEyeXI manifests"]
+    fn official_catseye_manifests() -> Result<()> {
+        let dir = PathBuf::from(std::env::var("VANA_CX_MANIFESTS")?);
+        let mut files = Assets::new();
+        for group in ["game", "ashita", "cexi-ui"] {
+            let mut data = String::new();
+            flate2::read::GzDecoder::new(fs::File::open(dir.join(format!("build_main_{group}.gz")))?)
+                .read_to_string(&mut data)?;
+            add_manifest(&mut files, group, &data)?;
+        }
+        eprintln!("{} assets", files.len());
+        for key in ["FTABLE.DAT", "VTABLE.DAT", "FFXiMain.dll", "ROM10/VTABLE10.DAT", "ROM10/FTABLE10.DAT"] {
+            ensure!(files.contains_key(key), "Missing {key}");
+        }
+        ensure!(files.len() > 60000, "Unexpected number of files");
+        Ok(())
+    }
+
+    #[test]
+    #[ignore = "requires the official Eden535.zip and space for a temporary install"]
+    fn incompatible_eden535_is_never_marked_ready() -> Result<()> {
+        let file = PathBuf::from(std::env::var("VANA_EDEN_ARCHIVE")?);
+        let root = std::env::temp_dir().join(format!("vana-eden-test-{}", std::process::id()));
+        fs::create_dir(&root)?;
+        let result = eden(&root, &file, &Progress::default());
+        let blocked = horizon::incomplete(&root.join(FFXI));
+        fs::remove_dir_all(&root)?;
+        assert!(blocked);
+        assert!(result.unwrap_err().to_string().contains("Unrecognized command layout"));
+        Ok(())
+    }
+    #[test]
+    fn server_assets_use_the_game_path_and_isolate_the_pack() {
+        assert_eq!(asset_path("mov/music999.bgw").unwrap().as_deref(), Some("mov/music999.bgw"));
+        assert_eq!(asset_path("mov/helper.exe").unwrap(), None);
+        let mut files = std::collections::BTreeMap::new();
+        let list = "FINAL FANTASY XI\\ROM\\0\\4.DAT=111111\nFINAL FANTASY XI\\USER\\1\\data.dat=222222\nPlayOnlineViewer\\viewer.exe=333333";
+        add_manifest(&mut files, "game", list).unwrap();
+        assert_eq!(files.len(), 1);
+        assert!(files["ROM/0/4.DAT"].url.contains("/Game/FINAL%20FANTASY%20XI/ROM/0/4.DAT"));
+        add_manifest(&mut files, "ashita", "polplugins\\DATs\\catseyexi\\ROM\\0\\4.DAT=444444").unwrap();
+        assert_eq!(files["ROM/0/4.DAT"].tag, "444444");
+        assert!(add_manifest(&mut files, "game", "FINAL FANTASY XI/../USER/1.DAT=000000").is_err());
+    }
+}

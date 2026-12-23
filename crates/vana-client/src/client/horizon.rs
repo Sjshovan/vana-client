@@ -201,7 +201,33 @@ pub(super) fn plan(root: PathBuf, source: &str) -> Result<Plan> {
             items,
         });
     }
-    let p: Profile = fetch(source)?;
+    profile_plan(root, current, fetch(source)?)
+}
+
+/// Read and validate a discovery URL once, then show the exact plan awaiting approval.
+pub(super) fn from_url(base: PathBuf, source: &str) -> Result<(crate::config::ServerProfile, Plan)> {
+    import_profile(base, source, fetch(source)?)
+}
+
+fn import_profile(base: PathBuf, source: &str, p: Profile) -> Result<(crate::config::ServerProfile, Plan)> {
+    let profile =
+        crate::config::ServerProfile::new(&p.name, &p.server, 54231, 54230, 54001).map_err(anyhow::Error::msg)?;
+    ensure!(
+        !matches!(
+            profile.host.as_str(),
+            super::server_picker::HORIZON | super::distribution::CAT | super::distribution::EDEN
+        ),
+        "Use the built-in server entry"
+    );
+    let root = base.join(profile.key().replace(':', "_"));
+    let current = state(&root, source)?;
+    let plan = profile_plan(root, current, p)?;
+    plan.check_host(&profile.host)?;
+    Ok((profile, plan))
+}
+
+fn profile_plan(root: PathBuf, current: State, p: Profile) -> Result<Plan> {
+    let have = current.build;
     ensure!(
         p.format == 1
             && !p.server.is_empty()
@@ -346,7 +372,7 @@ fn selected(raw: &str) -> Result<Option<PathBuf>> {
     Ok(Some(out))
 }
 
-fn checked(root: &Path, rel: &Path) -> Result<PathBuf> {
+pub(super) fn checked(root: &Path, rel: &Path) -> Result<PathBuf> {
     let mut p = root.to_owned();
     for c in rel.components() {
         ensure!(matches!(c, std::path::Component::Normal(_)), "Unexpected path");
@@ -356,7 +382,7 @@ fn checked(root: &Path, rel: &Path) -> Result<PathBuf> {
     Ok(p)
 }
 
-fn atomic(root: &Path, rel: &Path, input: &mut impl Read) -> Result<()> {
+pub(super) fn atomic(root: &Path, rel: &Path, input: &mut (impl Read + ?Sized)) -> Result<()> {
     let dest = checked(root, rel)?;
     fs::create_dir_all(dest.parent().unwrap())?;
     let tmp = root.join(".vana-write");
@@ -510,11 +536,11 @@ pub(super) struct Progress {
     pub(super) message: Mutex<String>,
 }
 impl Progress {
-    fn check(&self) -> Result<()> {
+    pub(super) fn check(&self) -> Result<()> {
         ensure!(!self.cancel.load(Ordering::Relaxed), "Stopped. Check again to resume before playing.");
         Ok(())
     }
-    fn note(&self, text: String) {
+    pub(super) fn note(&self, text: String) {
         *self.message.lock().unwrap() = text;
     }
     fn bytes(&self, a: &Archive, n: u64) {
@@ -531,6 +557,28 @@ impl Progress {
 fn save(root: &Path, s: &State) -> Result<()> {
     let file = if s.source.is_empty() { MARK } else { OTHER };
     atomic(root, Path::new(file), &mut serde_json::to_vec(s)?.as_slice())
+}
+
+/// New providers share the same ownership and interrupted-install checks as archives.
+pub(super) fn managed_install(
+    root: &Path,
+    host: &str,
+    source: &str,
+    write: impl FnOnce() -> Result<()>,
+) -> Result<PathBuf> {
+    let mut state = state(root, source)?;
+    ensure!(state.server.is_empty() || state.server == host, "Server folder in use");
+    fs::create_dir_all(root)?;
+    state.server = host.into();
+    state.pending = Some(1);
+    save(root, &state)?;
+    write()?;
+    validate_game(root, false)?;
+    state.pending = None;
+    state.build = 1;
+    save(root, &state)?;
+    crate::dat::dll_files_changed();
+    Ok(root.join("SquareEnix"))
 }
 
 fn unpack(root: &Path, path: &Path, a: &Archive, progress: &Progress) -> Result<()> {
@@ -854,6 +902,27 @@ pub use view::{Choice, Installer};
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn custom_profile_prompts_before_creating_an_isolated_install() {
+        let root = std::env::temp_dir().join(format!("vana-preview-{}", std::process::id()));
+        let profile = |host: &str, build: u32| {
+            let doc = serde_json::json!({"name":"Island","server":host,"format":1,"archives":[
+                {"build":build,"version":"1.0","size":1024,"url":"https://files.example.org/base.zip","sha256":"a".repeat(64)}
+            ]});
+            super::import_profile(
+                root.clone(),
+                "https://files.example.org/profile.json",
+                serde_json::from_value(doc).unwrap(),
+            )
+        };
+        let (endpoint, plan) = profile("play.example.org", 1).unwrap();
+        assert_eq!(endpoint.host, "play.example.org");
+        assert_eq!(plan.folder(), root.join("play.example.org/SquareEnix"));
+        assert!(plan.update().is_some() && !root.exists());
+        assert!(profile("play.example.org", 2).is_err());
+        assert!(profile("play.horizonxi.com", 1).is_err());
+        assert!(profile("../elsewhere", 1).is_err());
+    }
     use super::*;
 
     #[test]
