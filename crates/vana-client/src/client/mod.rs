@@ -9720,10 +9720,14 @@ impl App {
             let _ = cfg.enter_server_game_dir();
         }
         let phase = Phase::login(&cfg);
+        let launcher = cfg!(target_os = "android") && !drive.driven();
+        #[cfg(target_os = "android")]
+        let server_picker = launcher.then(|| server_picker::Picker::dashboard(&cfg));
         // Config 0022 (FUN_10010d20 state 1): the opening movie before the title; in a test drive only with FFXI_OPENING.
-        let opening = (cfg.tool("0022") != 0 && (!drive.driven() || std::env::var_os("FFXI_OPENING").is_some()))
-            .then(|| opening::Opening::open(&cfg.ffxi_dir().join("mov")))
-            .flatten();
+        let opening =
+            (!launcher && cfg.tool("0022") != 0 && (!drive.driven() || std::env::var_os("FFXI_OPENING").is_some()))
+                .then(|| opening::Opening::open(&cfg.ffxi_dir().join("mov")))
+                .flatten();
         let installed = crate::dat::installed(&cfg.ffxi_dir());
         let monitor = cfg.monitor.clone();
         // The executable's path while it is still the running file (a restart after an update needs it).
@@ -9888,7 +9892,7 @@ impl App {
             #[cfg(target_os = "android")]
             game_data: None,
             #[cfg(target_os = "android")]
-            server_picker: None,
+            server_picker,
             update_ui: None,
             viewer_asked: false,
             whats_new,
@@ -10350,6 +10354,10 @@ impl App {
 
     /// Music for the current screen and the zone, the music task's ticks, and creator foley.
     fn update_audio(&mut self, dt: f32) {
+        #[cfg(target_os = "android")]
+        if self.server_picker.as_ref().is_some_and(|p| p.in_launcher()) {
+            return;
+        }
         // Config-tool 0007 = 0: the sound system is never started (FUN_100347d0).
         if !self.audio_tried && self.cfg.tool("0007") != 0 {
             self.audio_tried = true;
@@ -16574,13 +16582,42 @@ impl App {
         if let Some(picker) = self.server_picker.as_mut() {
             self.ui_drawn = true;
             self.lobby_ime.set(None);
+            let launcher = picker.in_launcher();
             match picker.show(ctx, &self.cfg) {
                 server_picker::Action::Stay => {}
+                server_picker::Action::Close if launcher => self.exit_requested = true,
                 server_picker::Action::Close => self.server_picker = None,
+                server_picker::Action::Play => {
+                    self.server_picker = None;
+                    self.touch_pad.release();
+                    self.opening = (self.cfg.tool("0022") != 0)
+                        .then(|| opening::Opening::open(&self.cfg.ffxi_dir().join("mov")))
+                        .flatten();
+                    self.scene_loads();
+                }
+                server_picker::Action::Manual => {
+                    self.server_picker = None;
+                    self.touch_pad.release();
+                    self.first_run = Some(firstrun::FirstRun::manual(self.cfg.game_dir.clone()));
+                }
+                server_picker::Action::Toggle(key) => {
+                    match key {
+                        "modern" => self.cfg.modern_ui = !self.cfg.modern_ui,
+                        "tools" => {
+                            self.touch_pad.release();
+                            self.cfg.lotekkie_tools = !self.cfg.lotekkie_tools;
+                        }
+                        _ => self.cfg.set_tool(key, u32::from(self.cfg.tool(key) == 0)),
+                    }
+                    if let Err(e) = self.cfg.save() {
+                        picker.note = format!("Could not save settings: {e}");
+                    }
+                }
                 server_picker::Action::Use(p, dir) => {
                     self.server_picker = None;
                     self.touch_pad.release();
-                    let first = self.first_run.take().is_some();
+                    let first =
+                        self.first_run.take().is_some() || !self.cfg.installed || !crate::android_fs::setup_done();
                     let retail = is_playonline(&p.host);
                     if retail {
                         self.cfg.select_retail()
@@ -16594,6 +16631,9 @@ impl App {
                         self.android_use_game_dir(dir);
                     } else {
                         self.android_reload_profile();
+                    }
+                    if launcher || first {
+                        self.server_picker = Some(server_picker::Picker::dashboard(&self.cfg));
                     }
                     self.window_dirty = true;
                     self.scene_loads();
@@ -16618,6 +16658,7 @@ impl App {
                             self.phase = Phase::login(&self.cfg);
                         }
                         self.android_use_game_dir(dir);
+                        self.server_picker = Some(server_picker::Picker::dashboard(&self.cfg));
                         self.window_dirty = true;
                         self.scene_loads();
                     }
@@ -19453,6 +19494,10 @@ impl App {
     /// The scenes behind the lobby and the game UI load as they are wanted: the title flyover, the select ring, the
     /// creator's backdrop and dancer, the nation step's flyover.
     fn scene_loads(&mut self) {
+        #[cfg(target_os = "android")]
+        if self.server_picker.as_ref().is_some_and(|p| p.in_launcher()) {
+            return;
+        }
         if self.game_ui_state == LoadState::Idle {
             self.load_game_ui();
         }
@@ -20039,6 +20084,7 @@ impl App {
                     self.ui(ui.ctx(), size);
                     #[cfg(target_os = "android")]
                     if self.cfg.lotekkie_tools
+                        && self.server_picker.as_ref().is_none_or(|p| p.pad_visible())
                         && (self.first_run.is_none() || self.server_picker.is_some())
                         && self.opening.is_none()
                         && !matches!(&self.phase,Phase::World(w) if lua::mobile_picker::open(w))
@@ -22982,6 +23028,7 @@ impl ApplicationHandler for App {
             WindowEvent::Focused(false) | WindowEvent::Resized(_) => self.touch_pad.release(),
             WindowEvent::Touch(t)
                 if self.cfg.lotekkie_tools
+                    && self.server_picker.as_ref().is_none_or(|p| p.pad_visible())
                     && self.opening.is_none()
                     && (self.first_run.is_none() || self.server_picker.is_some()) =>
             {

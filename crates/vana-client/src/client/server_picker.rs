@@ -1,5 +1,6 @@
 //! A shared touch and controller picker on the Android setup and sign-in screens.
-use super::{firstrun, folder_pick, horizon, modern};
+mod dashboard;
+use super::{distribution, firstrun, folder_pick, horizon, modern};
 use crate::config::{self, Config, ServerProfile};
 use egui::{Align2, Color32 as C, FontId, Key, Rect, RichText, Stroke, StrokeKind, Ui, vec2};
 use std::{
@@ -36,11 +37,11 @@ fn preset(name: &str, host: &str) -> ServerProfile {
 fn guide(host: &str) -> Option<(&'static str, &'static str)> {
     match host {
         "connect.catseyexi.com" => Some((
-            "Create a character on the website. Import the prepared game folder. Login is untested.",
+            "Install here or use an existing folder. Create a character on the server website. Login is untested.",
             "https://catseyexi.com/download",
         )),
         "play.edenxi.com" => Some((
-            "Prepare the Eden files on PC, then copy the game folder. Eden uses its own loader. Login is untested.",
+            "Eden 535 uses incompatible command IDs. Import a separately updated copy and check the files before playing. Sign-in is untested.",
             "https://edenxi.com/install",
         )),
         HORIZON => Some((
@@ -54,11 +55,17 @@ fn guide(host: &str) -> Option<(&'static str, &'static str)> {
 pub enum Action {
     Stay,
     Close,
+    Play,
+    Manual,
+    Toggle(&'static str),
     Use(ServerProfile, PathBuf),
 }
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 enum Page {
+    Dashboard,
+    Preferences,
+    Install,
     Storage,
     Home,
     Details,
@@ -120,11 +127,17 @@ fn inspect(dir: &Path, progress: &horizon::Progress) -> anyhow::Result<Inspectio
 
 enum Finished {
     Ready(PathBuf),
+    Profile(ServerProfile, horizon::Plan),
     Review(horizon::Plan),
     Inspected(Inspection),
 }
 
 pub struct Picker {
+    launcher: bool,
+    show_pad: bool,
+    ready_cache: Option<(std::time::Instant, bool)>,
+    art: Option<egui::TextureHandle>,
+    import_profile: bool,
     page: Page,
     setup: bool,
     nav: Nav,
@@ -135,7 +148,7 @@ pub struct Picker {
     form: Form,
     cwd: PathBuf,
     source: String,
-    note: String,
+    pub(super) note: String,
     inspect_from: Page,
     inspection: Option<Inspection>,
     plan: Option<horizon::Plan>,
@@ -320,7 +333,12 @@ impl Picker {
         let home_row = entries.iter().position(|p| p.key() == active.key()).unwrap_or(0);
         Self {
             chosen: entries[home_row].clone(),
-            nav: Nav { row: home_row, count: entries.len() + 1, ..Default::default() },
+            launcher: false,
+            show_pad: false,
+            ready_cache: None,
+            art: None,
+            import_profile: false,
+            nav: Nav { row: home_row, count: entries.len() + 2, ..Default::default() },
             entries,
             home_row,
             opening: true,
@@ -357,6 +375,9 @@ impl Picker {
     }
     fn title(&self) -> &str {
         match self.page {
+            Page::Dashboard => "Vana Client",
+            Page::Preferences => "Settings",
+            Page::Install => "Game files",
             Page::Storage => "Set up Vana",
             Page::Home if self.setup => "Choose a server",
             Page::Home => "Servers",
@@ -372,11 +393,16 @@ impl Picker {
     }
     fn go(&mut self, page: Page) {
         self.page = page;
+        self.ready_cache = None;
         self.note.clear();
         self.nav = Nav { row: if page == Page::Home { self.home_row } else { 0 }, ..Default::default() };
     }
     fn back(&mut self) -> Action {
         match self.page {
+            Page::Dashboard => return Action::Close,
+            Page::Storage | Page::Home | Page::Preferences if self.launcher => self.go(Page::Dashboard),
+            Page::Manifest if self.import_profile => self.go(Page::Home),
+            Page::Review if self.import_profile => self.go(Page::Manifest),
             Page::Storage | Page::Home => return Action::Close,
             Page::Busy => return Action::Stay,
             Page::Custom | Page::Details => self.go(Page::Home),
@@ -456,7 +482,54 @@ impl Picker {
         }));
     }
 
+    fn install_catseye(&mut self, cfg: &Config) {
+        let storage = folder_pick::storage_root();
+        let root = storage.join("Game/Vana/Servers").join(self.chosen.key().replace(':', "_"));
+        let main = cfg.main_ffxi_dir();
+        let base = self.base_dir();
+        let target = root.join("SquareEnix/FINAL FANTASY XI");
+        let mut source = [
+            main,
+            storage.join("Game/FFXI-ready/Program Files/PlayOnline/SquareEnix/FINAL FANTASY XI"),
+            base.join("FINAL FANTASY XI"),
+        ]
+        .into_iter()
+        .find(|f| firstrun::install_complete(f) && !horizon::managed(f));
+        if source.is_none()
+            && horizon::installed_source(&root.join("SquareEnix")).as_deref() == Some("catseye:main")
+            && target.join("VTABLE.DAT").is_file()
+        {
+            source = Some(target);
+        }
+        self.progress = Default::default();
+        let progress = self.progress.clone();
+        let base_progress = Arc::new(crate::install::Progress::default());
+        if source.is_none() {
+            self.base = Some(base_progress.clone())
+        }
+        self.go(Page::Busy);
+        self.worker = Some(std::thread::spawn(move || {
+            let source = if let Some(p) = source {
+                p
+            } else {
+                anyhow::ensure!(
+                    !base.is_symlink()
+                        && (!base.exists()
+                            || firstrun::interrupted_install(&base)
+                            || std::fs::read_dir(&base)?.next().is_none()),
+                    "Base folder already contains other files."
+                );
+                firstrun::run(&base, &base_progress)?;
+                base.join("FINAL FANTASY XI")
+            };
+            let folder = distribution::catseye(&root, &source, &progress)?;
+            Ok(Finished::Ready(folder))
+        }));
+    }
     pub fn show(&mut self, ctx: &egui::Context, cfg: &Config) -> Action {
+        if self.page == Page::Dashboard {
+            return self.home(ctx, cfg);
+        }
         #[cfg(target_os = "android")]
         if self.page == Page::Storage {
             self.storage_access(crate::android_fs::poll_all_files_access() == Some(true));
@@ -573,6 +646,30 @@ impl Picker {
     }
     fn content(&mut self, ui: &mut Ui, u: f32, cfg: &Config) -> Action {
         match self.page {
+            Page::Dashboard => unreachable!(),
+            Page::Preferences => {
+                for (label, key, on) in [
+                    ("Opening movie", "0022", cfg.tool("0022") != 0),
+                    ("Game sound", "0007", cfg.tool("0007") != 0),
+                    ("Modern interface", "modern", cfg.modern_ui),
+                    ("LoTekkie’s Tools", "tools", cfg.lotekkie_tools),
+                ] {
+                    if self.nav.button(ui, u, &format!("{label}     {}", if on { "On" } else { "Off" }), "") {
+                        return Action::Toggle(key);
+                    }
+                }
+                if self.nav.button(ui, u, "Advanced setup", "Manual installation and recovery") {
+                    return Action::Manual;
+                }
+            }
+            Page::Install => {
+                ui.label("Reuse matching game files and download CatsEyeXI changes. If needed, the original game will download first. Allow 35 GB for a fresh setup.");
+                ui.label("Keep Vana open. Your other servers keep their own files.");
+                if self.nav.button(ui, u, "Install or update CatsEyeXI", "Use a separate game folder") {
+                    self.install_catseye(cfg);
+                    return Action::Stay;
+                }
+            }
             Page::Storage => {
                 ui.label(
                     RichText::new("Install and play on this device").size(18. * u).color(self.theme.color("text")),
@@ -589,6 +686,7 @@ impl Picker {
                 );
             }
             Page::Home => {
+                self.import_profile = false;
                 for (i, p) in self.entries.iter().enumerate() {
                     let bound = cfg.server_game_dirs.contains_key(&p.key());
                     let detail = if p.host == RETAIL {
@@ -597,8 +695,10 @@ impl Picker {
                         format!("{}   /   Saved", p.host)
                     } else if p.host == HORIZON {
                         "Download on phone  /  Complete game and updates".into()
-                    } else if guide(&p.host).is_some() {
-                        "Import only  /  Login untested".into()
+                    } else if p.host == distribution::CAT {
+                        "Download on phone  /  Experimental".into()
+                    } else if p.host == distribution::EDEN {
+                        "Import only  /  Build 535 incompatible".into()
                     } else {
                         p.host.clone()
                     };
@@ -610,8 +710,14 @@ impl Picker {
                         return Action::Stay;
                     }
                 }
+                if self.nav.button(ui, u, "Add from URL", "Use a server owner’s HTTPS profile") {
+                    self.import_profile = true;
+                    self.source.clear();
+                    self.go(Page::Manifest);
+                    return Action::Stay;
+                }
                 if self.nav.button(ui, u, "+  Custom server", "Base game or server download  /  Custom host") {
-                    self.home_row = self.entries.len();
+                    self.home_row = self.entries.len() + 1;
                     self.go(Page::Custom);
                 }
             }
@@ -672,7 +778,18 @@ impl Picker {
                     }
                 }
                 let official = host == HORIZON && info.is_some();
-                if official || !retail && source.as_ref().is_some_and(|s| !s.is_empty()) {
+                if info.is_some() && host == distribution::CAT {
+                    let label = if source.as_deref() == Some("catseye:main") {
+                        "Check for updates"
+                    } else {
+                        "Install CatsEyeXI"
+                    };
+                    if self.nav.button(ui, u, label, "Separate installation  /  Experimental") {
+                        self.go(Page::Install);
+                        return Action::Stay;
+                    }
+                }
+                if official || !retail && source.as_ref().is_some_and(|s| s.starts_with("https://")) {
                     let src = if official { String::new() } else { source.clone().unwrap() };
                     if self.nav.button(
                         ui,
@@ -718,11 +835,12 @@ impl Picker {
                             "HTTPS profile supplied by the server owner",
                         )
                     {
+                        self.import_profile = false;
                         self.go(Page::Manifest);
                         return Action::Stay;
                     }
                 }
-                if self.home_row == self.entries.len() && self.nav.button(ui, u, "Edit connection", "") {
+                if self.home_row == self.entries.len() + 1 && self.nav.button(ui, u, "Edit connection", "") {
                     self.go(Page::Custom);
                 }
             }
@@ -760,6 +878,14 @@ impl Picker {
                     let src = self.source.trim().to_owned();
                     if !src.starts_with("https://") || src.contains('@') || src.contains('?') || src.contains('#') {
                         self.note = "Use an HTTPS URL without credentials, query or fragment.".into();
+                    } else if self.import_profile {
+                        let root = folder_pick::storage_root().join("Game/Vana/Servers");
+                        self.progress = Default::default();
+                        self.go(Page::Busy);
+                        self.worker = Some(std::thread::spawn(move || {
+                            let (p, plan) = horizon::from_url(root, &src)?;
+                            Ok(Finished::Profile(p, plan))
+                        }));
                     } else {
                         self.check(
                             folder_pick::storage_root()
@@ -782,6 +908,7 @@ impl Picker {
             Page::Review => {
                 let plan = self.plan.as_ref().unwrap();
                 let dir = plan.folder();
+                ui.label(format!("{}  /  {}", self.chosen.name, self.chosen.host));
                 ui.label(dir.display().to_string());
                 if !plan.catalogue().is_empty() {
                     ui.label(format!("Optional catalogue: {}", plan.catalogue()));
@@ -844,7 +971,9 @@ impl Picker {
             }
             Page::Busy => {
                 ui.ctx().request_repaint_after(std::time::Duration::from_millis(120));
-                if let Some(p) = self.base.as_ref() {
+                if let Some(p) = self.base.as_ref()
+                    && self.progress.message.lock().unwrap().is_empty()
+                {
                     ui.label(p.phase.lock().unwrap().clone());
                     ui.add(egui::ProgressBar::new(p.fraction()).show_percentage());
                 } else {
@@ -863,6 +992,11 @@ impl Picker {
                         .join()
                         .unwrap_or_else(|_| Err(anyhow::anyhow!("Installation stopped.")));
                     match result {
+                        Ok(Finished::Profile(p, plan)) => {
+                            self.chosen = p;
+                            self.plan = Some(plan);
+                            self.go(Page::Review);
+                        }
                         Ok(Finished::Review(plan)) => {
                             self.plan = Some(plan);
                             self.go(Page::Review);
@@ -876,7 +1010,11 @@ impl Picker {
                             return self.select(&dir);
                         }
                         Err(e) => {
-                            self.go(Page::Details);
+                            self.go(if self.import_profile && self.source.starts_with("https://") {
+                                Page::Manifest
+                            } else {
+                                Page::Details
+                            });
                             self.note = format!("{e:#}");
                         }
                     }
@@ -905,6 +1043,21 @@ mod tests {
     use egui::{Event, Key, RawInput};
 
     #[test]
+    fn dashboard_keeps_play_separate_from_setup() {
+        let cfg = Config { game_dir: PathBuf::new(), ..Default::default() };
+        let mut p = Picker::dashboard(&cfg);
+        assert_eq!(p.page, Page::Dashboard);
+        assert!(matches!(p.primary(&cfg), Action::Stay));
+        assert_eq!(p.page, Page::Storage);
+        p.storage_access(true);
+        assert_eq!(p.page, Page::Home);
+        assert!(matches!(p.back(), Action::Stay));
+        assert_eq!(p.page, Page::Dashboard);
+        assert_eq!(dashboard::step(0, Key::ArrowRight), 1);
+        assert_eq!(dashboard::step(1, Key::ArrowDown), 3);
+    }
+
+    #[test]
     fn server_profiles_check_real_folder_and_reject_cross_server_import() {
         let scratch = std::env::temp_dir().join(format!("vana-profile-{}", std::process::id()));
         let root = scratch.join("SquareEnix");
@@ -916,8 +1069,13 @@ mod tests {
         }
         let p = preset("Home", "home.example");
         assert_eq!(checked_folder(&game, &p), Ok(root.clone()));
+        let mut cfg = Config { game_dir: root.clone(), installed: true, ..Default::default() };
+        cfg.select_profile(&p, root.clone());
+        let mut home = Picker::dashboard(&cfg);
+        assert!(matches!(home.primary(&cfg), Action::Play));
         std::fs::write(scratch.join(".horizon-vana.json"), br#"{"format":"horizon-vana-1","build":27}"#).unwrap();
         assert!(checked_folder(&root, &p).is_err());
+        assert!(matches!(home.primary(&cfg), Action::Stay));
         assert!(checked_folder(&root, &horizon_profile()).is_ok());
         std::fs::write(scratch.join(".horizon-vana.json"), br#"{"format":"horizon-vana-1","build":27,"pending":28}"#)
             .unwrap();

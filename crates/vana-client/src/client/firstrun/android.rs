@@ -120,6 +120,12 @@ impl FirstRun {
         }
     }
 
+    pub fn manual(game_dir: PathBuf) -> Self {
+        let mut setup = Self::new(game_dir);
+        setup.open_servers = false;
+        setup
+    }
+
     pub fn new(game_dir: PathBuf) -> Self {
         // Configs from before shared storage kept the game in app storage.
         let game_dir =
