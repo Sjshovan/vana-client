@@ -23,6 +23,9 @@ play on a phone without a controller or keyboard.
 
 ## What this fork adds
 
+- **[Server profiles](docs/android-server-installs.md)** are in the Android source preview. Open **Server**
+  at login to choose a server or add your own. The picker works by touch and with the D-pad. You can check
+  local files before signing in. CatsEyeXI and Eden are experimental imports with unverified logins.
 - **[LoTekkie’s Tools](docs/gamepad.md#android-touch-controller)** puts Gamepad, Navigator and Mini Map
   in one drawer. Tap the grid tab to open it or drag it to any edge. The gear next to **About** lets
   you preview drawer opacity and turn on **All Maps** (off by default).
@@ -39,13 +42,8 @@ play on a phone without a controller or keyboard.
 
 ## What’s next
 
-You can already assign a different game folder to each server. I want to make switching between
-servers as simple as picking a profile at login.
-
-- **Multiple server profiles.** Save a server address, account and game folder together under a name
-  you choose, much like profiles in Ashita or Windower. I’m also exploring fingerprint unlock for saved logins.
-- **Updates by profile.** Check for updates from the login screen and patch just the selected
-  installation. Where servers use identical files, I’d like to share those files to save space on your phone.
+- **More server support.** I’m looking into more update sources, fingerprint unlock for saved logins
+  and ways to share identical files without mixing server patches.
 - **Smarter voice input.** I’m improving how speech-to-text recognises FFXI phrases, commands, emotes,
   chat channels and zone names, even when your phone mishears a word. You’ll still review the message
   before sending it.
