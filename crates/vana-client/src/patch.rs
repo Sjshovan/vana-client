@@ -175,6 +175,8 @@ fn version_request(tags: &[u8; 8], applied: Option<&str>) -> Vec<u8> {
 
 pub struct Session {
     s: TcpStream,
+    /// Only long patch transfers may reconnect. Login checks keep their short timeout.
+    endpoint: Option<(Service, Option<String>)>,
     tags: [u8; 8],
     /// When the last file request went out (retail's +0x7778ec, set at the connect and at every request).
     asked: Instant,
@@ -184,6 +186,39 @@ pub struct Session {
 
 /// A download connection idle this long gets a version frame before the next file (FUN_10021f15: 60000 ms).
 const KEEP_ALIVE: Duration = Duration::from_secs(60);
+
+fn retry_transfer<T>(mut attempt: impl FnMut(bool) -> Result<T>) -> Result<T> {
+    use std::io::ErrorKind::*;
+    let mut delays = [1, 2, 4, 8].into_iter();
+    let mut reconnect = false;
+    loop {
+        let error = match attempt(reconnect) {
+            Ok(value) => return Ok(value),
+            Err(error) => error,
+        };
+        let temporary = error.downcast_ref::<std::io::Error>().is_some_and(|e| {
+            matches!(
+                e.kind(),
+                Interrupted
+                    | TimedOut
+                    | WouldBlock
+                    | UnexpectedEof
+                    | BrokenPipe
+                    | NotConnected
+                    | ConnectionAborted
+                    | ConnectionReset
+                    | ConnectionRefused
+                    | NetworkDown
+                    | NetworkUnreachable
+                    | HostUnreachable
+            )
+        });
+        let Some(delay) = delays.next().filter(|_| temporary) else { return Err(error) };
+        log::warn!("patch connection interrupted ({error:#}), reconnecting in {delay}s");
+        std::thread::sleep(Duration::from_secs(delay));
+        reconnect = true;
+    }
+}
 
 impl Session {
     pub fn connect() -> Result<Self> {
@@ -198,6 +233,17 @@ impl Session {
 
     /// [`Session::connect_to`] for any service.
     pub fn open(service: Service, host: Option<&str>, applied: Option<&str>) -> Result<Self> {
+        let s = retry_transfer(|_| Self::socket(service, host))?;
+        Ok(Self {
+            s,
+            endpoint: Some((service, host.map(str::to_owned))),
+            tags: service.tags,
+            asked: Instant::now(),
+            alive: version_request(&service.tags, applied),
+        })
+    }
+
+    fn socket(service: Service, host: Option<&str>) -> Result<TcpStream> {
         let port = service.port;
         let named = host.and_then(|h| TcpStream::connect((h, port)).ok());
         let s = match named {
@@ -207,7 +253,7 @@ impl Session {
         };
         s.set_read_timeout(Some(Duration::from_secs(120)))?;
         s.set_write_timeout(Some(Duration::from_secs(120)))?;
-        Ok(Self { s, tags: service.tags, asked: Instant::now(), alive: version_request(&service.tags, applied) })
+        Ok(s)
     }
 
     /// A connection for one quick exchange (a log-in's Viewer check): 15 s to connect, 30 s to answer, as the
@@ -222,7 +268,7 @@ impl Session {
                     s.set_read_timeout(Some(Duration::from_secs(30)))?;
                     s.set_write_timeout(Some(Duration::from_secs(30)))?;
                     let alive = version_request(&service.tags, None);
-                    return Ok(Self { s, tags: service.tags, asked: Instant::now(), alive });
+                    return Ok(Self { s, endpoint: None, tags: service.tags, asked: Instant::now(), alive });
                 }
                 Err(e) => last = Some(e),
             }
@@ -232,6 +278,20 @@ impl Session {
     }
 
     fn exchange(&mut self, req: &[u8], want: u32) -> Result<Vec<u8>> {
+        if self.endpoint.is_none() {
+            return self.exchange_once(req, want);
+        }
+        // Each read request includes its own offset. Replay only the interrupted frame on a fresh socket.
+        retry_transfer(|reconnect| {
+            if reconnect && let Some((service, host)) = &self.endpoint {
+                self.s = Self::socket(*service, host.as_deref())?;
+                self.asked = Instant::now();
+            }
+            self.exchange_once(req, want)
+        })
+    }
+
+    fn exchange_once(&mut self, req: &[u8], want: u32) -> Result<Vec<u8>> {
         self.s.write_all(req)?;
         let mut head = [0u8; 4];
         self.s.read_exact(&mut head)?;
@@ -1119,6 +1179,26 @@ mod tests {
     /// away), then the stamp and patch.ver last; a game plan writes no patch.ver.
     #[test]
     fn viewer_update_against_a_mock() {
+        viewer_update(false);
+    }
+
+    #[test]
+    fn update_recovers_dropped_connection_without_replaying_completed_file() {
+        viewer_update(true);
+    }
+
+    #[test]
+    fn patch_refusals_are_final() {
+        let mut calls = 0;
+        let result: Result<()> = retry_transfer(|_| {
+            calls += 1;
+            bail!("patch server rejected the request")
+        });
+        assert!(result.is_err());
+        assert_eq!(calls, 1);
+    }
+
+    fn viewer_update(disconnect: bool) {
         use std::net::TcpListener;
         let files: [(&str, &[u8]); 3] =
             [("viewer/com/app.dll", b"MZ app"), ("data/x.txt", b"hello"), ("EU/env.dat", b"eu")];
@@ -1143,7 +1223,8 @@ mod tests {
         let port = l.local_addr().unwrap().port();
         let server = std::thread::spawn(move || {
             let mut asked = Vec::new();
-            for c in l.incoming().take(3) {
+            let mut drop_once = disconnect;
+            for c in l.incoming().take(if disconnect { 4 } else { 3 }) {
                 let mut c = c.unwrap();
                 loop {
                     let mut head = [0u8; 4];
@@ -1172,6 +1253,11 @@ mod tests {
                             let n = u32::from_le_bytes(b[16..20].try_into().unwrap()) as usize;
                             let path = std::str::from_utf8(&b[20..20 + n - 1]).unwrap().to_string();
                             let name = path.strip_prefix("20261022_0/Direct/").unwrap().strip_suffix(".slc").unwrap();
+                            if drop_once && asked.len() == 1 {
+                                drop_once = false;
+                                c.write_all(&[32, 0]).unwrap();
+                                break;
+                            }
                             asked.push(name.to_string());
                             let data = files.iter().find(|f| f.0 == name).unwrap().1;
                             let mut r = 0u32.to_le_bytes().to_vec();
@@ -1189,7 +1275,7 @@ mod tests {
             asked
         });
         let service = Service { host: "127.0.0.1", port, ..VIEWER };
-        let root = std::env::temp_dir().join(format!("vana-patch-viewer-{}", std::process::id()));
+        let root = std::env::temp_dir().join(format!("vana-patch-viewer-{disconnect}-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&root);
         let server_version = Session::open(service, None, None).unwrap().version(None).unwrap();
         assert_eq!(installed_version(&root, VIEWER), None);
