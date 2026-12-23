@@ -79,7 +79,19 @@ impl Client {
         }
     }
 
-    pub(crate) fn get(&self, url: &str, cancel: &AtomicBool) -> Result<ureq::Body> {
+    #[cfg(test)]
+    fn get(&self, url: &str, cancel: &AtomicBool) -> Result<ureq::Body> {
+        self.fetch(url, cancel, Ok)
+    }
+
+    /// A successful status can still be followed by a broken stream. Each attempt
+    /// gets its own body and starts its temporary output over, under the same gate.
+    pub(crate) fn fetch<T>(
+        &self,
+        url: &str,
+        cancel: &AtomicBool,
+        mut consume: impl FnMut(ureq::Body) -> Result<T>,
+    ) -> Result<T> {
         for attempt in 0..3 {
             self.wait(cancel)?;
             let mut request = self.agent.get(url);
@@ -87,11 +99,12 @@ impl Client {
                 request = request.header("Cache-Control", "no-cache");
             }
             match request.call() {
+                Ok(response) if response.status().as_u16() == 200 => match consume(response.into_body()) {
+                    Err(e) if attempt < 2 && interrupted(&e) => {}
+                    result => return result,
+                },
                 Ok(response) => {
                     let status = response.status().as_u16();
-                    if status == 200 {
-                        return Ok(response.into_body());
-                    }
                     let retry = response.headers().get("Retry-After");
                     if status == 429 || (status == 503 && retry.is_some()) {
                         let delay = retry
@@ -125,6 +138,21 @@ impl Client {
     }
 }
 
+fn interrupted(error: &anyhow::Error) -> bool {
+    use std::io::{Error, ErrorKind::*};
+    let io = match error.downcast_ref::<ureq::Error>() {
+        Some(ureq::Error::Io(e)) => Some(e),
+        Some(ureq::Error::Timeout(_)) => return true,
+        _ => error.downcast_ref::<Error>(),
+    };
+    io.is_some_and(|e| {
+        matches!(
+            e.kind(),
+            UnexpectedEof | ConnectionReset | ConnectionAborted | TimedOut | BrokenPipe | NotConnected | WouldBlock
+        )
+    })
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -144,11 +172,22 @@ mod tests {
                 headers.extend(
                     BufReader::new(&stream).lines().map_while(std::result::Result::ok).take_while(|s| !s.is_empty()),
                 );
-                write!(stream, "HTTP/1.1 {reply}\r\nContent-Length: 2\r\nConnection: close\r\n\r\nok").unwrap();
+                let (status, body) = if reply == "cut" { ("200 OK", "o") } else { (reply, "ok") };
+                write!(stream, "HTTP/1.1 {status}\r\nContent-Length: 2\r\nConnection: close\r\n\r\n{body}").unwrap();
             }
             headers
         });
         Ok((url, server))
+    }
+
+    #[test]
+    fn interrupted_body_restarts_only_that_file() -> Result<()> {
+        let (url, server) = serve(&["cut", "200 OK"])?;
+        let client = Client::for_test();
+        let data = client.fetch(&url, &AtomicBool::new(false), |mut body| Ok(body.read_to_vec()?))?;
+        assert_eq!(data, b"ok");
+        assert_eq!(server.join().unwrap().iter().filter(|s| s.starts_with("GET ")).count(), 2);
+        Ok(())
     }
 
     #[test]

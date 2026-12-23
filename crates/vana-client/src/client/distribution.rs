@@ -155,23 +155,23 @@ fn add_manifest(map: &mut Assets, layer: &Layer, text: &str) -> Result<()> {
 fn lists(progress: &Progress) -> Result<(Assets, usize)> {
     progress.check()?;
     progress.note("Checking CatsEyeXI updates…".into());
-    let bytes = CLIENT
-        .get(&format!("{ORIGIN}/launcher/launcher.json"), &progress.cancel)?
-        .with_config()
-        .limit(2 << 20)
-        .read_to_vec()?;
+    let bytes = CLIENT.fetch(&format!("{ORIGIN}/launcher/launcher.json"), &progress.cancel, |mut body| {
+        Ok(body.with_config().limit(2 << 20).read_to_vec()?)
+    })?;
     let plan = Plan::parse(&bytes)?;
     let mut map = Assets::new();
     for layer in &plan.layers {
         let group = layer.group;
         progress.check()?;
         progress.note(format!("Reading CatsEyeXI file list • {group}"));
-        let mut response = CLIENT.get(&layer.manifest_url(), &progress.cancel)?;
-        let mut text = String::new();
-        let size = flate2::read::GzDecoder::new(response.as_reader().take(8 << 20))
-            .take(16 << 20)
-            .read_to_string(&mut text)?;
-        ensure!(size < 16 << 20 && size > 0, "Invalid file list");
+        let text = CLIENT.fetch(&layer.manifest_url(), &progress.cancel, |mut response| {
+            let mut text = String::new();
+            let size = flate2::read::GzDecoder::new(response.as_reader().take(8 << 20))
+                .take(16 << 20)
+                .read_to_string(&mut text)?;
+            ensure!(size < 16 << 20 && size > 0, "Invalid file list");
+            Ok(text)
+        })?;
         add_manifest(&mut map, layer, &text)?;
         if group == "game" {
             ensure!(map.len() > 45000 && map.len() < 100000, "Incomplete game file list");
@@ -371,8 +371,9 @@ pub(super) fn catseye(root: &Path, source: &Path, progress: &Progress) -> Result
         horizon::checked(root, Path::new(FFXI))?;
         fs::create_dir_all(&dest)?;
         sync(&dest, source, &map, workers, progress, |name, asset, writer| {
-            let mut body = CLIENT.get(&asset.url, &progress.cancel)?;
-            receive(&dest, name, &mut body.as_reader(), &asset.tag, progress, writer)
+            CLIENT.fetch(&asset.url, &progress.cancel, |mut body| {
+                receive(&dest, name, &mut body.as_reader(), &asset.tag, progress, writer)
+            })
         })
     })
 }
