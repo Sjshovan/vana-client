@@ -104,14 +104,13 @@ impl Overlay {
         let mut p = ui.clone();
         let u = self.unit / ctx.pixels_per_point();
         let centre = |i| self.centre(i) * u;
-        let box_at = |at, w, h| Rect::from_center_size(at, vec2(w * u, h * u));
         let strong = FontFamily::Name("strong".into());
         let strong = if ctx.fonts(|f| f.definitions().families.contains_key(&strong)) {
             strong
         } else {
             FontFamily::Proportional
         };
-        if self.draft.is_some() || self.mini_draft.is_some() || self.tools_draft.is_some() || self.about {
+        if self.draft.is_some() || self.mini_draft.is_some() || self.about {
             ui.rect_filled(Rect::from_min_size(Pos2::ZERO, self.screen * u), 0., C::from_black_alpha(58));
         }
 
@@ -347,10 +346,20 @@ impl Overlay {
                 }
             }
         }
-        let bars = self.bars();
-        let mut ui = ui;
-        if bars.iter().any(|bar| bar.action == Action::Drawer) {
-            ui.set_opacity(self.settings.tools_opacity as f32 / 100.);
+        if self.tools_draft.is_some() {
+            // Draw the real drawer over the undimmed game, without adding its buttons to hit testing.
+            let mut preview = Vec::new();
+            self.drawer_bars(&mut preview);
+            self.paint_bars(ui.clone(), u, strong.clone(), &color, preview);
+        }
+        self.paint_bars(ui, u, strong, &color, self.bars());
+    }
+
+    fn paint_bars(&self, mut ui: Painter, u: f32, strong: FontFamily, color: &impl Fn(&str) -> C, bars: Vec<Bar>) {
+        let box_at = |at, w, h| Rect::from_center_size(at, vec2(w * u, h * u));
+        let drawer = bars.iter().any(|bar| bar.action == Action::Drawer);
+        if drawer {
+            ui.set_opacity(self.tools_draft.unwrap_or(self.settings.tools_opacity) as f32 / 100.);
         }
         let label = |at, text: &str, size: f32, col| {
             ui.text(at, Align2::CENTER_CENTER, text, FontId::new(size * u, strong.clone()), col);
@@ -455,15 +464,12 @@ impl Overlay {
             }
             label(at(53.), "github.com/Sjshovan/vana-client", 14., accent);
         }
-        if let Some(value) = self.tools_draft {
+        if self.tools_draft.is_some() && !drawer {
             let panel = self.tools_panel();
             let centre = panel.center() * u;
             chrome(Rect::from_min_max(panel.min * u, panel.max * u));
-            label(centre - vec2(25., 59.) * u, "Drawer settings", 19., text);
-            label(centre - vec2(25., 35.) * u, "Applies to the tab and open drawer", 13., muted);
-            let mut preview = ui.clone();
-            preview.set_opacity(value as f32 / 100.);
-            icon(&preview, Icon::Drawer, centre + vec2(142., -48.) * u, 36. * u, gold);
+            label(centre - vec2(0., 59.) * u, "Drawer settings", 19., text);
+            label(centre - vec2(0., 35.) * u, "Applies to the tab and open drawer", 13., muted);
         }
         if let Some(card) = bars.iter().find(|b| b.action == Action::DrawerPanel) {
             let origin = card.area.min * u;
@@ -515,15 +521,16 @@ impl Overlay {
                 let side = self.inward();
                 let across = side.rot90();
                 // Centre the tucked grid on the physical edge, clipping one row or column.
-                let (width, at, size, chevron) = if self.expanded {
+                let expanded = self.drawer_open();
+                let (width, at, size, chevron) = if expanded {
                     (46., 16., 28., 37.)
                 } else if self.dragged_tool_anchor().is_some() {
                     (30., 11., 22., 24.5)
                 } else {
                     (19., 0., 22., 13.5)
                 };
-                let along = if self.expanded { 54. } else { 44. };
-                let edge = r.center() - side * (if self.expanded { 24. } else { 20. } * u);
+                let along = if expanded { 54. } else { 44. };
+                let edge = r.center() - side * (if expanded { 24. } else { 20. } * u);
                 let x = |offset: f32| edge + side * offset * u;
                 let tab =
                     Rect::from_center_size(x((width - 11.) * 0.5), (side * (width + 11.) + across * along).abs() * u);
@@ -542,8 +549,8 @@ impl Overlay {
                 );
                 icon(&ui, Icon::Drawer, x(at), size * u, gold);
                 let a = x(chevron);
-                let dx = if self.expanded { -2.7 } else { 2.3 } * u * side;
-                let h = if self.expanded { 6. } else { 4.5 } * u * across;
+                let dx = if expanded { -2.7 } else { 2.3 } * u * side;
+                let h = if expanded { 6. } else { 4.5 } * u * across;
                 ui.add(Shape::line(vec![a - dx - h, a + dx, a - dx + h], Stroke::new(1.65 * u, gold)));
                 continue;
             }
@@ -662,7 +669,7 @@ impl Overlay {
                 }
             }
         }
-        if self.save_failed {
+        if self.save_failed && !(drawer && self.tools_draft.is_some()) {
             label(pos2(self.screen.x * 0.5 * u, 22. * u), "Could not save controls", 13., FACES[0]);
         }
     }

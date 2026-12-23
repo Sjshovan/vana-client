@@ -7,16 +7,49 @@ fn screen() -> Overlay {
 }
 
 #[test]
+fn drawer_and_tab_preview_slider_motion_without_fading_the_settings() {
+    use egui::{Color32, Context, Shape, TextureId};
+    let ctx = Context::default();
+    let preview = |pad: &Overlay, amount: f32| {
+        let mut frame = ctx.run_ui(egui::RawInput::default(), |ui| pad.paint(ui.ctx(), |_| Color32::WHITE));
+        frame.textures_delta.clear();
+        let opacity = |name| {
+            frame.shapes.iter().find_map(|item| match &item.shape {
+                Shape::Text(t) if t.galley.text() == name => Some(t.fallback_color.a()),
+                _ => None,
+            })
+        };
+        assert_eq!(opacity("Navigator"), Some((255. * amount).round() as u8));
+        assert_eq!(opacity("Save"), Some(255));
+        assert!(frame.shapes.iter().any(|item| matches!(&item.shape,
+            Shape::Mesh(m) if m.texture_id != TextureId::default() && m.calc_bounds().right() < 48.
+                && m.vertices.iter().all(|v| (v.color.a() as f32 - 255. * amount).abs() <= 1.)
+        )));
+    };
+    let mut pad = screen();
+    tap(&mut pad, 20., 328.);
+    tap(&mut pad, 282., 233.);
+    assert!(pad.touch(1, Down, [609., 200.]));
+    preview(&pad, 0.6);
+    assert!(pad.touch(1, Move, [514., 200.]));
+    preview(&pad, 0.2);
+    assert!(pad.touch(1, Up, [514., 200.]));
+    tap(&mut pad, 112., 307.); // The preview must not open the pad editor.
+    preview(&pad, 0.2);
+    assert!(!pad.take_changed());
+}
+
+#[test]
 fn drawer_opacity_is_previewed_separately_and_saved_only_on_apply() {
     let mut pad = screen();
     let original = pad.settings().clone();
     for save in [false, true] {
         tap(&mut pad, 20., 328.);
         tap(&mut pad, 282., 233.);
-        tap(&mut pad, 409., 200.);
+        tap(&mut pad, 609., 200.);
         assert_eq!(pad.settings(), &original);
         assert!(!pad.take_changed());
-        tap(&mut pad, if save { 487. } else { 313. }, 254.);
+        tap(&mut pad, if save { 687. } else { 513. }, 254.);
         assert_eq!(pad.take_changed(), save);
     }
     let json = serde_json::to_value(pad.settings()).unwrap();

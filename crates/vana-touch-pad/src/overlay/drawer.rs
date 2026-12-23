@@ -9,7 +9,7 @@ pub enum ToolRequest {
 
 impl Overlay {
     pub fn drawer_open(&self) -> bool {
-        self.expanded
+        self.expanded || self.tools_draft.is_some()
     }
 
     pub fn navigator(&mut self, enabled: Option<bool>, ready: bool) {
@@ -66,7 +66,8 @@ impl Overlay {
     }
 
     pub(super) fn tools_panel(&self) -> Rect {
-        Rect::from_center_size((self.screen * 0.5).to_pos2(), vec2(376., 178.))
+        let x = if self.tool_anchor().x < self.screen.x * 0.5 { 0.75 } else { 0.25 };
+        Rect::from_center_size(pos2(self.screen.x * x, self.screen.y * 0.5), vec2(376., 178.))
     }
 
     pub(super) fn tools_bars(&self, bars: &mut Vec<Bar>) {
@@ -85,19 +86,24 @@ impl Overlay {
         // Keep the whole touch target even when only half the grid is painted.
         let anchor = self.dragged_tool_anchor().unwrap_or_else(|| self.tool_anchor());
         let side = self.inward();
-        let (depth, offset) = if self.expanded { (48., 0.) } else { (40., 4.) };
+        let (depth, offset) = if self.drawer_open() { (48., 0.) } else { (40., 4.) };
         let size = if side.x == 0. { vec2(54., depth) } else { vec2(depth, 54.) };
         bars.push(Bar { area: Rect::from_center_size(anchor - side * offset, size), action: Drawer, label: "" });
-        if !self.expanded {
+        if !self.drawer_open() {
             return;
         }
         let size = vec2(332., 166.);
-        let origin = if side.x == 0. {
+        let mut origin = if side.x == 0. {
             pos2(anchor.x - 112., if side.y > 0. { 54. } else { self.screen.y - 54. - size.y })
         } else {
             pos2(if side.x > 0. { 54. } else { self.screen.x - 54. - size.x }, anchor.y - 116.)
         }
         .clamp(pos2(6., 6.), (self.screen - size - Vec2::splat(6.)).to_pos2());
+        // A top or bottom dock can straddle the middle. Keep the preview clear of the editor.
+        if self.tools_draft.is_some() && side.x == 0. {
+            let mid = self.screen.x * 0.5;
+            origin.x = if anchor.x < mid { origin.x.min(mid - size.x) } else { origin.x.max(mid) };
+        }
         let panel = Rect::from_min_size(origin, size);
         let button = |x, y, action, label| Bar {
             area: Rect::from_center_size(origin + vec2(x, y), vec2(94., 37.)),
