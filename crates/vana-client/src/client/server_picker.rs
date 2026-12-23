@@ -1639,6 +1639,21 @@ mod tests {
     }
 
     #[test]
+    fn android_field_taps_reopen_without_an_ime_hide_show_cycle() {
+        let rect = Rect::from_min_size(egui::pos2(15., 40.), vec2(150., 32.));
+        for pos in [None, Some(egui::Pos2::ZERO), Some(rect.center())] {
+            let mut ime = egui::output::IMEOutput {
+                purpose: egui::IMEPurpose::Normal,
+                rect,
+                cursor_rect: rect,
+                should_interrupt_composition: true,
+            };
+            assert_eq!(super::super::android_keyboard_tap(&mut ime, pos), pos == Some(rect.center()));
+            assert!(!ime.should_interrupt_composition);
+        }
+    }
+
+    #[test]
     fn server_profiles_navigate_back_without_changing_login() {
         let cfg = Config { server: HORIZON.to_owned(), ..Config::default() };
         let mut picker = Picker::new(&cfg);

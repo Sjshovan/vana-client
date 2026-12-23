@@ -1012,6 +1012,15 @@ fn inside(r: &[f32; 4], p: (f32, f32)) -> bool {
     p.0 >= r[0] && p.0 < r[0] + r[2] && p.1 >= r[1] && p.1 < r[1] + r[3]
 }
 
+// egui-winit implements an interruption by toggling IME off then on. On Android
+// this animates the entire keyboard. A deliberate field tap may request Show
+// again after Android Back, but ordinary edits must keep the same input session.
+#[cfg(any(target_os = "android", test))]
+fn android_keyboard_tap(ime: &mut egui::output::IMEOutput, tap: Option<egui::Pos2>) -> bool {
+    ime.should_interrupt_composition = false;
+    tap.is_some_and(|pos| ime.rect.contains(pos))
+}
+
 #[cfg(target_os = "android")]
 pub(crate) struct LobbyIme {
     rect: [f32; 4],
@@ -20241,6 +20250,15 @@ impl App {
                     cursor_rect: rect,
                     should_interrupt_composition: false,
                 });
+            }
+        }
+        #[cfg(target_os = "android")]
+        if let Some(ime) = &mut platform.ime {
+            let tap = ctx.input(|i| if i.pointer.primary_clicked() { i.pointer.interact_pos() } else { None });
+            if android_keyboard_tap(ime, tap) {
+                // Invalidate only egui-winit's cached state. It will issue a single
+                // Show without asking Android to dismiss a visible keyboard.
+                gfx.egui_state.set_allow_ime(false);
             }
         }
         gfx.egui_state.handle_platform_output(&gfx.window, platform);
