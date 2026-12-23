@@ -9878,6 +9878,18 @@ impl App {
     /// Puts changed settings into effect: window size and mode, frame limit, anisotropy (new samplers), volumes.
     /// The background resolution is read every frame.
     fn apply_settings(&mut self) {
+        #[cfg(target_os = "android")]
+        if !self.cfg.lotekkie_tools {
+            self.touch_pad.dismiss();
+            self.tools_map = Default::default();
+            self.gamepad.touch = Default::default();
+            self.gamepad.palettes = Default::default();
+            if let Phase::World(w) = &mut self.phase
+                && let Some(keyboard) = w.swkbd.as_mut()
+            {
+                keyboard.speech = Default::default();
+            }
+        }
         self.frame_limit = self.cfg.frame_limit();
         ground::set_move_rate(self.cfg.move_rate);
         self.present_dirty = true;
@@ -18533,7 +18545,9 @@ impl App {
                     changes.append(&mut mm.s.mod_changes);
                 }
                 #[cfg(target_os = "android")]
-                if let Some(on) = lua::mobile_picker::tools(world, &mut self.cfg.mods, &mut self.touch_pad) {
+                if self.cfg.lotekkie_tools
+                    && let Some(on) = lua::mobile_picker::tools(world, &mut self.cfg.mods, &mut self.touch_pad)
+                {
                     changes.push(("navigator".into(), lua::ENABLED.into(), on.into()));
                     save = true;
                 }
@@ -19422,8 +19436,8 @@ impl App {
             #[cfg(target_os = "android")]
             {
                 let tools = self.touch_pad.settings();
-                w.opts.tools_all_maps = tools.all_maps;
-                lua::native_pad(w, tools.enabled, &self.cfg.mods);
+                w.opts.tools_all_maps = self.cfg.lotekkie_tools && tools.all_maps;
+                lua::native_tools(w, &self.cfg, tools.enabled);
             }
             lua::frame(w, self.game_ui.as_ref());
             // Keys the mods pressed: the key functions now, egui with this frame's input.
@@ -19533,7 +19547,7 @@ impl App {
         let capture = matches!(&self.phase, Phase::World(w) if w.padcfg.open && w.padcfg.listening.is_some());
         let ctx = gamepad::Ctx { menu, palette, tabs, field, keyboard, party_cursor, capture };
         #[cfg(target_os = "android")]
-        {
+        if self.cfg.lotekkie_tools {
             self.touch_pad.viewport([gfx.config.width, gfx.config.height], field);
             let bounds = if let Phase::World(w) = &mut self.phase {
                 dictation::update(w, gfx.egui_ctx.memory(|m| m.focused()));
@@ -19823,7 +19837,8 @@ impl App {
                 ctx.run_ui(raw, |ui| {
                     self.ui(ui.ctx(), size);
                     #[cfg(target_os = "android")]
-                    if self.first_run.is_none()
+                    if self.cfg.lotekkie_tools
+                        && self.first_run.is_none()
                         && self.opening.is_none()
                         && !matches!(&self.phase,Phase::World(w) if lua::mobile_picker::open(w))
                     {
@@ -19936,7 +19951,8 @@ impl App {
             platform.ime = None;
         } else if platform.ime.is_none() {
             let field = self.lobby_ime.take();
-            if self.touch_pad.lobby_ime(field.is_some(), field.as_ref().is_some_and(|i| i.retap))
+            if (!self.cfg.lotekkie_tools
+                || self.touch_pad.lobby_ime(field.is_some(), field.as_ref().is_some_and(|i| i.retap)))
                 && let Some(ime) = field
             {
                 let (ppp, k) = (ctx.pixels_per_point(), self.ui_k);
@@ -22763,7 +22779,7 @@ impl ApplicationHandler for App {
         #[cfg(target_os = "android")]
         match &event {
             WindowEvent::Focused(false) | WindowEvent::Resized(_) => self.touch_pad.release(),
-            WindowEvent::Touch(t) if self.opening.is_none() && self.first_run.is_none() => {
+            WindowEvent::Touch(t) if self.cfg.lotekkie_tools && self.opening.is_none() && self.first_run.is_none() => {
                 use vana_touch_pad::Phase as Finger;
                 let phase = match t.phase {
                     TouchPhase::Started => Finger::Down,

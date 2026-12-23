@@ -302,8 +302,10 @@ impl Looks<'_> {
 #[derive(Default)]
 pub struct Host {
     vms: Vec<Vm>,
-    #[cfg(target_os = "android")]
+    #[cfg(any(target_os = "android", test))]
     native_pad: bool,
+    #[cfg(any(target_os = "android", test))]
+    tools_off: bool,
     started: bool,
     /// `/lua hide`: every mod's HUD, windows and world drawing hidden (they keep running); shared with a parked stand-in.
     all_hidden: std::rc::Rc<std::cell::Cell<bool>>,
@@ -864,9 +866,9 @@ impl Host {
         dir: PathBuf,
         src: vm::Source,
     ) -> Result<(), String> {
-        #[cfg(target_os = "android")]
-        if self.native_pad && m.id == "touch-controls" {
-            return Err("Turn off the PS2 pad before loading Touch Controls.".into());
+        #[cfg(any(target_os = "android", test))]
+        if let Some(reason) = self.tool_block(&m.id) {
+            return Err(reason.into());
         }
         if let Some(n) = m.commands.keys().find(|n| super::textcmd::is_game_command(&n.to_ascii_lowercase())) {
             return Err(format!("{}: [commands.{n}]: /{n} is a game command; give yours another name", m.id));
@@ -1001,7 +1003,7 @@ impl Host {
         self.dir.borrow_mut().at = Some((character.clone(), job.map(str::to_string)));
         for r in cfg.mods.iter().filter(|r| r.active(Some(&character), job) == Some(true)) {
             #[cfg(target_os = "android")]
-            if self.native_pad && r.name == "touch-controls" {
+            if self.tool_block(&r.name).is_some() {
                 continue;
             }
             let dir = root.join(&r.name);
@@ -1480,20 +1482,38 @@ fn fire_pending_when_done(w: &mut World) {
     w.lua.pending_waiters = leftover;
 }
 
+#[cfg(any(target_os = "android", test))]
+impl Host {
+    fn tool_block(&self, id: &str) -> Option<&'static str> {
+        match id {
+            "navigator" if self.tools_off => Some("Turn on LoTekkie's Tools before loading Navigator."),
+            "touch-controls" if self.native_pad => Some("Turn off the PS2 pad before loading Touch Controls."),
+            _ => None,
+        }
+    }
+}
+
 #[cfg(target_os = "android")]
-pub(super) fn native_pad(w: &mut World, enabled: bool, mods: &[crate::config::ModRef]) {
-    // Only one overlay at a time. Keep the user's installed files and per-character switches intact.
-    if w.lua.native_pad == enabled {
+pub(super) fn native_tools(w: &mut World, cfg: &crate::config::Config, pad: bool) {
+    // Runtime overrides only. Restore each mod from its own character/job switch.
+    let native_pad = cfg.lotekkie_tools && pad;
+    let tools_off = !cfg.lotekkie_tools;
+    if (w.lua.native_pad, w.lua.tools_off) == (native_pad, tools_off) {
         return;
     }
     let mut host = Host::park(&mut w.lua);
-    host.native_pad = enabled;
-    if enabled {
-        if let Some(k) = host.named("touch-controls") {
-            host.unload(Some(w), k);
+    let changed = [("touch-controls", host.native_pad != native_pad), ("navigator", host.tools_off != tools_off)];
+    host.native_pad = native_pad;
+    host.tools_off = tools_off;
+    for (id, changed) in changed {
+        if !changed {
+            continue;
         }
-    } else {
-        host.follow_scope(w, mods, &["touch-controls".to_owned()]);
+        if host.tool_block(id).is_some() {
+            host.apply_setting(w, id, ENABLED, false.into());
+        } else {
+            host.follow_scope(w, &cfg.mods, &[id.to_owned()]);
+        }
     }
     w.lua = host;
 }
@@ -3916,6 +3936,25 @@ mod tests {
         let _ = std::fs::remove_dir_all(&base);
     }
 
+    #[test]
+    fn tools_switch_keeps_original_controls_and_other_mods_independent() {
+        let mut host = Host::default();
+        host.tools_off = true;
+        for id in ["navigator", "touch-controls", "other"] {
+            host.load_later(PathBuf::from(id));
+        }
+        assert_eq!(host.pending_loads, [PathBuf::from("touch-controls"), PathBuf::from("other")]);
+        host.pending_loads.clear();
+        host.tools_off = false;
+        host.native_pad = true;
+        for id in ["navigator", "touch-controls", "other"] {
+            host.load_later(PathBuf::from(id));
+        }
+        assert_eq!(host.pending_loads, [PathBuf::from("navigator"), PathBuf::from("other")]);
+        host.native_pad = false;
+        assert!(host.tool_block("touch-controls").is_none());
+    }
+
     /// A mod turned on outside the mod phase waits for it: queued once, loaded there (a failure reported), skipped if it
     /// is running by then.
     #[test]
@@ -4644,7 +4683,7 @@ impl Host {
         self.dir.borrow_mut().at = Some((character.clone(), job.map(str::to_string)));
         for r in mods.iter().filter(|r| r.per_character || r.per_job || changed.contains(&r.name)) {
             #[cfg(target_os = "android")]
-            if self.native_pad && r.name == "touch-controls" {
+            if self.tool_block(&r.name).is_some() {
                 continue;
             }
             let dir = mods_dir().join(&r.name);
@@ -4668,6 +4707,10 @@ impl Host {
 
     /// Queues the mod in `dir` for the next mod phase (`pending_loads`).
     fn load_later(&mut self, dir: PathBuf) {
+        #[cfg(any(target_os = "android", test))]
+        if dir.file_name().and_then(|s| s.to_str()).and_then(|id| self.tool_block(id)).is_some() {
+            return;
+        }
         if !self.pending_loads.contains(&dir) {
             self.pending_loads.push(dir);
         }

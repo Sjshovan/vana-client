@@ -377,22 +377,33 @@ impl Overlay {
         let unit = (w / 800.).min(h / 400.).max(0.01);
         let screen = vec2(w, h) / unit;
         if self.screen != screen || self.unit != unit || self.world != world {
-            self.release();
             if self.world != world {
-                self.mini_draft = None;
-                self.mini_frame = None;
-                self.about = false;
-                self.tools_draft = None;
-                self.tool_request = None;
-                self.navigator = None;
-                self.map_ready = false;
-                self.lobby_field = false;
-                self.lobby_keyboard = false;
-                self.expanded = false;
-                self.draft = None;
+                self.dismiss();
+            } else {
+                self.release();
             }
             (self.screen, self.unit, self.world) = (screen, unit, world);
         }
+    }
+
+    /// Drop transient controls when leaving the world or disabling the entire drawer.
+    pub fn dismiss(&mut self) {
+        self.release();
+        self.mini_draft = None;
+        self.mini_frame = None;
+        self.about = false;
+        self.tools_draft = None;
+        self.tool_request = None;
+        self.navigator = None;
+        self.map_ready = false;
+        self.lobby_field = false;
+        self.lobby_keyboard = false;
+        self.expanded = false;
+        self.draft = None;
+        self.button = None;
+        self.keyboard = None;
+        self.chat = false;
+        self.request = None;
     }
 
     pub fn release(&mut self) {

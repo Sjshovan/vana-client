@@ -7,6 +7,13 @@ This build includes the native `vana-touch-pad` crate. It starts with the US PS2
 Use the D-pad or left stick for menus, Cross to confirm and Circle to cancel. Cross can submit the login form.
 Tap an editable field or the keyboard button with a field focused to open Android's keyboard. Login has no dictation.
 
+**LoTekkie's Tools** is on by default. To switch the whole set off or back on, use
+**Config → Extras → Misc.** in Classic or **Settings → Game → Interface** in Modern.
+Off removes the drawer even at login, stops the PS2 pad, Mini Map, Navigator and keyboard toolbar,
+and restores the usual map restrictions. Vana's own Touch Controls can run if enabled in Mods.
+Turning Tools on again restores your saved layout and individual switches. Navigator starts
+off on a fresh installation.
+
 Tap the grid tab to open **LoTekkie’s Tools**. Drag the tab to the left, right, top or bottom.
 It snaps to the nearest edge and remembers its position without moving the controls. Tap it again to
 tuck the drawer away. Two squares stay visible at the edge. Tap or drag there to reveal the full grid.

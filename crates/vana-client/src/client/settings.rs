@@ -43,6 +43,8 @@ pub struct Settings {
     pub cursor_size: u32,
     pub keys_hide_cursor: bool,
     pub modern_ui: bool,
+    #[cfg(any(target_os = "android", test))]
+    pub lotekkie_tools: bool,
     pub modern_scale: u32,
     pub modern_opacity: u32,
     pub modern_theme: String,
@@ -96,6 +98,8 @@ impl Settings {
             cursor_size: c.cursor_size,
             keys_hide_cursor: c.keys_hide_cursor,
             modern_ui: c.modern_ui,
+            #[cfg(any(target_os = "android", test))]
+            lotekkie_tools: c.lotekkie_tools,
             modern_scale: c.modern_scale,
             modern_opacity: pct(c.modern_opacity),
             modern_theme: c.modern_theme.clone(),
@@ -138,6 +142,10 @@ impl Settings {
         c.cursor_size = self.cursor_size;
         c.keys_hide_cursor = self.keys_hide_cursor;
         c.modern_ui = self.modern_ui;
+        #[cfg(any(target_os = "android", test))]
+        {
+            c.lotekkie_tools = self.lotekkie_tools;
+        }
         c.modern_scale = self.modern_scale;
         c.modern_opacity = self.modern_opacity as f32 / 100.0;
         c.modern_theme = self.modern_theme.clone();
@@ -201,6 +209,8 @@ enum Val {
     /// The graphics adapter ("Default" then the app's list).
     Gpu,
     ModernUi,
+    #[cfg(any(target_os = "android", test))]
+    LotekkieTools,
     ModernScale,
     ModernOpacity,
     ModernTheme,
@@ -870,7 +880,16 @@ fn rows(kind: Kind, tab: usize, in_game: bool, modern: bool) -> &'static [SRow] 
     const MAPS_MODERN: &[SRow] = &[];
     // A page holds 7 rows: what touches battle has its page.
     const EXTRA_BATTLE: &[SRow] = &[];
-    const EXTRA_MISC: &[SRow] = &[];
+    const EXTRA_MISC: &[SRow] = &[
+        #[cfg(any(target_os = "android", test))]
+        row(
+            "LoTekkie's Tools",
+            "Turns the drawer, touch pad, Mini Map, Navigator and keyboard tools on or off together. Keeps your individual settings.",
+            LotekkieTools,
+            OFF_ON,
+            Now,
+        ),
+    ];
     match kind {
         Kind::Extras if modern => {
             [MAPS_MODERN, TIMERS_MODERN, EXTRA_BATTLE, EXTRA_MISC].get(tab).copied().unwrap_or(&[])
@@ -1195,6 +1214,8 @@ impl SettingsUi {
             Val::MoveRate => self.s.move_rate,
             Val::PartyTp => self.s.party_tp as u32,
             Val::ModernUi => self.s.modern_ui as u32,
+            #[cfg(any(target_os = "android", test))]
+            Val::LotekkieTools => self.s.lotekkie_tools as u32,
             Val::ModernScale => self.s.modern_scale,
             Val::ModernOpacity => self.s.modern_opacity,
             Val::ResetPlaces => self.s.reset_places as u32,
@@ -1271,6 +1292,8 @@ impl SettingsUi {
             Val::MoveRate => self.s.move_rate = x,
             Val::PartyTp => self.s.party_tp = x != 0,
             Val::ModernUi => self.s.modern_ui = x != 0,
+            #[cfg(any(target_os = "android", test))]
+            Val::LotekkieTools => self.s.lotekkie_tools = x != 0,
             Val::ModernScale => self.s.modern_scale = x,
             Val::ModernOpacity => self.s.modern_opacity = x,
             Val::ResetPlaces => self.s.reset_places = x != 0,
@@ -2681,6 +2704,30 @@ pub(super) fn marker(gu: &mut GameUi, x: f32, y: f32, w: f32) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn lotekkie_tools_switch_round_trips_between_classic_and_modern() {
+        let mut config: Config = serde_json::from_str("{}").unwrap();
+        config.mods.push(crate::config::ModRef::new("navigator", true));
+        let label = "LoTekkie's Tools";
+        for modern in [false, true] {
+            config.modern_ui = modern;
+            let mut ui = SettingsUi::open_kind(&config, [1280, 800], Kind::Extras);
+            // Settings only keeps mods found on disk. Simulate an installed copy
+            // without depending on the test runner's own mods directory.
+            ui.s.mods = crate::modpack::merged(&config.mods, &["navigator".to_owned()]);
+            assert!(rows(Kind::Extras, 3, true, modern).iter().any(|r| r.label == label));
+            let VCtl::Buttons(buttons) = ui.item(label).unwrap().0.ctl else { panic!("expected on/off") };
+            assert_eq!(buttons, [("ON".to_owned(), !modern), ("OFF".to_owned(), modern)]);
+            ui.item_set(label, usize::from(!modern), true);
+            assert!(ui.dirty);
+            ui.s.store(&mut config);
+            config = serde_json::from_str(&serde_json::to_string(&config).unwrap()).unwrap();
+            assert!(config.mods.iter().any(|m| m.name == "navigator" && m.enabled));
+        }
+        let ui = SettingsUi::open(&config, [1280, 800]);
+        assert_eq!(ui.get(ui.find(label).unwrap().val), 1);
+    }
 
     /// Neural Rendering's row by its state: the buttons, and the help (the engine's sentences, the DLL's three points,
     /// no download link).

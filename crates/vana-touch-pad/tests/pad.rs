@@ -263,6 +263,27 @@ fn old_settings_and_pad_reset_keep_map_independent() {
 }
 
 #[test]
+fn dismissing_tools_releases_inputs_and_keeps_saved_choices() {
+    let mut pad = screen();
+    let original = pad.settings().clone();
+    assert!(pad.touch(1, Down, [710., 250.]));
+    assert_ne!(pad.poll().buttons, 0);
+    pad.dismiss();
+    assert_eq!(pad.poll().buttons, 0);
+    pad.navigator(Some(true), true);
+    tap(&mut pad, 20., 328.);
+    tap(&mut pad, 210., 307.);
+    pad.dismiss();
+    assert_eq!(pad.take_tool_request(), None);
+    tap(&mut pad, 20., 328.);
+    assert!(pad.drawer_open());
+    pad.dismiss();
+    assert!(!pad.drawer_open());
+    assert_eq!(pad.settings(), &original);
+    assert!(!pad.take_changed());
+}
+
+#[test]
 fn shared_drawer_keeps_switches_independent_and_opens_only_a_live_map() {
     use vana_touch_pad::ToolRequest::*;
     let mut pad = screen();

@@ -566,6 +566,9 @@ pub struct Config {
     /// Not retail (docs/modern-ui.md): the modern UI layer instead of the retail HUD windows it replaces, its panels'
     /// places by character, then panel, and the chat window's font size in points.
     pub modern_ui: bool,
+    /// Master switch. Individual pad, map and Navigator preferences live separately.
+    #[cfg(any(target_os = "android", test))]
+    pub lotekkie_tools: bool,
     /// The modern layer's size in percent of its 1080-line design.
     pub modern_scale: u32,
     /// How opaque the modern windows' backgrounds are (0.1 ..= 1).
@@ -950,6 +953,8 @@ impl Default for Config {
             auto_sort: 0,
             mods: Vec::new(),
             modern_ui: cfg!(target_os = "android"),
+            #[cfg(any(target_os = "android", test))]
+            lotekkie_tools: true,
             modern_scale: 60,
             modern_opacity: 0.85,
             modern_theme: DEFAULT_THEME.into(),
