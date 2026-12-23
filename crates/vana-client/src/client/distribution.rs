@@ -3,15 +3,19 @@ use super::horizon::{self, Progress};
 use crate::dat::library::{Index, Writer};
 use anyhow::{Context, Result, bail, ensure};
 use ring::digest::{self, SHA1_FOR_LEGACY_USE_ONLY, SHA256};
-use std::sync::Mutex;
 use std::{
     collections::{BTreeMap, HashSet},
     fs,
     io::{self, Read, Write},
     path::{Path, PathBuf},
-    sync::atomic::{AtomicBool, AtomicUsize, Ordering},
-    time::Duration,
+    sync::{
+        LazyLock, Mutex,
+        atomic::{AtomicBool, AtomicUsize, Ordering},
+    },
 };
+
+mod transport;
+static CLIENT: LazyLock<transport::Client> = LazyLock::new(transport::Client::new);
 
 pub(super) const CAT: &str = "connect.catseyexi.com";
 pub(super) const EDEN: &str = "play.edenxi.com";
@@ -29,6 +33,58 @@ struct Asset {
     tag: String,
 }
 type Assets = BTreeMap<String, Asset>;
+
+struct Plan {
+    layers: [Layer; 3],
+    workers: usize,
+}
+
+struct Layer {
+    group: &'static str,
+    folder: &'static str,
+    prefix: &'static str,
+    updated: u64,
+}
+
+impl Layer {
+    fn new(group: &'static str, updated: u64) -> Result<Self> {
+        let (folder, prefix) = match group {
+            "game" => ("Game", "FINAL FANTASY XI/"),
+            "ashita" => ("Ashita", "polplugins/DATs/catseyexi/"),
+            "cexi-ui" => ("cexi-ui", ""),
+            _ => bail!("Unknown download group"),
+        };
+        Ok(Self { group, folder, prefix, updated })
+    }
+
+    fn manifest_url(&self) -> String {
+        format!("{ORIGIN}/launcher/build_main_{}.gz?v={}", self.group, self.updated)
+    }
+}
+
+impl Plan {
+    /// Read one revision per layer. The feed cannot change the origin, paths or overlay order.
+    fn parse(bytes: &[u8]) -> Result<Self> {
+        let config: serde_json::Value = serde_json::from_slice(bytes)?;
+        let builds = config["builds"].as_array().context("Missing CatsEyeXI builds")?;
+        let workers =
+            config["r2_concurrency"].as_u64().context("Missing download limit")?.min(PARALLEL as u64) as usize;
+        ensure!(workers > 0, "CatsEyeXI downloads are paused");
+        let layer = |name: &'static str| -> Result<Layer> {
+            let mut matches = builds.iter().filter(|b| b["tag"] == "main" && b["name"] == name);
+            let build = matches.next().with_context(|| format!("Missing CatsEyeXI {name} build"))?;
+            ensure!(matches.next().is_none(), "Duplicate CatsEyeXI {name} build");
+            // The feed also serialises whole Unix seconds as floating point numbers.
+            let stamp = build["updated"].as_f64().context("Missing update time")?;
+            ensure!(stamp.fract() == 0.0 && (1.0..=9_007_199_254_740_991.0).contains(&stamp), "Invalid update time");
+            let layer = Layer::new(name, stamp as u64)?;
+            let folder = build["folder"].as_str().context("Missing CatsEyeXI folder")?.replace('\\', "/");
+            ensure!(folder == format!("builds/main/{}", layer.folder), "Unexpected {name} folder");
+            Ok(layer)
+        };
+        Ok(Self { layers: [layer("game")?, layer("ashita")?, layer("cexi-ui")?], workers })
+    }
+}
 
 /// Normalize FFXI's mixed case names for Android's case-sensitive filesystems.
 /// Restrict the provider to numbered resources, the resource DLL, sound, and movies.
@@ -67,13 +123,8 @@ fn asset_path(raw: &str) -> Result<Option<String>> {
     Ok(good.then(|| if lower.starts_with("rom") { lower.to_ascii_uppercase() } else { lower }))
 }
 
-fn add_manifest(map: &mut Assets, group: &str, text: &str) -> Result<()> {
-    let (folder, prefix) = match group {
-        "game" => ("Game", "FINAL FANTASY XI/"),
-        "ashita" => ("Ashita", "polplugins/DATs/catseyexi/"),
-        "cexi-ui" => ("cexi-ui", ""),
-        _ => bail!("Unknown download group"),
-    };
+fn add_manifest(map: &mut Assets, layer: &Layer, text: &str) -> Result<()> {
+    let Layer { group, folder, prefix, updated } = *layer;
     let mut seen = HashSet::new();
     for line in text.lines().filter(|l| !l.is_empty()) {
         let (raw, tag) = line.rsplit_once('=').context("Invalid server file list")?;
@@ -94,25 +145,34 @@ fn add_manifest(map: &mut Assets, group: &str, text: &str) -> Result<()> {
         map.insert(
             key,
             Asset {
-                url: format!("{ORIGIN}/builds/main/{folder}/{}", path.replace(' ', "%20")),
+                url: format!("{ORIGIN}/builds/main/{folder}/{}?v={updated}", path.replace(' ', "%20")),
                 tag: tag.to_ascii_lowercase(),
             },
         );
     }
     Ok(())
 }
-fn lists(agent: &ureq::Agent, progress: &Progress) -> Result<Assets> {
+fn lists(progress: &Progress) -> Result<(Assets, usize)> {
+    progress.check()?;
+    progress.note("Checking CatsEyeXI updates…".into());
+    let bytes = CLIENT
+        .get(&format!("{ORIGIN}/launcher/launcher.json"), &progress.cancel)?
+        .with_config()
+        .limit(2 << 20)
+        .read_to_vec()?;
+    let plan = Plan::parse(&bytes)?;
     let mut map = Assets::new();
-    for group in ["game", "ashita", "cexi-ui"] {
+    for layer in &plan.layers {
+        let group = layer.group;
         progress.check()?;
         progress.note(format!("Reading CatsEyeXI file list • {group}"));
-        let mut response = agent.get(format!("{ORIGIN}/launcher/build_main_{group}.gz")).call()?;
+        let mut response = CLIENT.get(&layer.manifest_url(), &progress.cancel)?;
         let mut text = String::new();
-        let size = flate2::read::GzDecoder::new(response.body_mut().as_reader().take(8 << 20))
+        let size = flate2::read::GzDecoder::new(response.as_reader().take(8 << 20))
             .take(16 << 20)
             .read_to_string(&mut text)?;
         ensure!(size < 16 << 20 && size > 0, "Invalid file list");
-        add_manifest(&mut map, group, &text)?;
+        add_manifest(&mut map, layer, &text)?;
         if group == "game" {
             ensure!(map.len() > 45000 && map.len() < 100000, "Incomplete game file list");
         }
@@ -120,7 +180,7 @@ fn lists(agent: &ureq::Agent, progress: &Progress) -> Result<Assets> {
     for key in ["FTABLE.DAT", "VTABLE.DAT", "FFXiMain.dll", "ROM10/VTABLE10.DAT", "ROM10/FTABLE10.DAT"] {
         ensure!(map.contains_key(key), "Missing {key} in the server list");
     }
-    Ok(map)
+    Ok((map, plan.workers))
 }
 
 fn stream(input: &mut dyn Read, mut out: impl Write, limit: u64, progress: &Progress) -> Result<(String, String)> {
@@ -146,12 +206,17 @@ fn stream(input: &mut dyn Read, mut out: impl Write, limit: u64, progress: &Prog
     Ok((hex(tag.finish())[..6].to_owned(), hex(sha.finish())))
 }
 
-fn parallel<T: Sync>(items: &[T], progress: &Progress, task: impl Fn(usize, &T) -> Result<()> + Sync) -> Result<()> {
+fn parallel<T: Sync>(
+    items: &[T],
+    workers: usize,
+    progress: &Progress,
+    task: impl Fn(usize, &T) -> Result<()> + Sync,
+) -> Result<()> {
     let next = AtomicUsize::new(0);
     let failed = AtomicBool::new(false);
     std::thread::scope(|scope| {
         let mut handles = Vec::new();
-        for _ in 0..PARALLEL.min(items.len()) {
+        for _ in 0..workers.min(items.len()) {
             handles.push(scope.spawn(|| {
                 while !failed.load(Ordering::Relaxed) {
                     progress.check()?;
@@ -212,13 +277,14 @@ fn sync(
     root: &Path,
     source: &Path,
     files: &Assets,
+    workers: usize,
     progress: &Progress,
     fetch: impl Fn(&str, &Asset, &Mutex<Writer>) -> Result<()> + Sync,
 ) -> Result<()> {
     let profile = if root.ends_with(FFXI) { root.ancestors().nth(2).unwrap() } else { root };
     let writer = Mutex::new(Writer::open(profile)?);
     let source_index = if source == root { Index::default() } else { Index::open(source)? };
-    let result = sync_assets(root, source, &source_index, files, progress, &writer, fetch);
+    let result = sync_assets(root, source, &source_index, files, workers, progress, &writer, fetch);
     // The pending marker blocks play until all files validate. Keep good downloads on retry.
     let mut completed = writer.into_inner().unwrap();
     if result.is_ok() {
@@ -233,6 +299,7 @@ fn sync_assets(
     source: &Path,
     source_index: &Index,
     files: &Assets,
+    workers: usize,
     progress: &Progress,
     writer: &Mutex<Writer>,
     fetch: impl Fn(&str, &Asset, &Mutex<Writer>) -> Result<()> + Sync,
@@ -241,7 +308,7 @@ fn sync_assets(
     let other_profile = source != root && horizon::managed(source);
     let missing = std::sync::Mutex::new(Vec::new());
     let done = AtomicUsize::new(0);
-    parallel(&tasks, progress, |_, &(name, file)| {
+    parallel(&tasks, PARALLEL, progress, |_, &(name, file)| {
         let rel = Path::new(name);
         let known = writer.lock().unwrap().lookup(rel);
         let path = match &known {
@@ -289,7 +356,7 @@ fn sync_assets(
     );
     let downloaded = AtomicUsize::new(0);
     progress.note(format!("Downloading changes  •  0 / {}", missing.len()));
-    parallel(&missing, progress, |_, &(name, file)| {
+    parallel(&missing, workers, progress, |_, &(name, file)| {
         fetch(name, file, writer)?;
         let n = downloaded.fetch_add(1, Ordering::Relaxed) + 1;
         progress.note(format!("Downloading changes  •  {n} / {}", missing.len()));
@@ -298,43 +365,14 @@ fn sync_assets(
 }
 
 pub(super) fn catseye(root: &Path, source: &Path, progress: &Progress) -> Result<PathBuf> {
-    let agent = ureq::Agent::config_builder()
-        .https_only(true)
-        .max_redirects(0)
-        .user_agent(concat!("vana-client/", env!("CARGO_PKG_VERSION")))
-        .timeout_connect(Some(Duration::from_secs(15)))
-        .timeout_recv_body(Some(Duration::from_secs(90)))
-        .timeout_recv_response(Some(Duration::from_secs(45)))
-        .build()
-        .into();
-    let map = lists(&agent, progress)?;
+    let (map, workers) = lists(progress)?;
     let dest = root.join(FFXI);
     horizon::managed_install(root, CAT, "catseye:main", || {
         horizon::checked(root, Path::new(FFXI))?;
         fs::create_dir_all(&dest)?;
-        sync(&dest, source, &map, progress, |name, asset, writer| {
-            for attempt in 0..3 {
-                progress.check()?;
-                let result = agent.get(&asset.url).call();
-                match result {
-                    Ok(mut response) => {
-                        ensure!(response.status() == 200, "Unexpected HTTP response for {name}");
-                        return receive(
-                            &dest,
-                            name,
-                            &mut response.body_mut().as_reader(),
-                            &asset.tag,
-                            progress,
-                            writer,
-                        );
-                    }
-                    Err(ureq::Error::StatusCode(429)) => bail!("Server requested a pause. Resume later."),
-                    Err(ureq::Error::StatusCode(n)) if n < 500 => bail!("Server refused {name} (HTTP {n})."),
-                    Err(e) if attempt == 2 => return Err(e.into()),
-                    _ => std::thread::sleep(Duration::from_secs(1 << attempt)),
-                }
-            }
-            bail!("Could not download {name}")
+        sync(&dest, source, &map, workers, progress, |name, asset, writer| {
+            let mut body = CLIENT.get(&asset.url, &progress.cancel)?;
+            receive(&dest, name, &mut body.as_reader(), &asset.tag, progress, writer)
         })
     })
 }
@@ -394,6 +432,48 @@ fn eden(root: &Path, zip: &Path, progress: &Progress) -> Result<PathBuf> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    const CONFIG: &str = r#"{"r2_concurrency":2,"builds":[
+            {"tag":"test","name":"game","updated":1},
+            {"tag":"main","name":"cexi-ui","folder":"builds\\main\\cexi-ui","updated":300},
+            {"tag":"main","name":"game","folder":"builds\\main\\Game","updated":100.0},
+            {"tag":"main","name":"ashita","folder":"builds\\main\\Ashita","updated":200}
+        ]}"#;
+    #[test]
+    fn plan_obeys_lower_limits_and_rejects_ambiguous_builds() -> Result<()> {
+        let parse = |config: String| Plan::parse(config.as_bytes());
+        assert_eq!(parse(CONFIG.replace(":2,", ":30,"))?.workers, 4);
+        for malformed in [
+            CONFIG.replace(":2,", ":0,"),
+            CONFIG.replace("100.0", "100.5"),
+            CONFIG.replace("100.0", "-1"),
+            CONFIG.replace("test", "main"),
+            CONFIG.replace("ashita", "missing"),
+            CONFIG.replace("Game", "../elsewhere"),
+        ] {
+            assert!(parse(malformed).is_err());
+        }
+        Ok(())
+    }
+
+    #[test]
+    fn revision_stays_with_the_winning_manifest() -> Result<()> {
+        let plan = Plan::parse(CONFIG.as_bytes())?;
+        assert_eq!(plan.workers, 2);
+        let mut files = Assets::new();
+        for (layer, text) in plan.layers.iter().zip([
+            "FINAL FANTASY XI/ROM/0/1.DAT=aaaaaa\nFINAL FANTASY XI/ROM/0/2.DAT=bbbbbb",
+            "polplugins/DATs/catseyexi/ROM/0/2.DAT=cccccc",
+            "ROM/0/2.DAT=dddddd",
+        ]) {
+            add_manifest(&mut files, layer, text)?;
+        }
+        assert!(plan.layers[1].manifest_url().ends_with("/launcher/build_main_ashita.gz?v=200"));
+        assert!(files["ROM/0/1.DAT"].url.ends_with("/Game/FINAL%20FANTASY%20XI/ROM/0/1.DAT?v=100"));
+        assert!(files["ROM/0/2.DAT"].url.ends_with("/cexi-ui/ROM/0/2.DAT?v=300"));
+        assert_eq!(files["ROM/0/2.DAT"].tag, "dddddd");
+        Ok(())
+    }
     #[test]
     fn server_sync_reuses_shared_dats_but_fetches_the_target_dll() -> Result<()> {
         let scratch = std::env::temp_dir().join(format!("vana-shared-sync-{}", std::process::id()));
@@ -411,18 +491,22 @@ mod tests {
         let src = one.join(FFXI);
         let dest = two.join(FFXI);
         let mut files = Assets::new();
-        add_manifest(&mut files, "game", "FINAL FANTASY XI/ROM/0/1.DAT=a9993e\nFINAL FANTASY XI/FFXiMain.dll=a9993e")?;
+        add_manifest(
+            &mut files,
+            &Layer::new("game", 100).unwrap(),
+            "FINAL FANTASY XI/ROM/0/1.DAT=a9993e\nFINAL FANTASY XI/FFXiMain.dll=a9993e",
+        )?;
         let p = Progress::default();
-        sync(&dest, &src, &files, &p, |file, asset, w| {
+        sync(&dest, &src, &files, PARALLEL, &p, |file, asset, w| {
             assert_eq!(file, "FFXiMain.dll");
             receive(&dest, file, &mut &b"abc"[..], &asset.tag, &p, w)
         })?;
         assert!(dest.join("FFXiMain.dll").is_file());
         assert!(!dest.join(name).exists());
         assert_eq!(Index::open(&dest)?.lookup(name), writer.lookup(name));
-        sync(&dest, &dest, &files, &p, |_, _, _| panic!("install changed"))?;
+        sync(&dest, &dest, &files, PARALLEL, &p, |_, _, _| panic!("install changed"))?;
         files.remove("ROM/0/1.DAT");
-        sync(&dest, &dest, &files, &p, |_, _, _| panic!("unexpected download"))?;
+        sync(&dest, &dest, &files, PARALLEL, &p, |_, _, _| panic!("unexpected download"))?;
         assert!(Index::open(&dest)?.lookup(name).is_none());
         assert_eq!(fs::read(writer.lookup(name).unwrap())?, b"abc");
         fs::remove_dir_all(scratch)?;
@@ -438,21 +522,25 @@ mod tests {
         fs::create_dir_all(src.join("ROM/0"))?;
         fs::write(src.join("ROM/0/1.DAT"), b"abc")?;
         let mut files = Assets::new();
-        add_manifest(&mut files, "game", "FINAL FANTASY XI/ROM/0/1.DAT=a9993e\nFINAL FANTASY XI/ROM/0/2.DAT=a9993e")?;
+        add_manifest(
+            &mut files,
+            &Layer::new("game", 100).unwrap(),
+            "FINAL FANTASY XI/ROM/0/1.DAT=a9993e\nFINAL FANTASY XI/ROM/0/2.DAT=a9993e",
+        )?;
         let p = Progress::default();
         let fetch = |name: &str, a: &Asset, writer: &Mutex<Writer>| {
             assert_eq!(name, "ROM/0/2.DAT");
             receive(&dest, name, &mut &b"abc"[..], &a.tag, &p, writer)
         };
-        sync(&dest, &src, &files, &p, fetch)?;
+        sync(&dest, &src, &files, PARALLEL, &p, fetch)?;
         assert!(
             receive(&dest, "ROM/0/2.DAT", &mut &b"bad"[..], "a9993e", &p, &Mutex::new(Writer::open(&dest)?)).is_err()
         );
-        sync(&dest, &src, &files, &p, |_, _, _| panic!("matching files should be reused"))?;
+        sync(&dest, &src, &files, PARALLEL, &p, |_, _, _| panic!("matching files should be reused"))?;
         assert_eq!(fs::read(src.join("ROM/0/1.DAT"))?, b"abc");
         assert!(!src.join("ROM/0/2.DAT").exists());
         p.cancel.store(true, Ordering::Relaxed);
-        assert!(sync(&dest, &src, &files, &p, fetch).is_err());
+        assert!(sync(&dest, &src, &files, PARALLEL, &p, fetch).is_err());
         fs::remove_dir_all(root)?;
         Ok(())
     }
@@ -466,7 +554,7 @@ mod tests {
             let mut data = String::new();
             flate2::read::GzDecoder::new(fs::File::open(dir.join(format!("build_main_{group}.gz")))?)
                 .read_to_string(&mut data)?;
-            add_manifest(&mut files, group, &data)?;
+            add_manifest(&mut files, &Layer::new(group, 100)?, &data)?;
         }
         eprintln!("{} assets", files.len());
         for key in ["FTABLE.DAT", "VTABLE.DAT", "FFXiMain.dll", "ROM10/VTABLE10.DAT", "ROM10/FTABLE10.DAT"] {
@@ -495,11 +583,19 @@ mod tests {
         assert_eq!(asset_path("mov/helper.exe").unwrap(), None);
         let mut files = std::collections::BTreeMap::new();
         let list = "FINAL FANTASY XI\\ROM\\0\\4.DAT=111111\nFINAL FANTASY XI\\USER\\1\\data.dat=222222\nPlayOnlineViewer\\viewer.exe=333333";
-        add_manifest(&mut files, "game", list).unwrap();
+        add_manifest(&mut files, &Layer::new("game", 100).unwrap(), list).unwrap();
         assert_eq!(files.len(), 1);
         assert!(files["ROM/0/4.DAT"].url.contains("/Game/FINAL%20FANTASY%20XI/ROM/0/4.DAT"));
-        add_manifest(&mut files, "ashita", "polplugins\\DATs\\catseyexi\\ROM\\0\\4.DAT=444444").unwrap();
+        add_manifest(
+            &mut files,
+            &Layer::new("ashita", 200).unwrap(),
+            "polplugins\\DATs\\catseyexi\\ROM\\0\\4.DAT=444444",
+        )
+        .unwrap();
         assert_eq!(files["ROM/0/4.DAT"].tag, "444444");
-        assert!(add_manifest(&mut files, "game", "FINAL FANTASY XI/../USER/1.DAT=000000").is_err());
+        assert!(
+            add_manifest(&mut files, &Layer::new("game", 100).unwrap(), "FINAL FANTASY XI/../USER/1.DAT=000000")
+                .is_err()
+        );
     }
 }

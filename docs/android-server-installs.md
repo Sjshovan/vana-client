@@ -27,7 +27,7 @@ Only use files you have permission to use. Confirm that the server allows this c
 | Choice | How to get the files | How to update |
 | --- | --- | --- |
 | HorizonXI | **Install HorizonXI** downloads a complete copy. You can start here on a new device. | **Check for updates** on a managed copy uses the [install feed](https://api.horizonxi.com/api/v1/launcher/install-game) and the update feed for the installed build. |
-| [CatsEyeXI](https://catseyexi.com/download) | Experimental. **Install CatsEyeXI** copies matching files from a compatible base and downloads changes from the public game and overlay lists. Vana can install a base first. Allow about 35 GB for a new setup. | **Check for updates** repeats the comparison. At most four transfers run at once. More than 4,096 missing files stops the download. The launcher's short file tags identify changes but cannot authenticate files. Sign-in is unverified. |
+| [CatsEyeXI](https://catseyexi.com/download) | Experimental. **Install CatsEyeXI** reuses matching local files and downloads changes from the game and overlay lists. Vana can install a base first. Allow about 35 GB for a new setup. | **Check for updates** repeats the comparison. If more than 4,096 files are missing, update the base first. Sign-in is unverified. |
 | [Eden](https://edenxi.com/install) | Import only. The official build 535 archive failed the command check for `/heal`, `/yes`, `/no` and `/wave`. The launcher warns before installation. | Use a separate updated copy and review the command check. Eden uses a [custom loader](https://github.com/EdenServer/xiloader). No compatible login has been verified. |
 | Retail | Choose an existing Square Enix folder or **Download Square Enix files**. | Use Vana’s usual game and Viewer update flow. Retail sign-in was not tested for this preview. |
 | Custom or LAN | Import compatible files, download a separate Square Enix base, or use **Install from server URL** with the JSON format below. | Managed ZIP installs use their saved feed. The base downloader patches at setup. Check with the operator before updating a separate base or imported folder. |
@@ -35,6 +35,12 @@ Only use files you have permission to use. Confirm that the server allows this c
 For a server on your computer, use the PC’s LAN address on the same Wi-Fi network. `localhost` and `127.0.0.1` reach the phone itself. A login address provides no information about where to download assets. Ask the operator which game build and patches to use. Base downloads use `Game/Vana/Bases/<endpoint>`.
 
 The picker separates profiles by host and the three ports. It remembers each profile’s game folder, saved accounts, trust choices and enabled DAT packs. Use **Account → Game files** to reassign an existing login or **Config → Game data** to change the default.
+
+### CatsEyeXI updates
+
+Vana checks the main game, Ashita DAT overlays and CatsEye UI in that order. When two lists supply the same file, the later list wins. Vana uses that list’s revision for the HTTPS download. The launcher’s short file tags help detect changes but cannot authenticate files.
+
+Vana identifies itself as `vana-client`. Each running app starts at most ten CatsEye requests per second, including checks and retries. One update uses up to four transfers, fewer if the server sets a lower limit. These are Vana’s own limits. If the server requests a pause, wait and use **Check for updates** again. The running app shares the pause across downloads.
 
 ## Shared DAT library
 
