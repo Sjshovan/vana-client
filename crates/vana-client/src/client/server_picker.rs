@@ -3,6 +3,7 @@ mod dashboard;
 mod pages;
 use super::{distribution, firstrun, folder_pick, horizon, modern};
 use crate::config::{self, Config, ServerProfile};
+use crate::dat::library;
 use egui::{Align2, Color32 as C, FontId, Key, Rect, RichText, Stroke, StrokeKind, Ui, vec2};
 use std::{
     path::{Path, PathBuf},
@@ -12,6 +13,22 @@ use std::{
 
 pub(super) const HORIZON: &str = "play.horizonxi.com";
 const RETAIL: &str = "PlayOnline";
+
+fn profiles() -> PathBuf {
+    folder_pick::storage_root().join("Game/Vana/Library/profiles")
+}
+
+fn profile_root(p: &ServerProfile) -> PathBuf {
+    profiles().join(p.key().replace(':', "_"))
+}
+
+fn snapshot_root(p: &ServerProfile, dir: &Path) -> PathBuf {
+    if horizon::installed_source(dir).is_some() {
+        profile_root(p)
+    } else {
+        profiles().join(format!("{}_local", p.key().replace(':', "_")))
+    }
+}
 
 pub fn horizon_profile() -> ServerProfile {
     preset("HorizonXI", HORIZON)
@@ -66,6 +83,7 @@ enum Page {
     Library,
     Verify,
     Files,
+    Share,
     Install,
     Storage,
     Home,
@@ -397,6 +415,7 @@ impl Picker {
             Page::Library => "Game files",
             Page::Verify => "Verify",
             Page::Files => "Installation",
+            Page::Share => "Share DAT files",
             Page::Install => "Install CatsEyeXI",
             Page::Storage => "Set up Vana",
             Page::Home if self.setup => "Choose a server",
@@ -537,9 +556,23 @@ impl Picker {
         }));
     }
 
+    fn share(&mut self, dir: PathBuf) {
+        let p = self.chosen.clone();
+        self.progress = Default::default();
+        let progress = self.progress.clone();
+        self.go(Page::Busy);
+        self.worker = Some(std::thread::spawn(move || {
+            let source = checked_folder(&dir, &p).map_err(anyhow::Error::msg)?;
+            let target = snapshot_root(&p, &source);
+            Ok(Finished::Ready(horizon::snapshot(&source, &target, &p.host, &progress)?))
+        }));
+    }
+
     fn install_catseye(&mut self, cfg: &Config) {
         let storage = folder_pick::storage_root();
-        let root = storage.join("Game/Vana/Servers").join(self.chosen.key().replace(':', "_"));
+        let legacy = storage.join("Game/Vana/Servers").join(self.chosen.key().replace(':', "_"));
+        let current = profile_root(&self.chosen);
+        let root = if !current.exists() && legacy.exists() { legacy } else { current };
         let main = cfg.main_ffxi_dir();
         let base = self.base_dir();
         let target = root.join("SquareEnix/FINAL FANTASY XI");
@@ -549,7 +582,19 @@ impl Picker {
             base.join("FINAL FANTASY XI"),
         ]
         .into_iter()
-        .find(|f| firstrun::install_complete(f) && !horizon::managed(f));
+        .find(|f| firstrun::install_complete(f) && !horizon::managed(f))
+        .or_else(|| {
+            cfg.server_game_dirs
+                .values()
+                .chain(std::iter::once(&cfg.game_dir))
+                .map(|dir| dir.join("FINAL FANTASY XI"))
+                .find(|f| {
+                    *f != target
+                        && f.ancestors().nth(2).is_some_and(library::is_profile)
+                        && !horizon::incomplete(f)
+                        && firstrun::install_complete(f)
+                })
+        });
         if source.is_none()
             && horizon::installed_source(&root.join("SquareEnix")).as_deref() == Some("catseye:main")
             && target.join("VTABLE.DAT").is_file()
@@ -680,6 +725,24 @@ impl Picker {
                 }
                 if self.nav.button(ui, u, "Advanced setup", "Manual installation and recovery") {
                     return Action::Manual;
+                }
+            }
+            Page::Share => {
+                if let Some(dir) = self.dir(cfg) {
+                    ui.label(&self.chosen.name);
+                    ui.label("Copy this installation into the library without downloading it again. Identical DATs are stored once across library profiles.");
+                    ui.label("The original folder stays in place. Allow space for the first copy. Keep Vana open until verification finishes.");
+                    ui.label(dir.display().to_string());
+                    let target = snapshot_root(&self.chosen, &dir);
+                    if target.exists() {
+                        ui.label("A library copy already exists. Check it before switching.");
+                        if self.nav.button(ui, u, "Check library copy", "") {
+                            self.cwd = target;
+                            self.go(Page::Folders);
+                        }
+                    } else if self.nav.button(ui, u, "Copy and switch", "Keep the original files") {
+                        self.share(dir);
+                    }
                 }
             }
             Page::Install => {
@@ -827,6 +890,15 @@ impl Picker {
                         self.inspect_folder(d);
                         return Action::Stay;
                     }
+                    if !retail {
+                        if d.parent().is_some_and(library::is_profile) {
+                            ui.label("Shared DAT library");
+                        } else if self.nav.button(ui, u, "Share DAT files", "Reuse matching files across installations")
+                        {
+                            self.go(Page::Share);
+                            return Action::Stay;
+                        }
+                    }
                 }
                 let official = host == HORIZON && info.is_some();
                 if info.is_some() && host == distribution::CAT {
@@ -853,7 +925,15 @@ impl Picker {
                             .filter(|_| source.as_ref() == Some(&src))
                             .and_then(Path::parent)
                             .map(Path::to_owned)
-                            .unwrap_or_else(|| folder_pick::storage_root().join("Game/HorizonXI-Vana"));
+                            .unwrap_or_else(|| {
+                                let current = profile_root(p);
+                                let legacy = folder_pick::storage_root().join("Game/HorizonXI-Vana");
+                                if !current.exists() && legacy.join(".horizon-vana.json").is_file() {
+                                    legacy
+                                } else {
+                                    current
+                                }
+                            });
                         self.check(root, src);
                         return Action::Stay;
                     }
@@ -927,7 +1007,7 @@ impl Picker {
                     if !src.starts_with("https://") || src.contains('@') || src.contains('?') || src.contains('#') {
                         self.note = "Use an HTTPS URL without credentials, query or fragment.".into();
                     } else if self.import_profile {
-                        let root = folder_pick::storage_root().join("Game/Vana/Servers");
+                        let root = profiles();
                         self.progress = Default::default();
                         self.go(Page::Busy);
                         self.worker = Some(std::thread::spawn(move || {
@@ -935,12 +1015,7 @@ impl Picker {
                             Ok(Finished::Profile(p, plan))
                         }));
                     } else {
-                        self.check(
-                            folder_pick::storage_root()
-                                .join("Game/Vana/Servers")
-                                .join(self.chosen.key().replace(':', "_")),
-                            src,
-                        );
+                        self.check(profile_root(&self.chosen), src);
                     }
                 }
             }
@@ -1084,6 +1159,12 @@ pub(super) fn checked_folder(folder: &Path, p: &ServerProfile) -> Result<PathBuf
         return Err(format!("Missing {file}. Pick a complete installation."));
     }
     horizon::check_owner(&dir, &p.host)?;
+    if let Some(root) = dir.parent().filter(|r| library::is_profile(r)) {
+        let key = p.key().replace(':', "_");
+        if !root.ends_with(&key) && !root.ends_with(format!("{key}_local")) {
+            return Err("That library copy belongs to another connection.".into());
+        }
+    }
     Ok(dir)
 }
 
@@ -1204,6 +1285,25 @@ mod tests {
     #[ignore = "requires a GPU adapter"]
     fn submit_last_server_frame() -> anyhow::Result<()> {
         submit_closing_frame(Page::Details)
+    }
+
+    #[test]
+    fn library_profiles_keep_ports_and_local_snapshots_distinct() {
+        let first = preset("One", "one.example");
+        let mut alt = first.clone();
+        alt.view += 1;
+        assert_ne!(profile_root(&first), profile_root(&alt));
+        assert!(library::is_profile(&profile_root(&alt)));
+        assert_ne!(profile_root(&first), snapshot_root(&first, Path::new("local/SquareEnix")));
+        let cfg = Config::default();
+        let mut picker = Picker::dashboard(&cfg);
+        picker.chosen = first;
+        picker.enter(Page::Files);
+        picker.go(Page::Share);
+        assert_eq!(picker.title(), "Share DAT files");
+        assert!(matches!(picker.back(), Action::Stay));
+        assert_eq!(picker.page, Page::Files);
+        assert!(picker.worker.is_none());
     }
 
     #[test]

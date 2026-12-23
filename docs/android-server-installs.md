@@ -32,9 +32,19 @@ Only use files you have permission to use. Confirm that the server allows this c
 | Retail | Choose an existing Square Enix folder or **Download Square Enix files**. | Use Vana’s usual game and Viewer update flow. Retail sign-in was not tested for this preview. |
 | Custom or LAN | Import compatible files, download a separate Square Enix base, or use **Install from server URL** with the JSON format below. | Managed ZIP installs use their saved feed. The base downloader patches at setup. Check with the operator before updating a separate base or imported folder. |
 
-For a server on your computer, use the PC’s LAN address on the same Wi-Fi network. `localhost` and `127.0.0.1` reach the phone itself. A login address provides no information about where to download assets. Ask the operator which game build and patches to use. Base downloads use `Game/Vana/Bases/<endpoint>`. Server ZIP downloads use `Game/Vana/Servers/<endpoint>`.
+For a server on your computer, use the PC’s LAN address on the same Wi-Fi network. `localhost` and `127.0.0.1` reach the phone itself. A login address provides no information about where to download assets. Ask the operator which game build and patches to use. Base downloads use `Game/Vana/Bases/<endpoint>`.
 
-The picker separates profiles by host and the three ports. It remembers each profile’s game folder, saved accounts, trust choices and enabled DAT packs. Shared files still change for everyone who uses them. Give each independently updated installation its own folder. Use **Account → Game files** to reassign an existing login, or **Config → Game data** to change the default.
+The picker separates profiles by host and the three ports. It remembers each profile’s game folder, saved accounts, trust choices and enabled DAT packs. Use **Account → Game files** to reassign an existing login or **Config → Game data** to change the default.
+
+## Shared DAT library
+
+New Horizon, CatsEye and custom ZIP installations from the dashboard use `Game/Vana/Library/profiles/<endpoint>`. Start with whichever server you want. A full Horizon download can populate an empty library. CatsEye still needs enough matching local files to stay under its download limit. Its adapter can check an existing library profile if no ordinary base is available. A fresh device may need a Square Enix base first. ZIP and torrent providers still transfer complete archives.
+
+To use an existing private installation, select its folder first. Open **Game files → your server → Share DAT files → Copy and switch**. Vana copies game resources locally and checks the staged profile before switching. The original stays in place, so allow room for a copy. To go back, choose the original folder again. An imported folder without a managed update source becomes a local snapshot. Retail stays in its ordinary folder.
+
+Each profile has its own `FFXiMain.dll`, file tables, media and update state. Its `.vana-rom-v1.json` maps numbered ROM files to SHA-256 objects in `Game/Vana/Library/objects`. An update can change one profile’s reference while others keep the old data. Vana applies enabled DAT mods after resolving the profile’s files. This storage layout does not translate older command IDs or pin the lobby protocol.
+
+Keep the whole library together. Its profile folders require the shared objects. Use Vana to update them and keep other installers away from the library. Original folders and unreferenced objects remain on disk. Two profiles pointed at the same ordinary folder still share every change to that folder.
 
 The file check reads the stock FTABLE and VTABLE pairs through ROM10, counts distinct referenced files with nonzero size, checks four command IDs in the selected DLL and looks for the English emote resource. It runs on a worker when you import a folder. Missing files can include content a server omits. Ask the operator if in doubt. The check cannot verify the contents of every file or the server’s login protocol. Vana reads FFXiMain.dll as data and never executes it.
 
@@ -63,7 +73,7 @@ A scheduled workflow can compare public server manifests against a pinned base a
 
 Review the destination, version and size before downloading. The older folder controls under **Config → Game data** also allow a custom installation location.
 
-**HorizonXI** reads the install and update feeds directly. The folder defaults to **Game/HorizonXI-Vana**. The download uses BitTorrent with uploading disabled. Peers can see your IP address. Allow about 30 GB free for a fresh installation of the verified release, including temporary files. Use Wi-Fi and keep the app open. If a download stops, choose the same source and destination to retry. Keep other updaters and clients closed. Server updates are user-initiated. No game assets are in this repository.
+**HorizonXI** reads the install and update feeds directly. Existing managed installations can still update in **Game/HorizonXI-Vana**. The download uses BitTorrent with uploading disabled. Peers can see your IP address. Allow about 30 GB free for a fresh installation of the verified release, including temporary files. Use Wi-Fi and keep the app open. If a download stops, choose the same source and destination to retry. Keep other updaters and clients closed. Server updates are user-initiated. No game assets are in this repository.
 
 The server install is separate from the Square Enix downloader, APK updates and optional mod catalogues. A managed folder is excluded from the retail game updater. A pending write blocks using that folder until a retry succeeds. File replacement is per file. There is no complete snapshot rollback. Stock DAT and music files underneath Pivot replacements are retained in the destination so that an update can restore the stock layer before applying new overlays.
 
