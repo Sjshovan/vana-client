@@ -669,6 +669,7 @@ fn run_steps(
 }
 
 fn install_base(game_dir: &Path, p: &Arc<Progress>) -> Result<()> {
+    p.begin(crate::install::BaseStep::Download, "Checking saved installer parts", 0);
     let dl = game_dir.join(".download");
     let source = if use_fxpk(&dl) { download_fxpk(&dl, p)? } else { download_rar(&dl, p)? };
     let opts = crate::install::Options {
@@ -682,7 +683,7 @@ fn install_base(game_dir: &Path, p: &Arc<Progress>) -> Result<()> {
 }
 
 fn update_base(root: &Path, p: &Progress) -> Result<()> {
-    set(p, "Checking for game updates", 0, 0);
+    p.begin(crate::install::BaseStep::Update, "Comparing game files with Square Enix", 0);
     // Validate staged files even if an earlier attempt wrote a version stamp before cleanup.
     let plan = crate::patch::plan(root, true, true)?;
     let total: u64 = plan.todo.iter().map(|t| t.2).sum();

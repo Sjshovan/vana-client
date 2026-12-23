@@ -89,18 +89,30 @@ fn root_of(db: &Database, ids: &[&str]) -> HashMap<String, String> {
     HashMap::from([(id.to_string(), String::new())])
 }
 
+#[derive(Clone, Copy, Default, PartialEq, Eq)]
+pub(crate) enum BaseStep {
+    #[default]
+    Download,
+    Unpack,
+    Install,
+    Update,
+}
+
 #[derive(Default)]
 pub struct Progress {
+    pub(crate) step: Mutex<BaseStep>,
     pub phase: Mutex<String>,
     pub done: AtomicU64,
     pub total: AtomicU64,
 }
 
 impl Progress {
-    fn begin(&self, phase: impl Into<String>, total: u64) {
+    pub(crate) fn begin(&self, step: BaseStep, phase: impl Into<String>, total: u64) {
+        let mut current = self.step.lock().unwrap();
         *self.phase.lock().unwrap() = phase.into();
         self.done.store(0, Ordering::Relaxed);
         self.total.store(total, Ordering::Relaxed);
+        *current = step;
     }
 
     pub fn fraction(&self) -> f32 {
@@ -179,7 +191,7 @@ pub fn stage_installer_volumes(src: &Path, stash: &Path, progress: &Progress) ->
     let total: u64 = (1..=INSTALLER_VOLUMES)
         .map(|i| find_installer_volume(src, i).and_then(|p| std::fs::metadata(&p).ok().map(|m| m.len())).unwrap_or(0))
         .sum();
-    progress.begin("Preparing installer files", total);
+    progress.begin(BaseStep::Download, "Preparing installer files", total);
     let mut done = 0u64;
     for i in 1..=INSTALLER_VOLUMES {
         let name = volume_name_for_dir(src, i);
@@ -312,7 +324,7 @@ fn unpack_fxpk(
     wanted: impl Fn(&Path) -> bool,
 ) -> Result<PathBuf> {
     let total: u64 = parts.iter().filter_map(|p| std::fs::metadata(p).ok().map(|m| m.len())).sum();
-    progress.begin("Unpacking installer archive", total);
+    progress.begin(BaseStep::Unpack, "Unpacking installer archive", total);
     std::fs::create_dir_all(staging)?;
     let reader = std::io::BufReader::new(ChainFiles::new(parts.to_vec()));
     let fxpk = fxpk::FxpkReader::new(reader)?;
@@ -341,7 +353,7 @@ fn unpack_rar(
             total += entry.unpacked_size;
         }
     }
-    progress.begin("Unpacking installer archive", total);
+    progress.begin(BaseStep::Unpack, "Unpacking installer archive", total);
 
     std::fs::create_dir_all(staging)?;
     let mut archive = unrar::Archive::new(&first_volume)
@@ -477,7 +489,7 @@ pub fn install(opts: &Options, progress: Arc<Progress>) -> Result<()> {
     // describes the folder (crate::patch::forget_applied), so the next update reads every file. An install that fails
     // before writing any leaves the folder's version as it was.
     let forgot: std::sync::OnceLock<std::result::Result<(), String>> = std::sync::OnceLock::new();
-    progress.begin(format!("Installing {} files", targets.len()), total);
+    progress.begin(BaseStep::Install, format!("Installing {} files", targets.len()), total);
 
     let cab_dir = root.join("FINAL_FANTASY_XI");
     let extract_one = |media: &crate::msi_db::Media| -> Result<Vec<cabx::Extracted>> {

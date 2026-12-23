@@ -8,7 +8,7 @@ The Android preview opens on the dashboard. Tap **Choose server** on a fresh ins
 
 The launcher uses touch. Swipe to scroll, tap a row to open it and use **Back** to return. If LoTekkie’s Tools and Gamepad are enabled, the on-screen controller appears at login and stays available during character selection and gameplay.
 
-1. Choose **Retail**, **Custom server** or a connection under **Private servers**. On **Custom server**, tap **Add from URL** for a [server profile](#custom-zip-profile-format) or enter a name and hostname or IPv4 address. Use **Advanced ports** if the operator gave you different login, data or view ports.
+1. Choose **Retail**, **Custom server** or a connection under **Private servers**. On **Custom server**, enter a hostname or IPv4 address. A name is optional. Use **Advanced ports** if the operator gave you different login, data or view ports. If the operator provides a [server profile](#custom-zip-profile-format), **Add from URL** works without entering a host.
 2. On a preset, tap **Set up game files** or **Manage game files**. On a custom server, tap **Choose game files**. Pick an installation method below. To import, open **Choose existing folder** and select the folder containing `FINAL FANTASY XI` or the game folder itself. For example, a Horizon copy from the Termux installer usually lives in `Game/HorizonXI-Vana/SquareEnix`.
 3. Review the plan before downloading, or the file check before accepting an imported folder. For a saved profile with game files ready, choose **Use this server**.
 4. Tap **Play now** to start the game, including the opening movie if enabled and available. Sign in with an account for the selected server. You can still change servers at login. The first installation becomes the default. Picking another private profile leaves the default folder intact. Retail uses the default, so selecting different Retail files updates that path.
@@ -17,12 +17,16 @@ Only use files you have permission to use. Confirm that the server allows this c
 
 ## Manage the launcher
 
-- **Servers** opens connection profiles. Select a server to see its host and ports, switch to it or set up its files.
+- **Servers** shows the state of each local installation. **Ready** means the file checks passed. It doesn't check server availability or your account. **Resume** indicates an interrupted installation or a reusable base. **Check files** flags a saved folder that needs attention. **Set up** starts a new installation.
+- **Edit connection** changes the login host or ports of a ready private server. Game files, DAT selections and the update source stay with the original profile. Sign in separately at the new address. **Restore default** fills in the original address. Tap **Save and use** to apply it.
+- **Try this server** checks for an existing folder or a compatible base and selects it without a full scan. If a suitable folder isn't available, Vana opens **Game files**. Tap **Play now** from the dashboard to sign in.
 - **Game files** lists installations on this device. Pick one to see its folder, check the files or look for updates where supported. Use **Add installation** to set up another server.
 - **Verify** lets you choose which installation to check. **Done** returns to the list without switching servers.
 - **Settings** controls the opening movie, sound, interface and in-game tools. It also links to advanced setup.
 
 ## Files and updates
+
+The setup screen shows completed steps, the current step and what comes next. The graph measures recent throughput in MB/s or files/s. The time estimate covers the current step and appears once enough progress has been measured. Later downloads depend on which files match the server's file list.
 
 | Choice | How to get the files | How to update |
 | --- | --- | --- |
@@ -37,6 +41,8 @@ For a server on your computer, use the PC’s LAN address on the same Wi-Fi netw
 The picker separates profiles by host and the three ports. It remembers each profile’s game folder, saved accounts, trust choices and enabled DAT packs. Use **Account → Game files** to reassign an existing login or **Config → Game data** to change the default.
 
 ### CatsEyeXI updates
+
+The default login host is `server.catseyexi.com`. Vana can reuse a managed CatsEyeXI installation under the old `connect.catseyexi.com` folder. Leave that folder in place. A dropped transfer retries the affected request up to twice. If setup stops, retry from **Game files** to check saved work and continue.
 
 Vana checks the main game, Ashita DAT overlays and CatsEye UI in that order. When two lists supply the same file, the later list wins. Vana uses that list’s revision for the HTTPS download. The launcher’s short file tags help detect changes but cannot authenticate files.
 

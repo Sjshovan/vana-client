@@ -17,6 +17,7 @@ use std::{
 mod transport;
 static CLIENT: LazyLock<transport::Client> = LazyLock::new(transport::Client::new);
 
+use super::horizon::Step;
 pub(super) const CAT: &str = crate::config::CATSEYE;
 pub(super) const EDEN: &str = "play.edenxi.com";
 const ORIGIN: &str = "https://launcher.catseyexi.com";
@@ -154,16 +155,16 @@ fn add_manifest(map: &mut Assets, layer: &Layer, text: &str) -> Result<()> {
 }
 fn lists(progress: &Progress) -> Result<(Assets, usize)> {
     progress.check()?;
-    progress.note("Checking CatsEyeXI updates…".into());
+    progress.report(Step::Manifest, 0, 0, "Checking CatsEyeXI updates".into());
     let bytes = CLIENT.fetch(&format!("{ORIGIN}/launcher/launcher.json"), &progress.cancel, |mut body| {
         Ok(body.with_config().limit(2 << 20).read_to_vec()?)
     })?;
     let plan = Plan::parse(&bytes)?;
     let mut map = Assets::new();
-    for layer in &plan.layers {
+    for (index, layer) in plan.layers.iter().enumerate() {
         let group = layer.group;
         progress.check()?;
-        progress.note(format!("Reading CatsEyeXI file list • {group}"));
+        progress.report(Step::Manifest, index as u64, plan.layers.len() as u64, format!("Reading file list • {group}"));
         let text = CLIENT.fetch(&layer.manifest_url(), &progress.cancel, |mut response| {
             let mut text = String::new();
             let size = flate2::read::GzDecoder::new(response.as_reader().take(8 << 20))
@@ -290,6 +291,9 @@ fn sync(
     if result.is_ok() {
         completed.retain(files.keys().map(Path::new));
     }
+    if result.is_ok() {
+        progress.report(Step::Verify, 0, 0, "Saving the shared file index".into());
+    }
     completed.commit()?;
     result
 }
@@ -305,6 +309,7 @@ fn sync_assets(
     fetch: impl Fn(&str, &Asset, &Mutex<Writer>) -> Result<()> + Sync,
 ) -> Result<()> {
     let tasks: Vec<_> = files.iter().collect();
+    progress.report(Step::Compare, 0, tasks.len() as u64, format!("Checking {} files on this device", tasks.len()));
     let other_profile = source != root && horizon::managed(source);
     let missing = std::sync::Mutex::new(Vec::new());
     let done = AtomicUsize::new(0);
@@ -344,7 +349,7 @@ fn sync_assets(
         }
         let n = done.fetch_add(1, Ordering::Relaxed) + 1;
         if n % 100 == 0 {
-            progress.note(format!("Checking and reusing local files  •  {n} / {}", tasks.len()))
+            progress.report(Step::Compare, n as u64, tasks.len() as u64, format!("{n} / {} files checked", tasks.len()))
         }
         Ok(())
     })?;
@@ -355,11 +360,16 @@ fn sync_assets(
         missing.len()
     );
     let downloaded = AtomicUsize::new(0);
-    progress.note(format!("Downloading changes  •  0 / {}", missing.len()));
+    progress.report(Step::Changes, 0, missing.len() as u64, format!("0 / {} files downloaded", missing.len()));
     parallel(&missing, workers, progress, |_, &(name, file)| {
         fetch(name, file, writer)?;
         let n = downloaded.fetch_add(1, Ordering::Relaxed) + 1;
-        progress.note(format!("Downloading changes  •  {n} / {}", missing.len()));
+        progress.report(
+            Step::Changes,
+            n as u64,
+            missing.len() as u64,
+            format!("{n} / {} files downloaded", missing.len()),
+        );
         Ok(())
     })
 }
@@ -374,7 +384,9 @@ pub(super) fn catseye(root: &Path, source: &Path, progress: &Progress) -> Result
             CLIENT.fetch(&asset.url, &progress.cancel, |mut body| {
                 receive(&dest, name, &mut body.as_reader(), &asset.tag, progress, writer)
             })
-        })
+        })?;
+        progress.report(Step::Verify, 0, 0, "Checking the game files and command table".into());
+        Ok(())
     })
 }
 

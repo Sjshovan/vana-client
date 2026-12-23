@@ -711,8 +711,32 @@ fn apply_overlays(root: &Path, writer: &mut Writer) -> Result<usize> {
     Ok(targets.len())
 }
 
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub(super) enum Step {
+    #[default]
+    Idle,
+    Manifest,
+    Compare,
+    Changes,
+    Verify,
+    Archive,
+    Extract,
+    Overlay,
+    Validate,
+}
+
+#[derive(Clone, Copy, Debug, Default)]
+pub(super) struct Transfer {
+    pub step: Step,
+    pub done: u64,
+    pub total: u64,
+    pub package: usize,
+    pub packages: usize,
+}
+
 #[derive(Default)]
 pub(super) struct Progress {
+    pub(super) transfer: Mutex<Transfer>,
     pub(super) cancel: AtomicBool,
     pub(super) message: Mutex<String>,
 }
@@ -724,14 +748,18 @@ impl Progress {
     pub(super) fn note(&self, text: String) {
         *self.message.lock().unwrap() = text;
     }
+    pub(super) fn report(&self, step: Step, done: u64, total: u64, text: String) {
+        let mut t = self.transfer.lock().unwrap();
+        // File workers can finish out of order.
+        if t.step == step && done < t.done && total == t.total {
+            return;
+        }
+        *t = Transfer { step, done, total, ..*t };
+        self.note(text);
+    }
+
     fn bytes(&self, a: &Archive, n: u64) {
-        self.note(format!(
-            "Downloading {}   {:.1}%   {} / {} MB",
-            a.version,
-            100. * n as f64 / a.size as f64,
-            n / 1_000_000,
-            a.size / 1_000_000
-        ));
+        self.report(Step::Archive, n, a.size, format!("{}   {} / {} MB", a.version, n / 1_000_000, a.size / 1_000_000));
     }
 }
 
@@ -794,7 +822,12 @@ fn unpack(root: &Path, path: &Path, a: &Archive, progress: &Progress) -> Result<
     for (n, (index, rel)) in entries.iter().enumerate() {
         progress.check()?;
         if n % 100 == 0 {
-            progress.note(format!("Installing {}   {}/{} files", a.version, n + 1, entries.len()));
+            progress.report(
+                Step::Extract,
+                n as u64,
+                entries.len() as u64,
+                format!("{}   {n} / {} files", a.version, entries.len()),
+            );
         }
         let mut file = zip.by_index(*index)?;
         install_file(root, rel, &mut file, &mut writer)?;
@@ -808,7 +841,7 @@ fn unpack(root: &Path, path: &Path, a: &Archive, progress: &Progress) -> Result<
             fs::remove_file(file)?;
         }
     }
-    progress.note("Applying server overlays…".into());
+    progress.report(Step::Overlay, 0, 0, "Applying server overlays".into());
     apply_overlays(root, &mut writer)?;
     writer.commit()?;
     for key in ["VTABLE.DAT", "FTABLE.DAT", "FFXiMain.dll"] {
@@ -901,7 +934,7 @@ pub(super) fn install(mut plan: Plan, progress: &Progress) -> Result<Plan> {
     let root = &plan.root;
     ensure!(state(root, &plan.current.source)? == plan.current, "Installation changed. Check again.");
     fs::create_dir_all(root)?;
-    for a in &plan.items {
+    for (index, a) in plan.items.iter().enumerate() {
         progress.check()?;
         ensure!(plan.current.pending.is_none_or(|b| b == a.build), "Different pending update");
         let mut next = plan.current.clone();
@@ -912,11 +945,14 @@ pub(super) fn install(mut plan: Plan, progress: &Progress) -> Result<Plan> {
         }
         let dir = checked(root, &Path::new(".downloads").join(a.build.to_string()))?;
         fs::create_dir_all(&dir)?;
-        progress.note(format!("Connecting for {}…", a.version));
+        *progress.transfer.lock().unwrap() =
+            Transfer { package: index, packages: plan.items.len(), ..Default::default() };
+        progress.report(Step::Archive, 0, a.size, format!("Connecting for {}", a.version));
         let file = if next.source.is_empty() { torrent(a, &dir, progress)? } else { https_zip(a, &dir, progress)? };
-        progress.note("Checking archive…".into());
+        progress.report(Step::Extract, 0, 0, "Checking archive".into());
         save(root, &next)?;
         unpack(root, &file, a, progress)?;
+        progress.report(Step::Validate, 0, 0, "Checking the updated game files".into());
         validate_game(root, next.source.is_empty())?;
         next.pending = None;
         next.build = a.build;

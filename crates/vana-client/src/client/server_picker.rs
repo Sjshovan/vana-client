@@ -1,6 +1,7 @@
 //! Touch pages for Android setup and server selection.
 mod dashboard;
 mod pages;
+mod progress;
 mod status;
 use super::{distribution, firstrun, folder_pick, horizon, modern};
 use crate::config::{self, Config, ServerProfile};
@@ -195,6 +196,7 @@ pub struct Picker {
     inspecting: bool,
     ready_cache: Option<(std::time::Instant, bool)>,
     states: Vec<FileState>,
+    meter: progress::Meter,
     resume_update: bool,
     art: Option<egui::TextureHandle>,
     import_profile: bool,
@@ -433,6 +435,7 @@ impl Picker {
             inspecting: false,
             ready_cache: None,
             states: Vec::new(),
+            meter: Default::default(),
             resume_update: false,
             art: None,
             import_profile: false,
@@ -500,6 +503,7 @@ impl Picker {
     fn enter(&mut self, page: Page) {
         self.page = page;
         self.states.clear();
+        self.meter = Default::default();
         self.resume_update =
             matches!(page, Page::Install | Page::ConfirmBase) && firstrun::ready_to_patch(&self.base_dir());
         if page != Page::Busy {
@@ -623,7 +627,11 @@ impl Picker {
     }
     fn fetch_base(&mut self) {
         let dir = self.base_dir();
+        self.progress = Default::default();
         let progress = Arc::new(crate::install::Progress::default());
+        if self.resume_update {
+            progress.begin(crate::install::BaseStep::Update, "Checking saved updates", 0);
+        }
         self.base = Some(progress.clone());
         self.go(Page::Busy);
         self.worker = Some(firstrun::spawn_install(move || {
@@ -691,6 +699,9 @@ impl Picker {
         let progress = self.progress.clone();
         let base_progress = Arc::new(crate::install::Progress::default());
         if source.is_none() {
+            if firstrun::ready_to_patch(&base) {
+                base_progress.begin(crate::install::BaseStep::Update, "Checking saved updates", 0);
+            }
             self.base = Some(base_progress.clone())
         }
         self.go(Page::Busy);
@@ -1282,11 +1293,11 @@ impl Picker {
             }
             Page::Busy => {
                 ui.ctx().request_repaint_after(std::time::Duration::from_millis(120));
-                if let Some(p) = self.base.as_ref()
-                    && self.progress.message.lock().unwrap().is_empty()
-                {
-                    ui.label(p.phase.lock().unwrap().clone());
-                    ui.add(egui::ProgressBar::new(p.fraction()).show_percentage());
+                if let Some(step) = self.install_status() {
+                    step.draw(ui, u);
+                    if step.can_stop && self.nav.button(ui, u, "Stop", "") {
+                        self.progress.cancel.store(true, std::sync::atomic::Ordering::Relaxed);
+                    }
                 } else {
                     let msg = self.progress.message.lock().unwrap().clone();
                     ui.label(if msg.is_empty() { "Checking files…" } else { &msg });
@@ -1295,6 +1306,7 @@ impl Picker {
                     }
                 }
                 if self.worker.as_ref().is_some_and(|h| h.is_finished()) {
+                    let last_step = self.install_status().map(|s| s.label());
                     self.base = None;
                     let result = self
                         .worker
@@ -1322,7 +1334,10 @@ impl Picker {
                         }
                         Err(e) => {
                             let _ = self.previous();
-                            self.note = format!("{e:#}");
+                            self.note = last_step.map_or_else(
+                                || format!("{e:#}"),
+                                |name| format!("{name} stopped. {e:#}  Retry to check saved files."),
+                            );
                         }
                     }
                 }
@@ -1446,7 +1461,7 @@ mod tests {
     }
 
     #[test]
-    fn launcher_shows_install_state() -> anyhow::Result<()> {
+    fn launcher_shows_install_state_and_remaining_steps() -> anyhow::Result<()> {
         let dir = std::env::temp_dir().join(format!("vana-launch-status-{}", std::process::id()));
         let game = dir.join("FINAL FANTASY XI");
         std::fs::create_dir_all(&game)?;
@@ -1463,6 +1478,16 @@ mod tests {
         assert!(ready.iter().any(|t| t == "Ready"), "{ready:?}");
         assert!(partial.iter().any(|t| t == "Resume"), "{partial:?}");
         assert!(!partial.iter().any(|t| t == "Ready"));
+        p.chosen = preset("CatsEyeXI", distribution::CAT);
+        p.base = Some(Default::default());
+        p.enter(Page::Busy);
+        let steps = screen_text(&mut p, &cfg);
+        assert!(steps.iter().any(|t| t.starts_with("Step 1 of ")), "{steps:?}");
+        assert!(steps.iter().any(|t| t == "Verify installation"));
+        p.progress.report(horizon::Step::Compare, 500, 66109, "Checking local files".into());
+        let compare = screen_text(&mut p, &cfg);
+        assert!(compare.iter().any(|t| t == "Step 6 of 8"), "{compare:?}");
+        assert!(compare.iter().any(|t| t.contains("files/s")));
         Ok(())
     }
 

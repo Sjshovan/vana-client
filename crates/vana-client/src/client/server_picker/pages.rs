@@ -119,7 +119,20 @@ impl Picker {
                 p.galley(point(24., y + 48.), detail, MUTE);
                 p.text(point(left, 32.), Align2::LEFT_CENTER, section, FontId::proportional(18. * u), SKY);
                 let line = Stroke::new(0.8 * u, C::from_rgb(39, 63, 85));
-                p.line_segment([point(left, 62.), point(right, 62.)], line);
+                if page == Page::Busy
+                    && let Some(status) = self.install_status()
+                {
+                    status.header(&p, Rect::from_min_max(point(left, 32.), point(right, 57.)), u);
+                    self.meter.draw(
+                        &status,
+                        &p,
+                        Rect::from_min_max(point(20., 28.), point(split - 14., 201.)),
+                        u,
+                        ctx.input(|i| i.time),
+                    );
+                } else {
+                    p.line_segment([point(left, 62.), point(right, 62.)], line);
+                }
                 let bottom = if self.note.is_empty() { h - 14. } else { h - 78. };
                 if !self.note.is_empty() {
                     let message = Rect::from_min_max(point(left, bottom + 7.), point(right, h - 6.));
