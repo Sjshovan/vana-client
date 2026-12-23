@@ -3,6 +3,7 @@
 local links=require("links")
 local routes=require("routes")
 local Guide=require("guide")
+local estimate=require("estimate")
 local nodes,lines,edges={},{},{}
 local count,total,connected,failed=0,0,0,0
 local longer,alternate,isolated=0,0,0
@@ -45,6 +46,13 @@ for dest in pairs(nodes) do
       if distance[src] then
         connected=connected+1
         check(route)
+        -- Compare the same route at two speeds. Supplying a stand-in first
+        -- endpoint tests data coverage without loading every zone's terrain.
+        local leg={zones=route,distance=100,path={{x=0,z=0}}}
+        local walk=estimate.remaining(leg,{travel="walk"},5,10)
+        local ride=estimate.remaining(leg,{travel="chocobo"},5,10)
+        assert(walk.scope=="trip",("Missing crossing data for %d -> %d"):format(src,dest))
+        assert(walk.yalms>=100 and walk.yalms==ride.yalms and ride.seconds<=walk.seconds)
         -- What the old blanket blacklist did when it removed the entire
         -- first connection, including every door to the same zone.
         local old=routes.zones(src,dest,game.zone_lines(),{[route[2]]=true})

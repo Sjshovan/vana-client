@@ -1,5 +1,5 @@
 name = "Navigator"
-version = "0.8.3"
+version = "0.8.4"
 authors = ["LoTekkie (Sjshovan)"]
 description = "Find zones, NPCs, nearby players and journal objectives. Preview a walking route and follow an arrow, ground trail or both."
 permissions = ["input.capture"]

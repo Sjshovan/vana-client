@@ -157,6 +157,15 @@ impl Planner {
 
 pub(super) fn install(lua: &Lua) -> mlua::Result<()> {
     let nav = lua.create_table()?;
+    nav.set(
+        "travel_speeds",
+        lua.create_function(|lua, ()| {
+            let w = api::world(lua)?;
+            // The server supplies Speed before the client's mounted multiplier.
+            let speed = w.my_motion.speed;
+            Ok((super::super::run_speed(speed, 0), super::super::run_speed(speed, 5)))
+        })?,
+    )?;
     #[cfg(any(target_os = "android", test))]
     nav.set("player_marker", lua.create_function(super::hud::player_marker)?)?;
     let planner = std::rc::Rc::new(std::cell::RefCell::new(Planner::default()));

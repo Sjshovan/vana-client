@@ -36,6 +36,14 @@ the Lua files alone cannot add these features to an older client.
 - Tap **Directions** for a preview, then **View steps** to see the numbered turns and crossings.
   The map shows the remaining route in this zone when a map is available. Later zones are provisional
   until their terrain loads. Distances are in yalms. Tap **Start** to begin guidance to a new destination.
+- Choose **Walk**, **Chocobo**, **Crystal** or **Ship**. Walk uses your character's full on-foot speed.
+  Chocobo uses the same route and estimates riding speed in zones that allow mounts, then foot
+  speed in towns and other restricted areas. You handle mounting and dismounting yourself.
+- The estimate shows remaining travel time and distance. **Trip** includes the current path and
+  straight-line estimates between later crossings. It updates as you move and load each zone.
+  **This zone** covers only the visible leg. **To stop** covers the approach to a gate, dock or crystal.
+  Waits, loading screens, stops and ride schedules are excluded. When your speed is zero, only
+  distance is shown. Server rules and obstacles can change the actual time.
 - Choose **Arrow**, **Trail** or **Both**. The arrow follows the next few yalms of the checked path up to the next turn.
   The movable turn card shows your next maneuver and distance. On straight sections **Continue to**
   names the next zone or final pin and shows the distance. Drag it and **Route / End** independently.
@@ -153,7 +161,10 @@ Unset it for standard builds. Keep generated packs local. Data sources retain th
 
 The [zone graph](../crates/vana-client/assets/navigator/links.lua) contains the directed crossings from
 [Vana's zone table](../crates/vana-client/data/zonelines.txt), excluding links back to the same zone.
-That table is based on LandSandBoat. A shortest list of zone transitions is provisional beyond the loaded
+The [travel data generator](../crates/vana-client/data/navigator_travel.py) uses the same LandSandBoat
+zone files for mount flags and exit and arrival positions rounded to the nearest yalm. The client
+uses these positions for estimates only. Walking directions use the installed zone geometry.
+The shortest list of zone transitions is provisional beyond the loaded
 zone. Server differences, unlock requirements, switches, ferries, lifts, teleportation and scripted transfers
 can make a trip impossible. The graph cannot predict these. A missing local exit invalidates that first hop.
 
@@ -190,8 +201,9 @@ Navigator accepted the destination. It does not establish that the objective exi
 This call immediately changes the destination. The built-in journal browser previews a target before starting guidance.
 
 The source lives in [assets/navigator](../crates/vana-client/assets/navigator). Package the folder as
-`navigator/` with `mod.toml`, its top-level Lua files, `panel.png`, `accent.png`, `map.png` and
-`lucide-license.txt`. Keep `tests/` in the checkout. Clients without the shared drawer use the
+`navigator/` with `mod.toml`, its top-level Lua files, PNGs and icon licence files. The Chocobo button
+uses Vana's [mount icon](../crates/vana-client/assets/modern/svg/icons/mount.svg).
+Keep `tests/` in the checkout. Clients without the shared drawer use the
 standalone map button.
 For regression checks set `VANA_MOD_TEST=navigator` and run
 `cargo test -p vana-client --lib -- mod_tests navigator repo_mods_load repo_commands_declared repo_commands_unique`.

@@ -1,4 +1,5 @@
 local links = require("links")
+local estimate=require("estimate")
 local M = {}
 local ink,blue,pale={13,21,40,255},{27,46,72,255},{233,242,255,255}
 local gold,teal,muted={255,204,112,255},{143,243,255,255},{159,186,201,255}
@@ -337,7 +338,8 @@ function M.guidance(screen,u,view,mode,x,y,label,line,name)
   local remaining=view.distance and (math.ceil(view.distance).." y this zone") or view.status or label
   local left,top=position(screen,u,"guiding",375,72)
   if draw_controls then draw_controls(left,top) end
-  text("stops",left+17,top+38,title.." · "..short(remaining,17),16,muted)
+  local line=view.estimate and estimate.label(view.estimate,true) or title.." · "..short(remaining,17)
+  text("stops",left+17,top+38,line,math.min(16,310/(utf8.len(line) or #line)),muted)
 end
 
 -- Clip a segment to the map before emitting triangles. A long straight line can
@@ -721,34 +723,38 @@ function M.show(me,screen,u,state,app,arrive,map)
     box("glass",left+1,78,14,14,ink,11,7,teal)
     line("handle",left+14,91,6,6,2,teal)
     text("label",left+29,76,short(title,16),19,pale,true)
-    for i,label in ipairs({"Walk","Crystal","Ship"}) do
+    for i,label in ipairs({"Walk","Chocobo","Crystal","Ship"}) do
       local key=label:lower()
       local chosen=key==travel
       local id="travel"..label
-      local x=left+(i-1)*116
-      box(id,x,112,106,42,chosen and {20,57,81,255} or blue,10,11,chosen and teal or edge)
-      hud.image(id.."Icon",{x=(x+8)*u,y=121*u,w=24*u,h=24*u,path=key..".png",layer=13})
-      text(id.."Label",x+36,123,label,17,chosen and teal or pale,true)
+      local x=left+(i-1)*86
+      box(id,x,109,80,49,chosen and {20,57,81,255} or blue,10,11,chosen and teal or edge)
+      hud.image(id.."Icon",{x=(x+29)*u,y=112*u,w=22*u,h=22*u,path=key..".png",layer=13})
+      text(id.."Label",x+40,134,label,15,chosen and teal or pale,true,"center")
       click(id,function() app.travel(key) end)
     end
     if view and view.path then
       link("steps",W-135,65,115,detail and "Overview" or "View steps",
         function() options(mode,not detail) end,teal,"right")
       local items=instructions(view,pin,detail)
-      local count=#items>4 and 3 or 4
+      if view.estimate then
+        local summary=estimate.label(view.estimate,false)
+        text("estimate",left,162,summary,math.min(19,585/(utf8.len(summary) or #summary)),teal,true)
+      end
+      local count=3
       local pages=math.ceil(#items/count)
       local page=math.min(pages,state.page or 1)
-      local height=#items<=3 and 63 or 52
+      local height=#items<=3 and 54 or 44
       for i=1,count do
         local n=(page-1)*count+i
         local item=items[n]
         if not item then break end
-        local y=158+(i-1)*height
+        local y=187+(i-1)*height
         if i~=1 then rule("rowLine"..i,y) end
         dot("circle"..i,left+15,y+height/2,14,{23,58,78,255},edge)
         text("number"..i,left+15,y+height/2-10,tostring(n),16,teal,true,"center")
-        text("step"..i,left+43,y+height/2-22,short(item.title,30),18,pale)
-        text("sub"..i,left+43,y+height/2+2,short(item.sub,35),15,muted)
+        text("step"..i,left+43,y+height/2-21,short(item.title,30),17,pale)
+        text("sub"..i,left+43,y+height/2,short(item.sub,35),15,muted)
       end
       if pages>1 then
         if page>1 then link("prev",left,317,84,"Prev",function() options(mode,detail,page-1) end) end
@@ -765,6 +771,9 @@ function M.show(me,screen,u,state,app,arrive,map)
       primary("start",current and "Resume" or "Start",app.start,true,current)
     else
       text("status",left,180,view and view.status or "Finding path",20,gold,true)
+      if not view or view.status=="Finding path" then
+        text("calculating",left,207,"Calculating time and distance…",15,muted)
+      end
       if view and view.at_stop then
         primary("start",current and "Resume" or "Start",app.start,true,current)
       end

@@ -4,6 +4,7 @@ local pointer = require("pointer")
 local walk = require("walk")
 local state, guide, view, screen_key, pending
 local transit=require("transit")
+local estimate=require("estimate")
 local deck,refresh
 
 local function map_here(me)
@@ -55,6 +56,13 @@ end
 
 local function same_route(a,b)
   return same(a,b) and (a.travel or "walk")== (b.travel or "walk")
+end
+
+-- Walk and Chocobo use identical terrain. Comparing times must not throw
+-- away a checked path or change the active mode before Start.
+local function same_path(a,b)
+  local function land(pin) return not pin.travel or pin.travel=="walk" or pin.travel=="chocobo" end
+  return same_route(a,b) or same(a,b) and land(a) and land(b)
 end
 
 local function forget(pin,remove_bookmark)
@@ -127,7 +135,7 @@ end
 -- live navigation, so starting a confirmed leg doesn't launch a second search.
 function app.preview(pin,mode,cached)
   directions=nil
-  if not guide or not same_route(guide.pin,pin) then
+  if not guide or not same_path(guide.pin,pin) then
     if guide and guide.path and same_route(guide.pin,storage.character.destination) then
       suspended=guide
       suspended.search,suspended.repair=nil,nil
@@ -421,7 +429,10 @@ local function frame(dt)
     end
     suspended=nil
   end
-  if guide and not same_route(guide.pin,preview and state.pin or pin) then finish_route() end
+  local target=preview and state.pin or pin
+  if guide then
+    if same_path(guide.pin,target) then guide.pin=target else finish_route() end
+  end
   -- The regular map follows the active guide too. Only Directions previews a different pin.
   if state and state.tab=="map" and (preview or pin) and not panel.touching() then
     guide=guide or Guide.new(preview and state.pin or pin)
@@ -441,6 +452,7 @@ local function frame(dt)
       end
     end
   end
+  if preview and estimate.refresh(state.view,state.pin) then screen_key=nil end
   local close=pin and not deck and pin.x and pin.zone==me.zone and (not pin.map or map and map.number==pin.map)
     and walk.distance(me.pos,pin)<=4 and (not pin.y or math.abs(me.pos.y-pin.y)<1.5)
   if close and not near then near=walk.reaches(me.pos,pin) end
@@ -477,6 +489,7 @@ local function frame(dt)
     view=guide:update(me)
     elapsed=0
   end
+  estimate.refresh(view,pin)
   publish(me.zone,pin)
   pointer.show(me,pin,view,panel.name,s,u,storage.character.guidance)
 end

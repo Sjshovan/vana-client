@@ -97,7 +97,15 @@ frame()
 tap("directions")
 for _=1,10 do frame() end
 assert(ui.route1 and ui.start and not next(shapes) and not storage.character.destination)
-assert(ui.travelWalk and ui.travelShip and ui.travelCrystal,"Directions needs three travel choices")
+assert(ui.travelWalk and ui.travelShip and ui.travelCrystal and ui.travelChocobo,"Directions needs Chocobo")
+assert(ui.travelChocoboIcon.path=="chocobo.png" and ui.estimate.text:find("10 yalms"))
+assert(ui.travelChocobo.x+ui.travelChocobo.w<=ui.travelCrystal.x)
+assert(ui.estimate.y>ui.travelChocobo.y+ui.travelChocobo.h and ui.estimate.y<ui.step1.y)
+nav={travel_speeds=function() return 5,10 end}
+tap("travelChocobo")
+for _=1,40 do if ui.start then break end frame() end
+assert(ui.estimate.text:find("1s") and ui.estimate.text:find("10 yalms") and not storage.character.destination)
+nav=nil
 tap("travelShip")
 for _=1,40 do if ui.start then break end frame() end
 assert(ui.travelShipIcon and ui.start and not storage.character.destination)
@@ -245,7 +253,9 @@ game.zone_lines=function()
   return {{name="z390xxxx",centre={x=15,y=0,z=0},size={x=1,y=8,z=4},corners={}}}
 end
 local searches=0
+local footSpeed=5
 nav={picker=function()return true end,choice=function()return 241,"Windurst Woods" end,
+  travel_speeds=function() return footSpeed,10 end,
   step=function(start,goals)
     searches=searches+1
     return true,{{x=0,y=0,z=0,remaining=15},{x=2,y=0,z=0,remaining=13},{x=5,y=0,z=0,remaining=10},{x=15,y=0,z=0,remaining=0}}
@@ -262,6 +272,17 @@ tap("zones")
 assert(ui.directions and ui.label.text=="Windurst Woods")
 tap("directions")
 assert(ui.brand.text=="Directions" and ui.sub1.text:find("15 yalms to East Sarutabaruta"))
+assert(ui.estimate.text:find("trip") and not ui.estimate.text:find("15 yalms"),"include later walking legs")
+local walking=ui.estimate.text
+tap("travelChocobo")
+assert(ui.estimate.text~=walking and searches==1,"compare mounted time without rerouting")
+tap("travelWalk")
+assert(ui.estimate.text==walking and searches==1,"restore the walking estimate immediately")
+footSpeed=4
+frame()
+assert(ui.estimate.text~=walking and searches==1,"refresh after a server speed change while still")
+footSpeed=5
+frame()
 assert(ui.step2.text:find("East Sarutabaruta") and ui.step3.text:find("Windurst Woods"))
 assert(not next(shapes) and ui.route1)
 tap("steps")
@@ -271,6 +292,7 @@ tap("start")
 assert(searches==1 and storage.character.destination.zone==241)
 assert(shapes.arrow1 and not shapes.trail1)
 assert(ui.route and ui["end"] and ui.stops)
+assert(ui.stops.text:find("~") and ui.stops.text:find(" y"),"show time and distance while guiding")
 assert(ui.turnCard and ui.distance.text:find("Tahrongi Canyon") and clicks.turnCard)
 assert(ui.zoneStrip and ui.zoneStrip.text=="East Sarutabaruta > Windurst Woods" and not clicks.zoneStrip)
 assert(ui.maneuver.text=="Continue to" and ui.continueTo.text=="East Sarutabaruta")
@@ -876,4 +898,26 @@ do
   handlers.zone_change()
   frame()
   assert(ui.turnStatus.text=="In transit")
+end
+
+-- Only Start commits the chosen mode. It survives reloading the UI.
+do
+  me.zone,me.pos=100,{x=0,y=0,z=0}
+  map.zone,map.owned,map.kind=100,true,"map"
+  game.map=function() return map end
+  storage.character={destination={zone=100,x=10,y=0,z=0,label="Test pin",travel="walk"}}
+  nav={travel_speeds=function() return 5,10 end}
+  reload()
+  tap("gps")
+  tap("travelChocobo")
+  assert(ui.estimate.text:find("~1s") and storage.character.destination.travel=="walk")
+  tap("close")
+  assert(ui.stops.text:find("~2s") and storage.character.destination.travel=="walk")
+  tap("gps")
+  tap("travelChocobo")
+  tap("start")
+  assert(storage.character.destination.travel=="chocobo" and ui.stops.text:find("~1s"))
+  reload()
+  tap("gps")
+  assert(ui.startLabel.text=="Resume" and ui.estimate.text:find("~1s"))
 end
