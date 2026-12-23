@@ -1122,6 +1122,96 @@ mod tests {
         output.textures_delta.clear();
     }
 
+    // Closing the picker on Play or Use draws its artwork and releases the last handle in one pass.
+    fn submit_closing_frame(page: Page) -> anyhow::Result<()> {
+        let gpu = crate::render::Gpu::headless()?;
+        let format = wgpu::TextureFormat::Rgba8Unorm;
+        let target = gpu.device.create_texture(&wgpu::TextureDescriptor {
+            label: Some("launcher transition"),
+            size: wgpu::Extent3d { width: 800, height: 400, depth_or_array_layers: 1 },
+            mip_level_count: 1,
+            sample_count: 1,
+            dimension: wgpu::TextureDimension::D2,
+            format,
+            usage: wgpu::TextureUsages::RENDER_ATTACHMENT,
+            view_formats: &[],
+        });
+        let cfg = Config::default();
+        let ctx = egui::Context::default();
+        let raw = || RawInput {
+            screen_rect: Some(Rect::from_min_size(egui::Pos2::ZERO, vec2(800., 400.))),
+            max_texture_side: Some(gpu.max_texture_2d as usize),
+            ..Default::default()
+        };
+        let mut p = Picker::dashboard(&cfg);
+        p.enter(page);
+        let mut renderer = egui_wgpu::Renderer::new(&gpu.device, format, Default::default());
+        // Submit the upload separately, just as the dashboard is already visible before the tap.
+        for _ in 0..3 {
+            let mut frame = ctx.run_ui(raw(), |ui| {
+                p.show(ui.ctx(), &cfg);
+            });
+            for (id, deltas) in &frame.textures_delta.set {
+                for delta in deltas {
+                    renderer.update_texture(&gpu.device, &gpu.queue, *id, delta);
+                }
+            }
+            frame.textures_delta.clear();
+        }
+        gpu.queue.submit([]);
+        let id = p.art.as_ref().unwrap().id();
+        let mut picker = Some(p);
+        let output = ctx.run_ui(raw(), |ui| {
+            if let Some(mut p) = picker.take() {
+                p.show(ui.ctx(), &cfg);
+            }
+        });
+        let mut textures = output.textures_delta;
+        let jobs = ctx.tessellate(output.shapes, output.pixels_per_point);
+        assert!(textures.free.contains(&id));
+        assert!(jobs.iter().any(|j| matches!(&j.primitive, egui::epaint::Primitive::Mesh(m) if m.texture_id == id)));
+        assert!(renderer.texture(&id).is_some());
+        let screen =
+            egui_wgpu::ScreenDescriptor { size_in_pixels: [800, 400], pixels_per_point: output.pixels_per_point };
+        let mut encoder = gpu.device.create_command_encoder(&Default::default());
+        let extra = renderer.update_buffers(&gpu.device, &gpu.queue, &mut encoder, &jobs, &screen);
+        {
+            let view = target.create_view(&Default::default());
+            let mut pass = encoder
+                .begin_render_pass(&wgpu::RenderPassDescriptor {
+                    color_attachments: &[Some(wgpu::RenderPassColorAttachment {
+                        view: &view,
+                        depth_slice: None,
+                        resolve_target: None,
+                        ops: Default::default(),
+                    })],
+                    ..Default::default()
+                })
+                .forget_lifetime();
+            renderer.render(&mut pass, &jobs, &screen);
+        }
+        super::super::submit_ui_frame(
+            &gpu.queue,
+            extra.into_iter().chain([encoder.finish()]),
+            &mut renderer,
+            &mut textures,
+        );
+        assert!(renderer.texture(&id).is_none());
+        Ok(())
+    }
+
+    #[test]
+    #[ignore = "requires a GPU adapter"]
+    fn submit_last_dashboard_frame() -> anyhow::Result<()> {
+        submit_closing_frame(Page::Dashboard)
+    }
+
+    #[test]
+    #[ignore = "requires a GPU adapter"]
+    fn submit_last_server_frame() -> anyhow::Result<()> {
+        submit_closing_frame(Page::Details)
+    }
+
     #[test]
     fn game_files_has_its_own_destination_before_install() {
         let cfg = Config { installed: false, game_dir: PathBuf::new(), ..Default::default() };

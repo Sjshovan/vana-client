@@ -20743,7 +20743,7 @@ impl App {
             };
         }
         let screen = egui_wgpu::ScreenDescriptor { size_in_pixels: size, pixels_per_point };
-        let mut textures = std::mem::take(&mut self.egui_deltas);
+        let textures = &self.egui_deltas;
         if !textures.set.is_empty() {
             perf::note(|| format!("egui textures {}", textures.set.len()));
         }
@@ -20782,10 +20782,6 @@ impl App {
         {
             lu.render_top(encoder, &view, self.display.layout, size);
         }
-        for id in &textures.free {
-            gfx.egui_renderer.free_texture(id);
-        }
-        textures.clear();
         extra
     }
 
@@ -20839,7 +20835,7 @@ impl App {
     /// the measures and the next frame's time; gfx goes back.
     fn finish_frame(
         &mut self,
-        gfx: Gfx,
+        mut gfx: Gfx,
         g: FrameGpu,
         size: [u32; 2],
         extra: Vec<wgpu::CommandBuffer>,
@@ -20874,7 +20870,12 @@ impl App {
         if let Some(t) = gpu_time.as_mut() {
             t.finish(&mut encoder);
         }
-        perf::timed(|| "submit".into(), || gfx.gpu.queue.submit(extra.into_iter().chain([encoder.finish()])));
+        submit_ui_frame(
+            &gfx.gpu.queue,
+            extra.into_iter().chain([encoder.finish()]),
+            &mut gfx.egui_renderer,
+            &mut self.egui_deltas,
+        );
         if let Some(t) = gpu_time.as_mut() {
             t.after_submit();
         }
@@ -23688,6 +23689,21 @@ pub(crate) use android::{
     android_activity_ptr, android_block_reentry, android_event_loop_running, android_resume_after_activity,
     set_android_app,
 };
+
+fn submit_ui_frame(
+    queue: &wgpu::Queue,
+    commands: impl IntoIterator<Item = wgpu::CommandBuffer>,
+    renderer: &mut egui_wgpu::Renderer,
+    textures: &mut egui::TexturesDelta,
+) {
+    // Leaving a page can drop its last TextureHandle in the same frame that draws it.
+    // egui-wgpu destroys the texture immediately, so submit every draw that uses it first.
+    perf::timed(|| "submit".into(), || queue.submit(commands));
+    for id in &textures.free {
+        renderer.free_texture(id);
+    }
+    textures.clear();
+}
 
 /// The window's egui context: no egui keyboard zoom (Ctrl+0 / Ctrl+Plus / Ctrl+Minus are macro keys), and no quit
 /// shortcut (egui consumes Ctrl+Q, and we never act on its close).
