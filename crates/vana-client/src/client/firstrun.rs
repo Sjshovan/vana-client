@@ -72,6 +72,7 @@ pub const WINDOW: [u32; 2] = [760, 540];
 
 /// Left in the game folder while the first start runs: one stopped part-way resumes in this window.
 const MARKER: &str = ".vana-installing";
+const BASE_VERIFIED: &[u8] = b"base-verified-v1";
 
 /// Install staging under the game folder (parent of `FINAL FANTASY XI`): a partial run may leave the marker while the
 /// retail tree already has `VTABLE.DAT`.
@@ -604,7 +605,6 @@ fn download_fxpk(dl: &Path, p: &Arc<Progress>) -> Result<PathBuf> {
     Ok(dl.join(&manifest.parts[0].name))
 }
 
-/// Download, install, update, clean up.
 /// Start while the activity is visible. The worker releases the service even on error or unwind.
 pub(super) fn spawn_install<T: Send + 'static>(
     work: impl FnOnce() -> T + Send + 'static,
@@ -618,14 +618,59 @@ pub(super) fn spawn_install<T: Send + 'static>(
     })
 }
 
+/// Download, install, update, clean up.
 pub(super) fn run(game_dir: &Path, p: &Arc<Progress>) -> Result<()> {
+    run_steps(game_dir, || install_base(game_dir, p), |root| update_base(root, p))
+}
+
+pub(super) fn ready_to_patch(game_dir: &Path) -> bool {
+    let root = game_dir.join("FINAL FANTASY XI");
+    let marker = game_dir.join(MARKER);
+    if !marker.metadata().is_ok_and(|m| m.is_file() && m.len() <= BASE_VERIFIED.len() as u64)
+        || !root.join("ROM").is_dir()
+        || !["VTABLE.DAT", "FTABLE.DAT", "FFXiMain.dll"]
+            .iter()
+            .all(|name| root.join(name).metadata().is_ok_and(|m| m.is_file() && m.len() > 0))
+    {
+        return false;
+    }
+    let Ok(stage) = std::fs::read(marker) else { return false };
+    // Older installs left an empty marker. Only the updater stages these files, after
+    // extraction has finished. The patch planner checks their contents before reuse.
+    stage == BASE_VERIFIED
+        || (stage.is_empty()
+            && !game_dir.join(".staging").exists()
+            && ["VTABLE.DAT.tmp2", "FTABLE.DAT.tmp2", "patch.sin.tmp2", "file.txt.tmp2"]
+                .iter()
+                .any(|name| root.join(name).is_file()))
+}
+
+fn run_steps(
+    game_dir: &Path,
+    install: impl FnOnce() -> Result<()>,
+    update: impl FnOnce(&Path) -> Result<()>,
+) -> Result<()> {
     let dl = game_dir.join(".download");
     std::fs::create_dir_all(&dl).with_context(|| dl.display().to_string())?;
-    std::fs::write(game_dir.join(MARKER), b"")?;
+    let marker = game_dir.join(MARKER);
+    if !ready_to_patch(game_dir) {
+        std::fs::write(&marker, b"")?;
+        install()?;
+    }
+    // Retain the checkpoint through patching and cleanup, including when upgrading a legacy marker.
+    if std::fs::metadata(&marker)?.len() == 0 {
+        std::fs::write(&marker, BASE_VERIFIED)?;
+    }
+    update(&game_dir.join("FINAL FANTASY XI"))?;
+    std::fs::remove_dir_all(&dl).with_context(|| format!("removing {}", dl.display()))?;
+    let _ = std::fs::remove_dir_all(game_dir.join(".staging"));
+    std::fs::remove_file(marker)?;
+    Ok(())
+}
+
+fn install_base(game_dir: &Path, p: &Arc<Progress>) -> Result<()> {
+    let dl = game_dir.join(".download");
     let source = if use_fxpk(&dl) { download_fxpk(&dl, p)? } else { download_rar(&dl, p)? };
-    // A finished install from an earlier, stopped run is not unpacked again.
-    let root = game_dir.join("FINAL FANTASY XI");
-    let installed = root.join("VTABLE.DAT").is_file() && !source.is_file();
     let opts = crate::install::Options {
         source,
         staging: game_dir.join(".staging"),
@@ -633,18 +678,17 @@ pub(super) fn run(game_dir: &Path, p: &Arc<Progress>) -> Result<()> {
         verify: true,
         keep_staging: false,
     };
-    if !installed {
-        crate::install::install(&opts, p.clone())?;
-    }
+    crate::install::install(&opts, p.clone())
+}
+
+fn update_base(root: &Path, p: &Progress) -> Result<()> {
     set(p, "Checking for game updates", 0, 0);
-    let plan = crate::patch::plan(&root, true, false)?;
+    // Validate staged files even if an earlier attempt wrote a version stamp before cleanup.
+    let plan = crate::patch::plan(root, true, true)?;
     let total: u64 = plan.todo.iter().map(|t| t.2).sum();
     let n = plan.todo.len();
-    crate::patch::apply(&root, &plan, 4, &|f, b| set(p, format!("Updating game files ({f} of {n})"), b, total))?;
+    crate::patch::apply(root, &plan, 4, &|f, b| set(p, format!("Updating game files ({f} of {n})"), b, total))?;
     set(p, "Cleaning up", 0, 0);
-    std::fs::remove_dir_all(&dl).with_context(|| format!("removing {}", dl.display()))?;
-    let _ = std::fs::remove_dir_all(game_dir.join(".staging"));
-    std::fs::remove_file(game_dir.join(MARKER))?;
     Ok(())
 }
 
@@ -656,6 +700,58 @@ pub use android::FirstRun;
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn resumes_legacy_staged_patch_but_retries_incomplete_extraction() -> Result<()> {
+        let dir = std::env::temp_dir().join(format!("vana-legacy-resume-{}", std::process::id()));
+        let root = dir.join("FINAL FANTASY XI");
+        std::fs::create_dir_all(root.join("ROM"))?;
+        for f in ["VTABLE.DAT", "FTABLE.DAT", "FFXiMain.dll"] {
+            std::fs::write(root.join(f), b"base")?;
+        }
+        std::fs::write(dir.join(MARKER), b"")?;
+        let retry = || run_steps(&dir, || anyhow::bail!("needs install"), |_| Ok(()));
+        assert_eq!(retry().unwrap_err().to_string(), "needs install");
+        std::fs::write(root.join("VTABLE.DAT.tmp2"), b"pending")?;
+        std::fs::create_dir_all(dir.join(".staging"))?;
+        assert_eq!(retry().unwrap_err().to_string(), "needs install");
+        std::fs::remove_dir(dir.join(".staging"))?;
+        retry()?;
+        assert_eq!(std::fs::read(root.join("VTABLE.DAT.tmp2"))?, b"pending");
+        std::fs::remove_dir_all(dir)?;
+        Ok(())
+    }
+
+    #[test]
+    fn resumes_update_without_unpacking_again() -> Result<()> {
+        let dir = std::env::temp_dir().join(format!("vana-patch-resume-{}", std::process::id()));
+        let root = dir.join("FINAL FANTASY XI");
+        let install = || -> Result<()> {
+            std::fs::create_dir_all(root.join("ROM"))?;
+            for f in ["VTABLE.DAT", "FTABLE.DAT", "FFXiMain.dll"] {
+                std::fs::write(root.join(f), b"base")?;
+            }
+            std::fs::write(dir.join(".download").join(volume(1)), b"archive")?;
+            Ok(())
+        };
+        let stopped = run_steps(&dir, install, |_| anyhow::bail!("connection lost"));
+        assert_eq!(stopped.unwrap_err().to_string(), "connection lost");
+        assert!(incomplete(&root));
+        assert!(dir.join(".download").join(volume(1)).is_file());
+        let result = run_steps(
+            &dir,
+            || anyhow::bail!("unpacked twice"),
+            |path| {
+                assert_eq!(path, root);
+                Ok(())
+            },
+        );
+        let complete = install_complete(&root);
+        std::fs::remove_dir_all(&dir)?;
+        result?;
+        assert!(complete);
+        Ok(())
+    }
 
     #[test]
     fn before_title_sees_marker_on_game_dir_with_retail_tree() {

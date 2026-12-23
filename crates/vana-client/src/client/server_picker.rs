@@ -155,6 +155,7 @@ pub struct Picker {
     launcher: bool,
     inspecting: bool,
     ready_cache: Option<(std::time::Instant, bool)>,
+    resume_update: bool,
     art: Option<egui::TextureHandle>,
     import_profile: bool,
     page: Page,
@@ -369,6 +370,7 @@ impl Picker {
             launcher: false,
             inspecting: false,
             ready_cache: None,
+            resume_update: false,
             art: None,
             import_profile: false,
             nav: Nav { row: home_row, count: private.len() + 2, ..Default::default() },
@@ -433,6 +435,8 @@ impl Picker {
     }
     fn enter(&mut self, page: Page) {
         self.page = page;
+        self.resume_update =
+            matches!(page, Page::Install | Page::ConfirmBase) && firstrun::ready_to_patch(&self.base_dir());
         if page != Page::Busy {
             self.inspecting = false;
         }
@@ -746,9 +750,17 @@ impl Picker {
                 }
             }
             Page::Install => {
-                ui.label("Reuse matching game files and download CatsEyeXI changes. If needed, the original game will download first. Allow 35 GB for a fresh setup.");
-                ui.label("Keep Vana open. Your other servers keep their own files.");
-                if self.nav.button(ui, u, "Install or update CatsEyeXI", "Use a separate game folder") {
+                let label = if self.resume_update {
+                    ui.label(
+                        "The base game is installed. Vana will check saved updates and fetch the remaining files.",
+                    );
+                    "Resume CatsEyeXI setup"
+                } else {
+                    ui.label("Reuse matching game files and download CatsEyeXI changes. If needed, the original game will download first. Allow 35 GB for a fresh setup.");
+                    "Install or update CatsEyeXI"
+                };
+                ui.label("Your other servers keep their own files.");
+                if self.nav.button(ui, u, label, "Use a separate game folder") {
                     self.install_catseye(cfg);
                     return Action::Stay;
                 }
@@ -1020,11 +1032,17 @@ impl Picker {
                 }
             }
             Page::ConfirmBase => {
-                ui.label(
-                    "This downloads the standard game into a new folder. A custom server may need additional patches.",
-                );
+                let label = if self.resume_update {
+                    ui.label(
+                        "The base game is installed. Vana will check saved updates and fetch the remaining files.",
+                    );
+                    "Resume game update"
+                } else {
+                    ui.label("This downloads the standard game into a new folder. A custom server may need additional patches.");
+                    "Download and install"
+                };
                 ui.label(self.base_dir().display().to_string());
-                if self.nav.button(ui, u, "Download and install", "Keep Vana open until setup finishes") {
+                if self.nav.button(ui, u, label, "") {
                     self.fetch_base();
                 }
             }
@@ -1041,7 +1059,7 @@ impl Picker {
                     if self.chosen.host == HORIZON {
                         ui.label("Allow 30 GB for a new install. Uses BitTorrent with uploads disabled.");
                     }
-                    if self.nav.button(ui, u, "Download and install", "Keep Vana open until setup finishes") {
+                    if self.nav.button(ui, u, "Download and install", "") {
                         #[cfg(target_os = "android")]
                         {
                             let plan = self.plan.take().unwrap();
