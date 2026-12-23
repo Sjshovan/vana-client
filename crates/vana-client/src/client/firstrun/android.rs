@@ -12,6 +12,30 @@ const FIRSTRUN_FOOTER_H: f32 = 52.0;
 const FIRSTRUN_HEADER_H: f32 = 36.0;
 const FIRSTRUN_FRAME_VPAD: f32 = 24.0;
 
+pub(super) struct InstallGuard;
+
+impl InstallGuard {
+    pub(super) fn start() -> Self {
+        Self::update(true);
+        Self
+    }
+
+    fn update(active: bool) {
+        if let Err(e) = crate::android_fs::with_activity(|env, activity| {
+            env.call_method(activity, "updateInstall", "(Z)V", &[jni::objects::JValue::Bool(active.into())])?;
+            Ok(())
+        }) {
+            log::warn!("updating Android install service: {e}");
+        }
+    }
+}
+
+impl Drop for InstallGuard {
+    fn drop(&mut self) {
+        Self::update(false);
+    }
+}
+
 fn firstrun_viewport(ctx: &egui::Context) -> egui::Rect {
     let viewport = ctx.viewport_rect();
     if viewport.width() > 1.0 && viewport.height() > 1.0 { viewport } else { ctx.content_rect() }
@@ -260,7 +284,7 @@ impl FirstRun {
         set(&self.progress, "Starting…", 0, 0);
         *self.stage.lock().unwrap() = Stage::Working;
         let (game_dir, stage, progress) = (self.game_dir.clone(), self.stage.clone(), self.progress.clone());
-        std::thread::spawn(move || {
+        super::spawn_install(move || {
             // A panic would leave the window on its progress bar for good.
             let r = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
                 crate::android_fs::clear_setup_done();

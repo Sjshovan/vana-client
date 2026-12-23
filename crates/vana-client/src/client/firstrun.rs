@@ -605,6 +605,19 @@ fn download_fxpk(dl: &Path, p: &Arc<Progress>) -> Result<PathBuf> {
 }
 
 /// Download, install, update, clean up.
+/// Start while the activity is visible. The worker releases the service even on error or unwind.
+pub(super) fn spawn_install<T: Send + 'static>(
+    work: impl FnOnce() -> T + Send + 'static,
+) -> std::thread::JoinHandle<T> {
+    #[cfg(target_os = "android")]
+    let service = android::InstallGuard::start();
+    std::thread::spawn(move || {
+        #[cfg(target_os = "android")]
+        let _service = service;
+        work()
+    })
+}
+
 pub(super) fn run(game_dir: &Path, p: &Arc<Progress>) -> Result<()> {
     let dl = game_dir.join(".download");
     std::fs::create_dir_all(&dl).with_context(|| dl.display().to_string())?;

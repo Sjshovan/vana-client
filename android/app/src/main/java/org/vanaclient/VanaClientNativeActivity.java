@@ -34,6 +34,15 @@ public class VanaClientNativeActivity extends NativeActivity {
     private static native void nativeAfterUiActivity();
     private static native void nativePause();
 
+    /** The install worker owns this notification, including while the activity is paused. */
+    public void updateInstall(boolean active) {
+        runOnUiThread(() -> {
+            if (!active || (!isDestroyed() && !isFinishing())) {
+                InstallService.update(this, active);
+            }
+        });
+    }
+
     /** Called from the native event loop on world entry, renewal and logout. */
     public void updateGameSession(boolean active) {
         runOnUiThread(() -> {

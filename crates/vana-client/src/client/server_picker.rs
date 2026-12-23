@@ -540,7 +540,7 @@ impl Picker {
         let progress = Arc::new(crate::install::Progress::default());
         self.base = Some(progress.clone());
         self.go(Page::Busy);
-        self.worker = Some(std::thread::spawn(move || {
+        self.worker = Some(firstrun::spawn_install(move || {
             anyhow::ensure!(
                 !dir.is_symlink() && !horizon::managed(&dir.join("FINAL FANTASY XI")),
                 "Use a separate folder."
@@ -608,7 +608,7 @@ impl Picker {
             self.base = Some(base_progress.clone())
         }
         self.go(Page::Busy);
-        self.worker = Some(std::thread::spawn(move || {
+        self.worker = Some(firstrun::spawn_install(move || {
             let source = if let Some(p) = source {
                 p
             } else {
@@ -1046,7 +1046,7 @@ impl Picker {
                         {
                             let plan = self.plan.take().unwrap();
                             let progress = self.progress.clone();
-                            self.worker = Some(std::thread::spawn(move || {
+                            self.worker = Some(firstrun::spawn_install(move || {
                                 let plan = horizon::install(plan, &progress)?;
                                 Ok(Finished::Ready(plan.folder()))
                             }));
