@@ -546,6 +546,21 @@ mod tests {
     use super::*;
     use std::io::Write;
 
+    #[test]
+    fn opens_rar_by_absolute_installer_path() -> Result<()> {
+        // A valid empty RAR4 (marker, main header and end block), independent of game files.
+        let rar = b"Rar!\x1a\x07\x00\xcf\x90\x73\x00\x00\x0d\x00\x00\x00\x00\x00\x00\x00\xc4\x3d\x7b\x00\x40\x07\x00";
+        let dir = std::env::temp_dir().join(format!("vana rar-{}", std::process::id()));
+        std::fs::create_dir(&dir)?;
+        let path = dir.join(installer_volume_name(1));
+        std::fs::write(&path, rar)?;
+        let path = std::fs::canonicalize(path)?;
+        let result = unrar::Archive::new(&path).open_for_listing().map(|mut entries| entries.next().is_none());
+        std::fs::remove_dir_all(dir)?;
+        assert!(result?);
+        Ok(())
+    }
+
     fn fake_volume(path: &Path, part: usize) {
         let mut f = std::fs::File::create(path).unwrap();
         f.write_all(b"Rar!\x1a\x07\x00").unwrap();
