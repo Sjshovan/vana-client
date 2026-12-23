@@ -3,7 +3,7 @@
 use std::collections::BTreeMap;
 mod overlay;
 mod player_marker;
-pub use overlay::{Marker, MiniFrame, MiniSettings, Overlay, Phase, Request, Settings, ToolRequest};
+pub use overlay::{Marker, MiniFrame, MiniSettings, Overlay, Phase, Request, Settings, ToolRequest, tools_panel};
 pub use player_marker::player_marker;
 
 /// Button indices in Vana's XInput layout.
@@ -159,6 +159,18 @@ impl Palettes {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn server_picker_controls_leave_the_list_clear_and_release_on_exit() {
+        let mut pad = Overlay::new(Settings::default());
+        pad.viewport([800, 400], false);
+        pad.server_menu(true);
+        assert!(!pad.touch(1, Phase::Down, [400., 200.]));
+        assert!(pad.touch(2, Phase::Down, [720., 254.]));
+        assert_eq!(pad.poll().buttons, 1 << 3);
+        pad.server_menu(false);
+        assert_eq!(pad.poll().buttons, 0);
+    }
 
     #[test]
     fn macro_trigger_release_only_closes_a_held_touch_palette() {

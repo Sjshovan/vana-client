@@ -266,6 +266,8 @@ enum Stage {
 }
 
 pub enum Action {
+    #[cfg(target_os = "android")]
+    Servers,
     None,
     Quit,
     /// The download starts in this folder: the config keeps it, so a resumed start finds it.

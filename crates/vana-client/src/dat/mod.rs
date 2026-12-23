@@ -84,6 +84,13 @@ pub struct DatIndex {
 
 impl DatIndex {
     pub fn open(ffxi_dir: &Path) -> Result<Self> {
+        let mut index = Self::open_stock(ffxi_dir)?;
+        index.overlays = Self::overlays(ffxi_dir, &index.entries);
+        Ok(index)
+    }
+
+    /// Read the selected installation alone, even while a different server's overlays are active.
+    pub fn open_stock(ffxi_dir: &Path) -> Result<Self> {
         let mut entries: Vec<(u8, u16)> = Vec::new();
         for rom in 1..=10u8 {
             let (dir, suffix) = if rom == 1 {
@@ -112,12 +119,11 @@ impl DatIndex {
         if entries.is_empty() {
             bail!("no VTABLE.DAT under {}", ffxi_dir.display());
         }
-        let overlays = Self::overlays(ffxi_dir, &entries);
-        Ok(Self { root: ffxi_dir.to_path_buf(), entries, overlays })
+        Ok(Self { root: ffxi_dir.to_path_buf(), entries, overlays: None })
     }
 
     /// The enabled mods' files by this install's ids: one scan for each install (a server's own game folder has its
-    /// own file tables) while the enabled mods stay the same; every install shares the one mod list.
+    /// own file tables) while the enabled folders stay the same.
     fn overlays(ffxi_dir: &Path, entries: &[(u8, u16)]) -> Option<std::sync::Arc<overlay::Overlays>> {
         use std::sync::{Arc, Mutex, OnceLock};
         type Scan = (PathBuf, Vec<PathBuf>, Arc<overlay::Overlays>);
@@ -138,13 +144,6 @@ impl DatIndex {
         Some(o)
     }
 
-    /// The install alone, no mods (texture exports for packs).
-    pub fn open_stock(ffxi_dir: &Path) -> Result<Self> {
-        let mut index = Self::open(ffxi_dir)?;
-        index.overlays = None;
-        Ok(index)
-    }
-
     /// The "FINAL FANTASY XI" folder it was opened on.
     pub fn root(&self) -> &Path {
         &self.root
@@ -162,6 +161,20 @@ impl DatIndex {
 
     pub fn len(&self) -> usize {
         self.entries.len()
+    }
+
+    /// Different IDs often share a DAT. Visit each file once, in ROM and directory order.
+    #[cfg(any(target_os = "android", test))]
+    pub fn mapped_files(&self) -> (usize, Vec<u32>) {
+        let mut files = std::collections::BTreeMap::new();
+        let mut mapped = 0;
+        for (id, &entry) in self.entries.iter().enumerate() {
+            if entry.0 != 0 {
+                mapped += 1;
+                files.insert(entry, id as u32);
+            }
+        }
+        (mapped, files.into_values().collect())
     }
 
     pub fn path(&self, id: u32) -> Option<PathBuf> {

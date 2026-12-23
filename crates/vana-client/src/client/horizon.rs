@@ -28,6 +28,8 @@ struct State {
     #[serde(skip_serializing_if = "Option::is_none")]
     pending: Option<u32>,
     source: String,
+    #[serde(skip_serializing_if = "String::is_empty")]
+    server: String,
 }
 
 pub fn managed(game: &Path) -> bool {
@@ -113,7 +115,7 @@ struct Profile {
     archives: Vec<Archive>,
 }
 
-struct Plan {
+pub(super) struct Plan {
     root: PathBuf,
     current: State,
     name: String,
@@ -179,7 +181,7 @@ fn horizon_chain(doc: Feed, updates: Vec<Update>, have: u32) -> Result<Vec<Archi
     Ok(items)
 }
 
-fn plan(root: PathBuf, source: &str) -> Result<Plan> {
+pub(super) fn plan(root: PathBuf, source: &str) -> Result<Plan> {
     let current = state(&root, source)?;
     let have = current.build;
     if source.is_empty() {
@@ -207,6 +209,10 @@ fn plan(root: PathBuf, source: &str) -> Result<Plan> {
             && p.server.bytes().all(|b| b.is_ascii_alphanumeric() || b".-".contains(&b)),
         "Invalid server profile"
     );
+    ensure!(
+        current.server.is_empty() || current.server.eq_ignore_ascii_case(&p.server),
+        "The profile changed login hosts. Choose a new folder."
+    );
     ensure!(!p.archives.is_empty() && p.archives.len() <= 512, "Invalid number of archives");
     let mut previous = 0;
     for a in &p.archives {
@@ -227,6 +233,54 @@ fn plan(root: PathBuf, source: &str) -> Result<Plan> {
         validate_game(&root, false)?;
     }
     Ok(Plan { root, current, name: p.name, server: p.server, catalogue: p.catalogue, items })
+}
+
+impl Plan {
+    pub(super) fn folder(&self) -> PathBuf {
+        self.root.join("SquareEnix")
+    }
+    pub(super) fn check_host(&self, host: &str) -> Result<()> {
+        let expected = if self.current.source.is_empty() { super::server_picker::HORIZON } else { &self.server };
+        ensure!(expected.eq_ignore_ascii_case(host), "These files are for {expected}, not {host}.");
+        Ok(())
+    }
+    pub(super) fn update(&self) -> Option<String> {
+        self.items.last().map(|last| {
+            format!(
+                "{}  /  {}  /  {:.1} MB",
+                self.name,
+                last.version,
+                self.items.iter().map(|a| a.size).sum::<u64>() as f64 / 1e6
+            )
+        })
+    }
+    pub(super) fn catalogue(&self) -> &str {
+        &self.catalogue
+    }
+}
+
+pub(super) fn installed_source(game_dir: &Path) -> Option<String> {
+    let root = game_dir.parent()?;
+    if root.join(MARK).is_file() {
+        return Some(String::new());
+    }
+    read_state(&root.join(OTHER)).map(|s| s.source)
+}
+
+/// Older ZIP markers only identify the source. New installs also remember the declared login host.
+pub(crate) fn check_owner(dir: &Path, server: &str) -> Result<(), String> {
+    let Some(root) = dir.parent() else { return Ok(()) };
+    let horizon = server.eq_ignore_ascii_case(super::server_picker::HORIZON);
+    let other = root.join(OTHER);
+    if root.join(MARK).is_file() && !horizon
+        || other.is_file()
+            && (horizon
+                || super::is_playonline(server)
+                || read_state(&other).is_none_or(|s| !s.server.is_empty() && !s.server.eq_ignore_ascii_case(server)))
+    {
+        return Err("That installation belongs to another server.".into());
+    }
+    Ok(())
 }
 
 fn validate_game(root: &Path, horizon: bool) -> Result<()> {
@@ -451,9 +505,9 @@ fn apply_overlays(root: &Path) -> Result<usize> {
 }
 
 #[derive(Default)]
-struct Progress {
-    cancel: AtomicBool,
-    message: Mutex<String>,
+pub(super) struct Progress {
+    pub(super) cancel: AtomicBool,
+    pub(super) message: Mutex<String>,
 }
 impl Progress {
     fn check(&self) -> Result<()> {
@@ -609,7 +663,7 @@ fn torrent(a: &Archive, dir: &Path, progress: &Progress) -> Result<PathBuf> {
 }
 
 #[cfg(target_os = "android")]
-fn install(mut plan: Plan, progress: &Progress) -> Result<Plan> {
+pub(super) fn install(mut plan: Plan, progress: &Progress) -> Result<Plan> {
     let root = &plan.root;
     ensure!(state(root, &plan.current.source)? == plan.current, "Installation changed. Check again.");
     fs::create_dir_all(root)?;
@@ -617,6 +671,7 @@ fn install(mut plan: Plan, progress: &Progress) -> Result<Plan> {
         progress.check()?;
         ensure!(plan.current.pending.is_none_or(|b| b == a.build), "Different pending update");
         let mut next = plan.current.clone();
+        next.server.clone_from(&plan.server);
         next.pending = Some(a.build);
         if next.build == 0 {
             save(root, &next)?

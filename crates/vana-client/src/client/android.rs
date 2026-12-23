@@ -258,6 +258,20 @@ impl App {
         self.cfg.game_dir = game_dir.clone();
         crate::android_fs::mark_setup_done(&game_dir);
         self.cfg.installed = true;
+        self.android_reload_profile();
+        self.updates = Some(updater::start(self.cfg.main_ffxi_dir(), uses_playonline(&self.cfg)));
+        self.gamepad.reload_retail(self.cfg.game_dir.clone());
+    }
+
+    pub(super) fn android_reload_profile(&mut self) {
+        // The index worker reads enabled overlays from disk. Publish that selection before starting it.
+        if let Err(e) = self.cfg.save() {
+            self.status = format!("Could not save server settings: {e}");
+            log::warn!("saving the config: {e:#}");
+        }
+        crate::dat::dll_files_changed();
+        self.codec = None;
+        self.name_tables = None;
         self.audio = None;
         self.audio_tried = false;
         self.index = None;
@@ -266,14 +280,12 @@ impl App {
         self.search_words = None;
         self.blu_data = None;
         self.cnq_tables = None;
+        self.game_ui = None;
         self.game_ui_state = LoadState::Idle;
+        let old = self.flyover.take();
+        self.stop_fly(old);
         self.flyover_state = LoadState::Idle;
         self.start_index_warm();
-        if let Err(e) = self.cfg.save() {
-            log::warn!("saving the config: {e:#}");
-        }
-        self.updates = Some(updater::start(self.cfg.ffxi_dir(), uses_playonline(&self.cfg)));
-        self.gamepad.reload_retail(self.cfg.game_dir.clone());
     }
 
     /// A pointer move (and a button) for egui on Android. `window_event` does not call egui-winit for touch or mouse

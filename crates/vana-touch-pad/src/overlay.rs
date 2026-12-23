@@ -9,6 +9,7 @@ use mini::MiniAction;
 pub use mini::{Marker, MiniFrame, MiniSettings};
 mod paint;
 pub use drawer::ToolRequest;
+pub use paint::tools_panel;
 
 // Layout units at an 800 x 400 baseline. Stored centres are fractions of the current surface.
 const DEFAULTS: [(f32, f32); 12] = [
@@ -261,6 +262,7 @@ pub struct Overlay {
     unit: f32,
     screen: Vec2,
     world: bool,
+    server_menu: bool,
     lobby_field: bool,
     lobby_keyboard: bool,
     expanded: bool,
@@ -313,6 +315,7 @@ impl Overlay {
             unit: 1.,
             screen: Vec2::ZERO,
             world: false,
+            server_menu: false,
             lobby_field: false,
             lobby_keyboard: false,
             expanded: false,
@@ -411,18 +414,38 @@ impl Overlay {
         self.contacts.clear();
     }
 
+    /// Leave the centre free for the server picker without changing the player's layout.
+    pub fn server_menu(&mut self, active: bool) {
+        if self.server_menu != active {
+            self.dismiss();
+            self.server_menu = active;
+        }
+    }
+
     fn groups(&self) -> std::ops::Range<usize> {
+        if self.server_menu {
+            return 0..2;
+        }
         0..if self.world || self.lobby_field || self.draft.is_some() { GROUPS.len() } else { KEYBOARD }
     }
 
     fn scale(&self, i: usize) -> f32 {
+        if self.server_menu {
+            return 1.;
+        }
         if i < 2 { self.layout().base_size(i) / 100. } else { self.button_scale(i, None) }
     }
     fn button_scale(&self, i: usize, b: Option<u8>) -> f32 {
+        if self.server_menu {
+            return 1.;
+        }
         self.layout().size_for(i, b) as f32 / 100.
     }
 
     fn centre(&self, i: usize) -> Pos2 {
+        if self.server_menu && i < 2 {
+            return pos2(if i == 0 { 80. } else { self.screen.x - 80. }, self.screen.y * 0.53);
+        }
         let p = self.layout().place(i);
         let margin = match i {
             0 | 1 => {
@@ -605,6 +628,9 @@ impl Overlay {
     }
 
     fn bars(&self) -> Vec<Bar> {
+        if self.server_menu {
+            return Vec::new();
+        }
         use Action::*;
         let mut bars = Vec::new();
         if let Some(bounds) = self.keyboard {

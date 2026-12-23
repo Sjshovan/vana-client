@@ -568,6 +568,13 @@ impl FirstRun {
         });
         ui.add_space(10.0);
         ui.label(step("Step 2"));
+        if ui
+            .add_enabled(all_files && !self.wipe_running(), egui::Button::new("Choose server  /  Custom server"))
+            .clicked()
+        {
+            *action = Action::Servers;
+            return;
+        }
         ui.label(
             egui::RichText::new("Select existing files or install a separate copy. Your first selection becomes the default. Use Account > Game files to choose files for a server.")
                 .size(13.0),

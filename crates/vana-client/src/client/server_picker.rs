@@ -1,0 +1,988 @@
+//! A shared touch and controller picker on the Android setup and sign-in screens.
+use super::{firstrun, folder_pick, horizon, modern};
+use crate::config::{self, Config, ServerProfile};
+use egui::{Align2, Color32 as C, FontId, Key, Rect, RichText, Stroke, StrokeKind, Ui, vec2};
+use std::{
+    path::{Path, PathBuf},
+    sync::Arc,
+    thread::JoinHandle,
+};
+
+pub(super) const HORIZON: &str = "play.horizonxi.com";
+const RETAIL: &str = "PlayOnline";
+
+pub fn horizon_profile() -> ServerProfile {
+    preset("HorizonXI", HORIZON)
+}
+pub fn selected_name(cfg: &Config) -> String {
+    let current = ServerProfile::from_config(cfg);
+    if let Some(p) = cfg.server_profiles.get(&current.key()) {
+        return p.name.clone();
+    }
+    match current.host.as_str() {
+        HORIZON => "HorizonXI",
+        "play.edenxi.com" => "Eden",
+        "connect.catseyexi.com" => "CatsEyeXI",
+        "playonline" => "Retail",
+        _ => "Choose server…",
+    }
+    .into()
+}
+
+fn preset(name: &str, host: &str) -> ServerProfile {
+    ServerProfile { name: name.into(), host: host.into(), auth: 54231, data: 54230, view: 54001 }
+}
+
+fn guide(host: &str) -> Option<(&'static str, &'static str)> {
+    match host {
+        "connect.catseyexi.com" => Some((
+            "Create a character on the website. Import the prepared game folder. Login is untested.",
+            "https://catseyexi.com/download",
+        )),
+        "play.edenxi.com" => Some((
+            "Prepare the Eden files on PC, then copy the game folder. Eden uses its own loader. Login is untested.",
+            "https://edenxi.com/install",
+        )),
+        HORIZON => {
+            Some(("Download a complete copy or update the installed version.", "https://horizonxi.com/play-now"))
+        }
+        _ => None,
+    }
+}
+
+pub enum Action {
+    Stay,
+    Close,
+    Use(ServerProfile, PathBuf),
+}
+
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+enum Page {
+    Home,
+    Details,
+    Custom,
+    Folders,
+    Manifest,
+    ConfirmBase,
+    Review,
+    Inspect,
+    Busy,
+}
+
+struct Form {
+    name: String,
+    host: String,
+    ports: [String; 3],
+    advanced: bool,
+}
+impl Form {
+    fn profile(&self) -> Result<ServerProfile, String> {
+        let port =
+            |n: usize| self.ports[n].trim().parse::<u16>().map_err(|_| "Use a port from 1 to 65535.".to_string());
+        ServerProfile::new(&self.name, &self.host, port(0)?, port(1)?, port(2)?)
+    }
+}
+
+struct Inspection {
+    dir: PathBuf,
+    mapped: usize,
+    present: usize,
+    total: usize,
+    commands: bool,
+    emotes: bool,
+}
+
+fn inspect(dir: &Path, progress: &horizon::Progress) -> anyhow::Result<Inspection> {
+    let game = dir.join("FINAL FANTASY XI");
+    let index = crate::dat::DatIndex::open_stock(&game)?;
+    let (mapped, files) = index.mapped_files();
+    let total = files.len();
+    let mut present = 0;
+    for (n, id) in files.into_iter().enumerate() {
+        if n % 256 == 0 {
+            anyhow::ensure!(!progress.cancel.load(std::sync::atomic::Ordering::Relaxed), "File check cancelled.");
+            *progress.message.lock().unwrap() = format!("Checking DAT files   {n} / {total}");
+        }
+        if let Some(file) = index.path(id)
+            && file.metadata().is_ok_and(|m| m.is_file() && m.len() > 0)
+        {
+            present += 1;
+        }
+    }
+    anyhow::ensure!(mapped > 0, "Empty DAT tables. Choose a complete installation.");
+    let dll = std::fs::read(crate::dat::ffximain(&game))?;
+    let commands = super::textcmd::supports_basic_commands(&dll);
+    let emotes = index.path(7025).is_some_and(|p| p.is_file());
+    Ok(Inspection { dir: dir.to_owned(), mapped, present, total, commands, emotes })
+}
+
+enum Finished {
+    Ready(PathBuf),
+    Review(horizon::Plan),
+    Inspected(Inspection),
+}
+
+pub struct Picker {
+    page: Page,
+    nav: Nav,
+    home_row: usize,
+    opening: bool,
+    entries: Vec<ServerProfile>,
+    chosen: ServerProfile,
+    form: Form,
+    cwd: PathBuf,
+    source: String,
+    note: String,
+    inspect_from: Page,
+    inspection: Option<Inspection>,
+    plan: Option<horizon::Plan>,
+    worker: Option<JoinHandle<anyhow::Result<Finished>>>,
+    progress: Arc<horizon::Progress>,
+    base: Option<Arc<crate::install::Progress>>,
+    theme: modern::Theme,
+}
+
+#[derive(Default)]
+struct Nav {
+    row: usize,
+    count: usize,
+    next: usize,
+    activate: bool,
+    moved: bool,
+    edit: Option<egui::Id>,
+}
+
+impl Nav {
+    // The physical controller and the PS2 overlay already emit these lobby keys.
+    fn input(&mut self, ctx: &egui::Context) -> bool {
+        self.activate = false;
+        self.moved = false;
+        self.next = 0;
+        let mut back = false;
+        let editing = self.edit.is_some_and(|id| ctx.memory(|m| m.has_focus(id)));
+        if !editing {
+            self.edit = None;
+        }
+        ctx.input_mut(|i| {
+            i.events.retain(|e| {
+                let egui::Event::Key { key, pressed: true, repeat, .. } = e else { return true };
+                let delta = match key {
+                    Key::ArrowDown | Key::Tab => 1,
+                    Key::ArrowUp => -1,
+                    Key::ArrowRight if !editing => 1,
+                    Key::ArrowLeft if !editing => -1,
+                    Key::Enter => {
+                        if !repeat {
+                            self.activate = true;
+                        }
+                        0
+                    }
+                    Key::Escape => {
+                        back = true;
+                        0
+                    }
+                    _ => return true,
+                };
+                if delta != 0 && self.count > 0 {
+                    self.row = (self.row as i32 + delta).rem_euclid(self.count as i32) as usize;
+                    self.moved = true;
+                }
+                false
+            })
+        });
+        if (back || self.activate || self.moved)
+            && let Some(id) = self.edit.take()
+        {
+            ctx.memory_mut(|m| m.surrender_focus(id));
+            self.activate = false;
+            back = false;
+        }
+        back
+    }
+
+    fn button(&mut self, ui: &mut Ui, u: f32, label: &str, detail: &str) -> bool {
+        let i = self.next;
+        self.next += 1;
+        let focused = i == self.row;
+        let height = if detail.is_empty() { 37. } else { 49. };
+        let (rect, response) = ui.allocate_exact_size(vec2(ui.available_width(), height * u), egui::Sense::click());
+        if focused && (self.moved || self.count == 0) {
+            response.scroll_to_me(None)
+        }
+        let p = ui.painter().with_clip_rect(rect.intersect(ui.clip_rect()));
+        let over = focused || response.is_pointer_button_down_on();
+        let edge = if over { C::from_rgb(88, 228, 255) } else { C::from_rgb(61, 85, 129) };
+        p.rect(
+            rect,
+            8. * u,
+            if over { C::from_rgb(23, 65, 98) } else { C::from_rgb(16, 32, 57) },
+            Stroke::new(if over { 1.6 * u } else { u }, edge),
+            StrokeKind::Inside,
+        );
+        if over {
+            p.rect_filled(
+                Rect::from_center_size(rect.left_center() + vec2(4. * u, 0.), vec2(3. * u, 20. * u)),
+                u,
+                C::from_rgb(90, 231, 255),
+            );
+        }
+        let left = rect.left_center() + vec2(14. * u, 0.);
+        let text =
+            p.with_clip_rect(Rect::from_min_max(rect.min, rect.max - vec2(28. * u, 0.)).intersect(p.clip_rect()));
+        text.text(
+            left - vec2(0., if detail.is_empty() { 0. } else { 9. * u }),
+            Align2::LEFT_CENTER,
+            label,
+            FontId::proportional(16. * u),
+            C::from_rgb(240, 249, 255),
+        );
+        if !detail.is_empty() {
+            text.text(
+                left + vec2(0., 10. * u),
+                Align2::LEFT_CENTER,
+                detail,
+                FontId::proportional(12.5 * u),
+                C::from_rgb(169, 212, 237),
+            );
+        }
+        let at = rect.right_center() - vec2(16. * u, 0.);
+        p.line(
+            vec![at + vec2(-3., -5.) * u, at + vec2(2., 0.) * u, at + vec2(-3., 5.) * u],
+            Stroke::new(1.7 * u, edge),
+        );
+        if response.clicked_by(egui::PointerButton::Primary) {
+            self.row = i;
+            return true;
+        }
+        focused && self.activate
+    }
+
+    fn text(&mut self, ui: &mut Ui, u: f32, label: &str, value: &mut String, limit: usize) {
+        let i = self.next;
+        self.next += 1;
+        let focused = self.row == i;
+        ui.label(RichText::new(label).size(13. * u).color(if focused {
+            C::from_rgb(96, 233, 255)
+        } else {
+            C::LIGHT_GRAY
+        }));
+        let resp = ui.add_sized(
+            [ui.available_width(), 32. * u],
+            egui::TextEdit::singleline(value).font(FontId::proportional(16. * u)).char_limit(limit),
+        );
+        if focused && self.moved {
+            resp.scroll_to_me(None)
+        }
+        if focused && self.activate || resp.clicked() {
+            resp.request_focus();
+            self.row = i;
+        }
+        if resp.has_focus() {
+            self.edit = Some(resp.id);
+        }
+        if focused {
+            ui.painter().rect_stroke(
+                resp.rect.expand(1.),
+                4.,
+                Stroke::new(u, C::from_rgb(96, 233, 255)),
+                StrokeKind::Outside,
+            );
+        }
+    }
+}
+impl Picker {
+    pub fn new(cfg: &Config) -> Self {
+        let mut entries = vec![
+            preset("HorizonXI", HORIZON),
+            preset("CatsEyeXI", "connect.catseyexi.com"),
+            preset("Eden", "play.edenxi.com"),
+            preset("Retail", RETAIL),
+        ];
+        for profile in cfg.server_profiles.values() {
+            if !entries.iter().any(|p| p.key() == profile.key()) {
+                entries.push(profile.clone());
+            }
+        }
+        // Keep the addresses from earlier builds, including a mapped folder with no successful login yet.
+        for host in
+            cfg.logins.iter().filter(|l| l.profile.is_empty()).map(|l| &l.server).chain(cfg.server_game_dirs.keys())
+        {
+            if let Ok(p) = ServerProfile::new(host, host, 54231, 54230, 54001)
+                && !entries.iter().any(|e| e.key() == p.key())
+            {
+                entries.push(p);
+            }
+        }
+        let active = ServerProfile::from_config(cfg);
+        let home_row = entries.iter().position(|p| p.key() == active.key()).unwrap_or(0);
+        Self {
+            chosen: entries[home_row].clone(),
+            nav: Nav { row: home_row, count: entries.len() + 1, ..Default::default() },
+            entries,
+            home_row,
+            opening: true,
+            page: Page::Home,
+            form: Form {
+                name: String::new(),
+                host: String::new(),
+                ports: ["54231".into(), "54230".into(), "54001".into()],
+                advanced: false,
+            },
+            cwd: folder_pick::storage_root(),
+            inspect_from: Page::Details,
+            source: String::new(),
+            note: String::new(),
+            plan: None,
+            inspection: None,
+            worker: None,
+            progress: Default::default(),
+            base: None,
+            theme: modern::Theme::named("Neon"),
+        }
+    }
+    fn title(&self) -> &str {
+        match self.page {
+            Page::Home => "Servers",
+            Page::Custom => "Custom server",
+            Page::Details => &self.chosen.name,
+            Page::Folders => "Choose game files",
+            Page::Manifest => "Server download",
+            Page::ConfirmBase => "Square Enix files",
+            Page::Review => "Review download",
+            Page::Inspect => "Check game files",
+            Page::Busy => "Game files",
+        }
+    }
+    fn go(&mut self, page: Page) {
+        self.page = page;
+        self.note.clear();
+        self.nav = Nav { row: if page == Page::Home { self.home_row } else { 0 }, ..Default::default() };
+    }
+    fn back(&mut self) -> Action {
+        match self.page {
+            Page::Home => return Action::Close,
+            Page::Busy => return Action::Stay,
+            Page::Custom | Page::Details => self.go(Page::Home),
+            Page::Inspect => self.go(self.inspect_from),
+            Page::Folders
+                if self.cwd != folder_pick::storage_root() && self.cwd.starts_with(folder_pick::storage_root()) =>
+            {
+                self.cwd = folder_pick::go_up(&self.cwd);
+                self.go(Page::Folders)
+            }
+            _ => self.go(Page::Details),
+        }
+        Action::Stay
+    }
+    fn dir(&self, cfg: &Config) -> Option<PathBuf> {
+        if self.chosen.host == RETAIL {
+            return Some(cfg.game_dir.clone());
+        }
+        cfg.server_game_dirs.get(&self.chosen.key()).cloned().or_else(|| {
+            (self.chosen.host == HORIZON && horizon::installed_source(&cfg.game_dir).as_deref() == Some(""))
+                .then(|| cfg.game_dir.clone())
+        })
+    }
+    fn base_dir(&self) -> PathBuf {
+        let key = self.chosen.key().replace(':', "_");
+        folder_pick::storage_root().join("Game/Vana/Bases").join(key)
+    }
+    fn select(&mut self, folder: &Path) -> Action {
+        match checked_folder(folder, &self.chosen) {
+            Ok(dir) => Action::Use(self.chosen.clone(), dir),
+            Err(e) => {
+                self.note = e;
+                Action::Stay
+            }
+        }
+    }
+    fn inspect_folder(&mut self, folder: &Path) {
+        self.inspect_from = self.page;
+        let p = self.chosen.clone();
+        let folder = folder.to_owned();
+        self.progress = Default::default();
+        let progress = self.progress.clone();
+        self.go(Page::Busy);
+        self.worker = Some(std::thread::spawn(move || {
+            let dir = checked_folder(&folder, &p).map_err(anyhow::Error::msg)?;
+            Ok(Finished::Inspected(inspect(&dir, &progress)?))
+        }));
+    }
+    fn check(&mut self, root: PathBuf, source: String) {
+        let host = self.chosen.host.clone();
+        self.progress = Default::default();
+        self.go(Page::Busy);
+        self.worker = Some(std::thread::spawn(move || {
+            let plan = horizon::plan(root, &source)?;
+            plan.check_host(&host)?;
+            Ok(Finished::Review(plan))
+        }));
+    }
+    fn fetch_base(&mut self) {
+        let dir = self.base_dir();
+        let progress = Arc::new(crate::install::Progress::default());
+        self.base = Some(progress.clone());
+        self.go(Page::Busy);
+        self.worker = Some(std::thread::spawn(move || {
+            anyhow::ensure!(
+                !dir.is_symlink() && !horizon::managed(&dir.join("FINAL FANTASY XI")),
+                "Use a separate folder."
+            );
+            if dir.exists() && !firstrun::interrupted_install(&dir) {
+                anyhow::ensure!(
+                    std::fs::read_dir(&dir)?.next().is_none(),
+                    "Folder occupied. Choose existing files instead."
+                );
+            }
+            firstrun::run(&dir, &progress)?;
+            Ok(Finished::Ready(dir))
+        }));
+    }
+
+    pub fn show(&mut self, ctx: &egui::Context, cfg: &Config) -> Action {
+        let back = self.nav.input(ctx);
+        if back {
+            return self.back();
+        }
+        if self.opening {
+            self.nav.moved = true;
+            self.opening = false;
+        }
+        let page = self.page;
+        let screen = ctx.content_rect();
+        let u = (screen.width() / 800.).min(screen.height() / 400.).max(0.1);
+        let bounds = Rect::from_center_size(screen.center(), vec2(454., 378.) * u);
+        let mut result = Action::Stay;
+        egui::Area::new(egui::Id::unique("server picker"))
+            .order(egui::Order::Foreground)
+            .fixed_pos(bounds.min)
+            .movable(false)
+            .show(ctx, |ui| {
+                ui.set_width(bounds.width());
+                ui.set_min_height(bounds.height());
+                let painter = ui.painter();
+                painter.rect_filled(screen, 0., C::from_black_alpha(156));
+                let colour = |key: &str| self.theme.color(key);
+                vana_touch_pad::tools_panel(painter, bounds, u, colour);
+                let point = |x: f32, y: f32| bounds.min + vec2(x, y) * u;
+                painter.text(
+                    point(18., 17.),
+                    Align2::LEFT_CENTER,
+                    "LoTekkie’s Tools",
+                    FontId::proportional(12.5 * u),
+                    colour("gold"),
+                );
+                painter.text(
+                    point(18., 40.),
+                    Align2::LEFT_CENTER,
+                    self.title(),
+                    FontId::proportional(21. * u),
+                    colour("text"),
+                );
+                let close = Rect::from_center_size(point(408., 30.), vec2(66., 38.) * u);
+                if page != Page::Busy {
+                    painter.rect(
+                        close,
+                        8. * u,
+                        C::from_rgb(25, 42, 72),
+                        Stroke::new(u, colour("accent2")),
+                        StrokeKind::Inside,
+                    );
+                    painter.text(
+                        close.center(),
+                        Align2::CENTER_CENTER,
+                        if page == Page::Home { "Close" } else { "Back" },
+                        FontId::proportional(14.5 * u),
+                        colour("text"),
+                    );
+                }
+                let footer = if self.note.is_empty() {
+                    "D-pad   Move       Cross   Select       Circle   Back"
+                } else {
+                    &self.note
+                };
+                let bottom = if self.note.is_empty() { 342. } else { 311. };
+                let mut footer_ui = ui.new_child(
+                    egui::UiBuilder::new().max_rect(Rect::from_min_max(point(18., bottom + 6.), point(435., 375.))),
+                );
+                footer_ui.set_clip_rect(footer_ui.max_rect());
+                footer_ui.label(RichText::new(footer).size(13. * u).color(if self.note.is_empty() {
+                    colour("muted").lerp_to_gamma(colour("text"), 0.48)
+                } else {
+                    C::LIGHT_RED
+                }));
+                if page != Page::Busy && ui.interact(close, ui.scope_id().with("close"), egui::Sense::click()).clicked()
+                {
+                    result = self.back();
+                    return;
+                }
+                let mut body = ui.new_child(
+                    egui::UiBuilder::new()
+                        .id_salt(("server content", page as u8))
+                        .max_rect(Rect::from_min_max(point(15., 61.), point(439., bottom))),
+                );
+                body.set_clip_rect(body.max_rect());
+                body.spacing_mut().item_spacing = vec2(6., 6.) * u;
+                body.style_mut().override_text_style = Some(egui::TextStyle::Body);
+                body.style_mut().text_styles.insert(egui::TextStyle::Body, FontId::proportional(14. * u));
+                body.visuals_mut().override_text_color = Some(C::from_rgb(210, 226, 246));
+                egui::ScrollArea::vertical().id_salt(("servers", page as u8, &self.cwd)).auto_shrink([false; 2]).show(
+                    &mut body,
+                    |ui| {
+                        result = self.content(ui, u, cfg);
+                    },
+                );
+            });
+        if page == self.page {
+            self.nav.count = self.nav.next;
+            self.nav.row = self.nav.row.min(self.nav.count.saturating_sub(1));
+        } else {
+            ctx.request_repaint()
+        }
+        result
+    }
+    fn content(&mut self, ui: &mut Ui, u: f32, cfg: &Config) -> Action {
+        match self.page {
+            Page::Home => {
+                for (i, p) in self.entries.iter().enumerate() {
+                    let bound = cfg.server_game_dirs.contains_key(&p.key());
+                    let detail = if p.host == RETAIL {
+                        "PlayOnline  /  Square Enix files".to_owned()
+                    } else if bound {
+                        format!("{}   /   Saved", p.host)
+                    } else if p.host == HORIZON {
+                        "Install, update or choose existing files".into()
+                    } else if guide(&p.host).is_some() {
+                        "Setup guide  /  Import files  /  Untested".into()
+                    } else {
+                        p.host.clone()
+                    };
+                    if self.nav.button(ui, u, &p.name, &detail) {
+                        self.home_row = i;
+                        self.chosen = p.clone();
+                        self.source.clear();
+                        self.go(Page::Details);
+                        return Action::Stay;
+                    }
+                }
+                if self.nav.button(ui, u, "+  Custom server", "Hostname, LAN address or server profile") {
+                    self.home_row = self.entries.len();
+                    self.go(Page::Custom);
+                }
+            }
+            Page::Custom => {
+                let form = &mut self.form;
+                self.nav.text(ui, u, "Server name", &mut form.name, 32);
+                self.nav.text(ui, u, "Host or IPv4 address", &mut form.host, 253);
+                ui.label("For a PC on your Wi-Fi, enter its LAN address. Localhost means this phone.");
+                if self.nav.button(ui, u, if form.advanced { "Hide ports" } else { "Advanced ports" }, "") {
+                    form.advanced = !form.advanced;
+                    return Action::Stay;
+                }
+                if form.advanced {
+                    for (s, label) in form.ports.iter_mut().zip(["Login", "Data", "View"]) {
+                        self.nav.text(ui, u, label, s, 5);
+                    }
+                }
+                if self.nav.button(ui, u, "Choose game files", "") {
+                    match form.profile() {
+                        Err(e) => self.note = e,
+                        Ok(p) => {
+                            self.chosen = self.entries.iter().find(|e| e.key() == p.key()).cloned().unwrap_or(p);
+                            self.source.clear();
+                            self.go(Page::Details);
+                        }
+                    }
+                }
+            }
+            Page::Details => {
+                let dir = self.dir(cfg);
+                let p = &self.chosen;
+                let host = p.host.as_str();
+                let retail = host == RETAIL;
+                let info = (p.auth == 54231 && p.data == 54230 && p.view == 54001).then(|| guide(host)).flatten();
+                ui.label(
+                    RichText::new(if retail {
+                        "Square Enix  /  PlayOnline".into()
+                    } else {
+                        format!("{}  /  Login {}", host, p.auth)
+                    })
+                    .size(15. * u)
+                    .color(self.theme.color("accent")),
+                );
+                if let Some((msg, _)) = info {
+                    ui.label(msg);
+                }
+                let source = dir.as_deref().and_then(horizon::installed_source);
+                if let Some(d) = &dir
+                    && (!retail || source.is_none())
+                    && firstrun::install_complete(&d.join("FINAL FANTASY XI"))
+                {
+                    if self.nav.button(ui, u, "Use this server", &d.display().to_string()) {
+                        return self.select(d);
+                    }
+                    if self.nav.button(ui, u, "Check game files", "Check DAT tables, basic commands and emotes") {
+                        self.inspect_folder(d);
+                        return Action::Stay;
+                    }
+                }
+                let official = host == HORIZON && info.is_some();
+                if official || !retail && source.as_ref().is_some_and(|s| !s.is_empty()) {
+                    let src = if official { String::new() } else { source.clone().unwrap() };
+                    if self.nav.button(
+                        ui,
+                        u,
+                        if source.as_ref() == Some(&src) { "Check for updates" } else { "Install HorizonXI" },
+                        if official { "BitTorrent  /  Peers can see your IP" } else { &src },
+                    ) {
+                        let root = dir
+                            .as_deref()
+                            .filter(|_| source.as_ref() == Some(&src))
+                            .and_then(Path::parent)
+                            .map(Path::to_owned)
+                            .unwrap_or_else(|| folder_pick::storage_root().join("Game/HorizonXI-Vana"));
+                        self.check(root, src);
+                        return Action::Stay;
+                    }
+                }
+                if self.nav.button(ui, u, "Choose existing folder", "Use a complete installation on this device") {
+                    self.cwd = folder_pick::storage_root();
+                    self.go(Page::Folders);
+                    return Action::Stay;
+                }
+                if let Some((_, url)) = info {
+                    if self.nav.button(ui, u, "Open setup guide", url) {
+                        #[cfg(target_os = "android")]
+                        crate::android_fs::open_url(url);
+                    }
+                } else {
+                    if self.nav.button(ui, u, "Download Square Enix files", "Install a separate copy of the base game")
+                    {
+                        self.go(Page::ConfirmBase);
+                        return Action::Stay;
+                    }
+                    if !retail
+                        && self.nav.button(
+                            ui,
+                            u,
+                            "Install from server URL",
+                            "HTTPS profile supplied by the server owner",
+                        )
+                    {
+                        self.go(Page::Manifest);
+                        return Action::Stay;
+                    }
+                }
+                if self.home_row == self.entries.len() && self.nav.button(ui, u, "Edit connection", "") {
+                    self.go(Page::Custom);
+                }
+            }
+            Page::Folders => {
+                ui.label(self.cwd.display().to_string());
+                if self.nav.button(ui, u, "Use this folder", "") {
+                    self.inspect_folder(&self.cwd.clone());
+                    return Action::Stay;
+                }
+                if self.nav.button(ui, u, "Up one level", "") {
+                    self.cwd = folder_pick::go_up(&self.cwd);
+                    self.go(Page::Folders);
+                    return Action::Stay;
+                }
+                match folder_pick::dir_listing(&self.cwd) {
+                    folder_pick::DirListing::Loading => {
+                        ui.spinner();
+                        ui.ctx().request_repaint_after(std::time::Duration::from_millis(100));
+                    }
+                    folder_pick::DirListing::Ready(dirs) => {
+                        for path in dirs.iter() {
+                            if self.nav.button(ui, u, &path.file_name().unwrap_or_default().to_string_lossy(), "") {
+                                self.cwd = path.clone();
+                                self.go(Page::Folders);
+                                return Action::Stay;
+                            }
+                        }
+                    }
+                }
+            }
+            Page::Manifest => {
+                self.nav.text(ui, u, "Server profile URL (HTTPS JSON)", &mut self.source, 1024);
+                ui.label("Use a public URL from a trusted server. The URL is saved with the files. Never include passwords or tokens.");
+                if self.nav.button(ui, u, "Check download", "") {
+                    let src = self.source.trim().to_owned();
+                    if !src.starts_with("https://") || src.contains('@') || src.contains('?') || src.contains('#') {
+                        self.note = "Use an HTTPS URL without credentials, query or fragment.".into();
+                    } else {
+                        self.check(
+                            folder_pick::storage_root()
+                                .join("Game/Vana/Servers")
+                                .join(self.chosen.key().replace(':', "_")),
+                            src,
+                        );
+                    }
+                }
+            }
+            Page::ConfirmBase => {
+                ui.label(
+                    "This downloads the standard game into a new folder. A custom server may need additional patches.",
+                );
+                ui.label(self.base_dir().display().to_string());
+                if self.nav.button(ui, u, "Download and install", "Keep Vana open until setup finishes") {
+                    self.fetch_base();
+                }
+            }
+            Page::Review => {
+                let plan = self.plan.as_ref().unwrap();
+                let dir = plan.folder();
+                ui.label(dir.display().to_string());
+                if !plan.catalogue().is_empty() {
+                    ui.label(format!("Optional catalogue: {}", plan.catalogue()));
+                }
+                if let Some(summary) = plan.update() {
+                    ui.label(summary);
+                    if self.chosen.host == HORIZON {
+                        ui.label("Allow 30 GB for a new install. Uses BitTorrent with uploads disabled.");
+                    }
+                    if self.nav.button(ui, u, "Download and install", "Keep Vana open until setup finishes") {
+                        #[cfg(target_os = "android")]
+                        {
+                            let plan = self.plan.take().unwrap();
+                            let progress = self.progress.clone();
+                            self.worker = Some(std::thread::spawn(move || {
+                                let plan = horizon::install(plan, &progress)?;
+                                Ok(Finished::Ready(plan.folder()))
+                            }));
+                            self.go(Page::Busy);
+                        }
+                    }
+                } else if self.nav.button(ui, u, "Use these files", "Up to date") {
+                    return self.select(&dir);
+                }
+            }
+            Page::Inspect => {
+                let report = self.inspection.as_ref().unwrap();
+                ui.label(report.dir.display().to_string());
+                ui.label(format!(
+                    "{} DAT IDs   /   {} of {} files present",
+                    report.mapped, report.present, report.total
+                ));
+                if report.present != report.total {
+                    ui.colored_label(
+                        C::LIGHT_RED,
+                        format!("{} files missing or empty. Check your installation.", report.total - report.present),
+                    );
+                }
+                ui.label(if report.commands {
+                    "Basic command IDs match"
+                } else {
+                    "Command IDs unrecognized. Some commands may fail."
+                });
+                ui.label(if report.emotes { "English emote file found" } else { "English emote file not found" });
+                ui.label("These checks cover local files only. Login and server compatibility are untested.");
+                if report.present > 0
+                    && self.nav.button(
+                        ui,
+                        u,
+                        if report.present != report.total || !report.commands {
+                            "Use anyway"
+                        } else {
+                            "Use these files"
+                        },
+                        &self.chosen.name,
+                    )
+                {
+                    return self.select(&report.dir.clone());
+                }
+            }
+            Page::Busy => {
+                ui.ctx().request_repaint_after(std::time::Duration::from_millis(120));
+                if let Some(p) = self.base.as_ref() {
+                    ui.label(p.phase.lock().unwrap().clone());
+                    ui.add(egui::ProgressBar::new(p.fraction()).show_percentage());
+                } else {
+                    let msg = self.progress.message.lock().unwrap().clone();
+                    ui.label(if msg.is_empty() { "Checking files…" } else { &msg });
+                    if !msg.is_empty() && self.nav.button(ui, u, "Stop", "") {
+                        self.progress.cancel.store(true, std::sync::atomic::Ordering::Relaxed);
+                    }
+                }
+                if self.worker.as_ref().is_some_and(|h| h.is_finished()) {
+                    self.base = None;
+                    let result = self
+                        .worker
+                        .take()
+                        .unwrap()
+                        .join()
+                        .unwrap_or_else(|_| Err(anyhow::anyhow!("Installation stopped.")));
+                    match result {
+                        Ok(Finished::Review(plan)) => {
+                            self.plan = Some(plan);
+                            self.go(Page::Review);
+                        }
+                        Ok(Finished::Inspected(report)) => {
+                            self.inspection = Some(report);
+                            self.go(Page::Inspect);
+                        }
+                        Ok(Finished::Ready(dir)) => {
+                            self.go(Page::Details);
+                            return self.select(&dir);
+                        }
+                        Err(e) => {
+                            self.go(Page::Details);
+                            self.note = format!("{e:#}");
+                        }
+                    }
+                }
+            }
+        }
+        Action::Stay
+    }
+}
+
+pub(super) fn checked_folder(folder: &Path, p: &ServerProfile) -> Result<PathBuf, String> {
+    let dir = firstrun::existing(folder).map_err(|e| format!("{e:#}"))?;
+    if horizon::incomplete(&dir.join("FINAL FANTASY XI")) {
+        return Err("Finish the server update first.".into());
+    }
+    if let Some(file) = config::game_files_missing(&dir.join("FINAL FANTASY XI")) {
+        return Err(format!("Missing {file}. Pick a complete installation."));
+    }
+    horizon::check_owner(&dir, &p.host)?;
+    Ok(dir)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use egui::{Event, Key, RawInput};
+
+    #[test]
+    fn server_profiles_check_real_folder_and_reject_cross_server_import() {
+        let scratch = std::env::temp_dir().join(format!("vana-profile-{}", std::process::id()));
+        let root = scratch.join("SquareEnix");
+        let game = root.join("FINAL FANTASY XI");
+        std::fs::create_dir(&scratch).unwrap();
+        std::fs::create_dir_all(&game).unwrap();
+        for f in ["FTABLE.DAT", "VTABLE.DAT", "FFXiMain.dll"] {
+            std::fs::write(game.join(f), [0; 4]).unwrap();
+        }
+        let p = preset("Home", "home.example");
+        assert_eq!(checked_folder(&game, &p), Ok(root.clone()));
+        std::fs::write(scratch.join(".horizon-vana.json"), br#"{"format":"horizon-vana-1","build":27}"#).unwrap();
+        assert!(checked_folder(&root, &p).is_err());
+        assert!(checked_folder(&root, &horizon_profile()).is_ok());
+        std::fs::write(scratch.join(".horizon-vana.json"), br#"{"format":"horizon-vana-1","build":27,"pending":28}"#)
+            .unwrap();
+        assert!(checked_folder(&root, &horizon_profile()).is_err());
+        std::fs::remove_file(scratch.join(".horizon-vana.json")).unwrap();
+        std::fs::write(
+            scratch.join(".vana-install.json"),
+            br#"{"format":"vana-zip-1","build":2,"source":"https://a.example/v.json","server":"live.example"}"#,
+        )
+        .unwrap();
+        assert!(checked_folder(&root, &p).is_err());
+        assert!(checked_folder(&root, &preset("Live", "live.example")).is_ok());
+        std::fs::remove_dir_all(scratch).unwrap();
+    }
+    #[test]
+    fn server_profiles_inspect_without_loading_mods() {
+        let scratch = std::env::temp_dir().join(format!("vana-table-{}", std::process::id()));
+        let game = scratch.join("FINAL FANTASY XI");
+        std::fs::create_dir_all(&game).unwrap();
+        std::fs::write(game.join("VTABLE.DAT"), [1; 4]).unwrap();
+        std::fs::write(game.join("FTABLE.DAT"), [0; 2]).unwrap();
+        std::fs::write(game.join("FFXiMain.dll"), [0; 4]).unwrap();
+        let inspect = |p: &Path| super::inspect(p, &Default::default());
+        assert!(inspect(&scratch).is_err());
+        std::fs::write(game.join("FTABLE.DAT"), [0; 8]).unwrap();
+        let report = inspect(&scratch).unwrap();
+        assert_eq!(report.mapped, 4);
+        assert_eq!((report.present, report.total), (0, 1));
+        let rom = game.join("ROM/0");
+        std::fs::create_dir_all(&rom).unwrap();
+        std::fs::write(rom.join("0.DAT"), []).unwrap();
+        assert_eq!(inspect(&scratch).unwrap().present, 0);
+        std::fs::write(rom.join("0.DAT"), [1]).unwrap();
+        let present = inspect(&scratch).unwrap();
+        assert_eq!((present.present, present.total), (1, 1));
+        assert!(!report.commands && !report.emotes);
+        std::fs::remove_dir_all(scratch).unwrap();
+    }
+
+    #[test]
+    #[ignore = "Set VANA_CHECK_FOLDER to a complete, locally installed game folder"]
+    fn check_local_stock_files() {
+        let dir = PathBuf::from(std::env::var_os("VANA_CHECK_FOLDER").expect("VANA_CHECK_FOLDER"));
+        let root = firstrun::existing(&dir).unwrap();
+        let result = inspect(&root, &Default::default()).unwrap();
+        println!(
+            "Mapped {} IDs, {} of {} files present. Basic commands {}. English emotes {}.",
+            result.mapped, result.present, result.total, result.commands, result.emotes
+        );
+        assert_eq!(result.present, result.total);
+    }
+
+    #[test]
+    fn server_profiles_touch_opens_a_preset_and_returns() {
+        let cfg = Config::default();
+        let mut picker = Picker::new(&cfg);
+        let ctx = egui::Context::default();
+        let mut tap = |x, y| {
+            let pos = egui::pos2(x, y);
+            for pressed in [None, None, None, Some(true), Some(false)] {
+                let mut events = vec![Event::PointerMoved(pos)];
+                if let Some(pressed) = pressed {
+                    events.push(Event::PointerButton {
+                        pos,
+                        pressed,
+                        button: egui::PointerButton::Primary,
+                        modifiers: Default::default(),
+                    });
+                }
+                let raw = RawInput {
+                    screen_rect: Some(Rect::from_min_size(egui::Pos2::ZERO, vec2(800., 400.))),
+                    events,
+                    ..Default::default()
+                };
+                let mut out = ctx.run_ui(raw, |ui| {
+                    assert!(matches!(picker.show(ui.ctx(), &cfg), Action::Stay));
+                });
+                out.textures_delta.clear();
+            }
+            picker.title().to_string()
+        };
+        assert_eq!(tap(370., 95.), "HorizonXI");
+        assert_eq!(tap(580., 40.), "Servers");
+    }
+
+    #[test]
+    fn server_profiles_navigate_back_without_changing_login() {
+        let cfg = Config::default();
+        let mut picker = Picker::new(&cfg);
+        let ctx = egui::Context::default();
+        let mut frame = |key| {
+            let raw = RawInput {
+                screen_rect: Some(egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(800., 400.))),
+                events: [true, false]
+                    .map(|pressed| Event::Key {
+                        key,
+                        pressed,
+                        repeat: false,
+                        physical_key: None,
+                        modifiers: Default::default(),
+                    })
+                    .into(),
+                ..Default::default()
+            };
+            let mut out = ctx.run_ui(raw, |ui| {
+                assert!(matches!(picker.show(ui.ctx(), &cfg), Action::Stay));
+            });
+            out.textures_delta.clear();
+            picker.title().to_owned()
+        };
+        assert_eq!(frame(Key::ArrowDown), "Servers");
+        assert_eq!(frame(Key::Enter), "CatsEyeXI");
+        assert_eq!(frame(Key::Escape), "Servers");
+        assert_eq!(frame(Key::Enter), "CatsEyeXI");
+        assert_eq!(cfg.server, "127.0.0.1");
+    }
+}

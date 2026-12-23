@@ -365,6 +365,9 @@ pub fn ui_step_moved(old: [u32; 2], new: [u32; 2], ui: [u32; 2]) -> Option<[u32;
 #[serde(default)]
 pub struct SavedLogin {
     pub server: String,
+    /// Non-standard endpoints have their own accounts, even on the same machine.
+    #[serde(skip_serializing_if = "String::is_empty")]
+    pub profile: String,
     pub username: String,
     pub pol_id: String,
     pub remember_password: bool,
@@ -400,6 +403,9 @@ pub struct RestModel {
     pub period: f32,
 }
 
+mod servers;
+pub use servers::ServerProfile;
+
 #[derive(Clone, Serialize, Deserialize)]
 #[serde(default)]
 pub struct Config {
@@ -414,6 +420,11 @@ pub struct Config {
     pub pol_id: String,
     /// Logins that worked, most recent first: the login screen's Server and Account lists (not retail).
     pub logins: Vec<SavedLogin>,
+    #[serde(skip_serializing_if = "std::collections::BTreeMap::is_empty")]
+    pub server_profiles: std::collections::BTreeMap<String, ServerProfile>,
+    /// Enabled data packs for inactive profiles. Lua switches continue to use their own scopes.
+    #[serde(skip_serializing_if = "std::collections::BTreeMap::is_empty")]
+    pub profile_dats: std::collections::BTreeMap<String, Vec<String>>,
     /// A server's own game folder (Account > Game files), by server name (trimmed, lowercase), for a server whose text
     /// ids follow older or newer game files than `game_dir`'s, such as one that pins its own copy. Not retail, where
     /// each server ships its install.
@@ -900,6 +911,8 @@ impl Default for Config {
             username: String::new(),
             pol_id: String::new(),
             logins: Vec::new(),
+            server_profiles: Default::default(),
+            profile_dats: Default::default(),
             server_game_dirs: Default::default(),
             login_game_dir: None,
             remember_password: false,
@@ -1094,12 +1107,20 @@ impl Config {
 
     /// The accounts logged in with on a server, most recent first.
     pub fn accounts(&self, server: &str) -> Vec<String> {
-        self.logins.iter().filter(|l| same_server(&l.server, server)).map(|l| l.username.clone()).collect()
+        let scope = self.account_scope(server);
+        self.logins
+            .iter()
+            .filter(|l| l.profile == scope && same_server(&l.server, server))
+            .map(|l| l.username.clone())
+            .collect()
     }
 
     /// The saved login for a server and account; with no account, the server's most recent.
     pub fn saved_login(&self, server: &str, username: Option<&str>) -> Option<&SavedLogin> {
-        self.logins.iter().find(|l| same_server(&l.server, server) && username.is_none_or(|u| l.username == u))
+        let scope = self.account_scope(server);
+        self.logins
+            .iter()
+            .find(|l| l.profile == scope && same_server(&l.server, server) && username.is_none_or(|u| l.username == u))
     }
 
     /// Makes a saved login the form's: its server, account, PlayOnline ID, Remember password and sealed passwords,
@@ -1117,7 +1138,8 @@ impl Config {
     /// The saved login for a server and account (outer spaces aside), to change.
     pub fn saved_login_mut(&mut self, server: &str, username: &str) -> Option<&mut SavedLogin> {
         let username = username.trim();
-        self.logins.iter_mut().find(|l| same_server(&l.server, server) && l.username == username)
+        let scope = self.account_scope(server);
+        self.logins.iter_mut().find(|l| l.profile == scope && same_server(&l.server, server) && l.username == username)
     }
 
     /// A trust token for a server and account (sealed; empty: none): the form's when it is that login, and the saved
@@ -1134,14 +1156,16 @@ impl Config {
     /// The form's login, first in the lists (after a login that worked, or a change to its Remember password).
     pub fn remember_login(&mut self) {
         let (server, username) = (self.server.trim().to_string(), self.username.trim().to_string());
+        let profile = self.account_scope(&server);
         // A newer client's fields of this login stay with it.
         let unknown = self
             .logins
             .iter()
-            .find(|o| same_server(&o.server, &server) && o.username == username)
+            .find(|o| o.profile == profile && same_server(&o.server, &server) && o.username == username)
             .map(|o| o.unknown.clone())
             .unwrap_or_default();
         let l = SavedLogin {
+            profile,
             server,
             username,
             pol_id: self.pol_id.clone(),
@@ -1151,29 +1175,35 @@ impl Config {
             trust_token: self.trust_token.clone(),
             unknown,
         };
-        self.logins.retain(|o| !(same_server(&o.server, &l.server) && o.username == l.username));
+        self.logins
+            .retain(|o| !(o.profile == l.profile && same_server(&o.server, &l.server) && o.username == l.username));
         self.logins.insert(0, l);
     }
 
     /// Drops a saved login (with its password); with no account, every login of the server.
     pub fn forget_login(&mut self, server: &str, username: Option<&str>) {
-        self.logins.retain(|l| !(same_server(&l.server, server) && username.is_none_or(|u| l.username == u)));
-        // The server's last login gone: its game folder too.
-        if !self.logins.iter().any(|l| same_server(&l.server, server)) {
-            self.server_game_dirs.remove(&server_key(server));
+        let scope = self.account_scope(server);
+        self.logins.retain(|l| {
+            !(l.profile == scope && same_server(&l.server, server) && username.is_none_or(|u| l.username == u))
+        });
+        // An explicit profile survives forgetting its last account.
+        let key = self.profile_key(server);
+        if !self.server_profiles.contains_key(&key) && self.accounts(server).is_empty() {
+            self.server_game_dirs.remove(&key);
         }
     }
 
     /// The server's own game folder (the one holding "FINAL FANTASY XI"), if it has one.
     pub fn server_game_dir(&self, server: &str) -> Option<&std::path::Path> {
-        self.server_game_dirs.get(&server_key(server)).map(PathBuf::as_path)
+        self.server_game_dirs.get(&self.profile_key(server)).map(PathBuf::as_path)
     }
 
     /// Gives the server its own game folder; none: `game_dir` again.
     pub fn set_server_game_dir(&mut self, server: &str, dir: Option<PathBuf>) {
+        let key = self.profile_key(server);
         match dir {
-            Some(d) => self.server_game_dirs.insert(server_key(server), d),
-            None => self.server_game_dirs.remove(&server_key(server)),
+            Some(d) => self.server_game_dirs.insert(key, d),
+            None => self.server_game_dirs.remove(&key),
         };
     }
 
@@ -1181,6 +1211,11 @@ impl Config {
     /// on. Err: that folder has no game files left.
     pub fn enter_server_game_dir(&mut self) -> Result<(), String> {
         let dir = self.server_game_dir(&self.server).map(PathBuf::from);
+        if dir.is_none() && self.server_profiles.contains_key(&self.profile_key(&self.server)) {
+            return Err("Choose files for this server before logging in.".into());
+        }
+        #[cfg(target_os = "android")]
+        crate::client::horizon::check_owner(dir.as_ref().unwrap_or(&self.game_dir), &self.server)?;
         #[cfg(target_os = "android")]
         if crate::client::horizon::incomplete(&dir.as_ref().unwrap_or(&self.game_dir).join("FINAL FANTASY XI")) {
             return Err("Finish the server update in Game files before logging in.".into());

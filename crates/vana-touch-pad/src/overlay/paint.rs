@@ -13,6 +13,22 @@ const FACES: [C; 4] =
 
 use egui::{FontFamily, Mesh, Painter, TextureHandle};
 
+/// The same panel for the tools drawer and Android's server picker.
+pub fn tools_panel(p: &Painter, bounds: Rect, u: f32, color: impl Fn(&str) -> C) {
+    let accent = color("accent");
+    glow(p, bounds.translate(vec2(0., 7. * u)).expand(3. * u), 11. * u, 20. * u, C::from_black_alpha(135));
+    glow(p, bounds.expand(2. * u), 11. * u, 10. * u, color("glow").gamma_multiply(0.20));
+    surface(
+        p,
+        bounds,
+        11. * u,
+        color("panel_top"),
+        color("panel_bottom"),
+        Stroke::new(u, color("bronze").lerp_to_gamma(accent, 0.46)),
+    );
+    highlight(p, bounds, u, accent, color("accent2"));
+}
+
 /// Preserve the rounded silhouette while interpolating from the top rim to the base.
 fn surface(p: &Painter, r: Rect, radius: f32, top: C, bottom: C, border: Stroke) {
     let radius = radius.min(r.width().min(r.height()) * 0.5);
@@ -375,19 +391,7 @@ impl Overlay {
         let stroke = |c| Stroke::new(u, c);
         let panel = self.panel();
         let at = |x: f32, y: f32| (panel.center() + vec2(x, y - 140.)) * u;
-        let chrome = |bounds: Rect| {
-            glow(&ui, bounds.translate(vec2(0., 7. * u)).expand(3. * u), 11. * u, 20. * u, C::from_black_alpha(135));
-            glow(&ui, bounds.expand(2. * u), 11. * u, 10. * u, color("glow").gamma_multiply(0.20));
-            surface(
-                &ui,
-                bounds,
-                11. * u,
-                color("panel_top"),
-                color("panel_bottom"),
-                stroke(rim.lerp_to_gamma(accent, 0.46)),
-            );
-            highlight(&ui, bounds, u, accent, color("accent2"));
-        };
+        let chrome = |bounds: Rect| tools_panel(&ui, bounds, u, color);
         if let Some(d) = &self.draft {
             chrome(Rect::from_min_max(panel.min * u, panel.max * u));
             let note = |y, s: &str| regular(at(-167., y), Align2::LEFT_CENTER, s, 12.5, muted);

@@ -61,7 +61,8 @@ mod event;
 mod favs;
 mod firstrun;
 mod flash;
-#[cfg(target_os = "android")]
+#[cfg(any(target_os = "android", test))]
+#[cfg_attr(test, allow(dead_code))]
 mod folder_pick;
 mod footsteps;
 #[cfg(target_os = "android")]
@@ -99,6 +100,9 @@ pub(crate) mod perf;
 mod portrait;
 pub mod script;
 pub mod select;
+#[cfg(any(target_os = "android", test))]
+#[cfg_attr(test, allow(dead_code))]
+mod server_picker;
 mod settings;
 mod shadows;
 mod ships;
@@ -1117,6 +1121,8 @@ enum LoginChoice {
     TwoFa,
     Catalogue,
     Update,
+    #[cfg(target_os = "android")]
+    Servers,
     Picked(usize),
     Forget(usize, usize),
 }
@@ -1338,6 +1344,11 @@ fn login_window(
     {
         if let Some(i) = (0..n).find(|&i| inside(&field_rect(i), p)) {
             *focus = i;
+            #[cfg(target_os = "android")]
+            if !busy && fields[i].read_only {
+                *combo = None;
+                return Some(LoginChoice::Servers);
+            }
             if !fields[i].options.is_empty() && (inside(&arrow_rect(i), p) || fields[i].read_only) {
                 let at = fields[i].options.iter().position(|o| o == &*fields[i].text).unwrap_or(0);
                 *combo = Some((i, at));
@@ -1411,6 +1422,19 @@ fn login_window(
             }
         }
         match ev {
+            #[cfg(target_os = "android")]
+            egui::Event::Key { key, pressed: true, modifiers, .. }
+                if !busy
+                    && *focus < n
+                    && fields[*focus].read_only
+                    && (matches!(
+                        key,
+                        egui::Key::Enter | egui::Key::ArrowLeft | egui::Key::ArrowRight | egui::Key::F4
+                    ) || *key == egui::Key::ArrowDown && modifiers.alt) =>
+            {
+                *combo = None;
+                return Some(LoginChoice::Servers);
+            }
             // A combo field: Alt+Down (or F4) opens its list, Left / Right fill in the values used before in turn.
             egui::Event::Key { key: egui::Key::ArrowDown | egui::Key::F4, pressed: true, modifiers, .. }
                 if *focus < n
@@ -9476,6 +9500,8 @@ pub struct App {
     index_warm_gen: u64,
     #[cfg(target_os = "android")]
     game_data: Option<game_data::Editor>,
+    #[cfg(target_os = "android")]
+    server_picker: Option<server_picker::Picker>,
     update_ui: Option<updater::UpdateUi>,
     /// The Update window opened by itself for an out-of-date PlayOnline Viewer (once a run).
     viewer_asked: bool,
@@ -9686,6 +9712,10 @@ impl App {
         crate::render::MAP_COMPRESSED.store(cfg.tool("0019") == 0, std::sync::atomic::Ordering::Relaxed);
         crate::render::SHINE_WRAP.store(cfg.tool("0040") == 0, std::sync::atomic::Ordering::Relaxed);
         let (tasks_tx, tasks) = channel();
+        #[cfg(target_os = "android")]
+        if cfg.server_game_dir(&cfg.server).is_some() && !is_playonline(&cfg.server) {
+            let _ = cfg.enter_server_game_dir();
+        }
         let phase = Phase::login(&cfg);
         // Config 0022 (FUN_10010d20 state 1): the opening movie before the title; in a test drive only with FFXI_OPENING.
         let opening = (cfg.tool("0022") != 0 && (!drive.driven() || std::env::var_os("FFXI_OPENING").is_some()))
@@ -9697,9 +9727,9 @@ impl App {
         let _ = updater::exe();
         // A test drive checks for updates only with FFXI_UPDATE_CHECK set.
         let drive_checks = drive.login.is_none() || std::env::var_os("FFXI_UPDATE_CHECK").is_some();
-        let updates = (drive_checks && cfg.ffxi_dir().join("VTABLE.DAT").is_file()).then(|| {
+        let updates = (drive_checks && cfg.main_ffxi_dir().join("VTABLE.DAT").is_file()).then(|| {
             updater::tidy();
-            updater::start(cfg.ffxi_dir(), uses_playonline(&cfg))
+            updater::start(cfg.main_ffxi_dir(), uses_playonline(&cfg))
         });
         let whats_new = notes::pending();
         // A test drive asks for the notes only with FFXI_NOTES_CHECK set (or FFXI_UPDATE_CHECK).
@@ -9854,6 +9884,8 @@ impl App {
             index_warm_gen: 0,
             #[cfg(target_os = "android")]
             game_data: None,
+            #[cfg(target_os = "android")]
+            server_picker: None,
             update_ui: None,
             viewer_asked: false,
             whats_new,
@@ -10585,6 +10617,11 @@ impl App {
         };
         if let Some(p) = problem {
             self.status = p.into();
+            return;
+        }
+        #[cfg(target_os = "android")]
+        if horizon::managed(&self.cfg.main_ffxi_dir()) {
+            self.status = "Choose Square Enix files for Retail in Servers.".into();
             return;
         }
         // PlayOnline's game files are game_dir's.
@@ -16530,8 +16567,41 @@ impl App {
         let mut settings_new = false;
         let mut lobby_apply = LobbyApply::default();
         // The game UI is the only UI: until its data loads nothing draws, and if it fails one plain error shows.
+        #[cfg(target_os = "android")]
+        if let Some(picker) = self.server_picker.as_mut() {
+            self.ui_drawn = true;
+            self.lobby_ime.set(None);
+            match picker.show(ctx, &self.cfg) {
+                server_picker::Action::Stay => {}
+                server_picker::Action::Close => self.server_picker = None,
+                server_picker::Action::Use(p, dir) => {
+                    self.server_picker = None;
+                    self.touch_pad.release();
+                    let first = self.first_run.take().is_some();
+                    let retail = is_playonline(&p.host);
+                    if retail {
+                        self.cfg.select_retail()
+                    } else {
+                        self.cfg.select_profile(&p, dir.clone())
+                    }
+                    self.phase = Phase::login(&self.cfg);
+                    self.trust_for = (self.cfg.server.clone(), self.cfg.username.clone());
+                    self.status.clear();
+                    if first || retail && self.cfg.game_dir != dir {
+                        self.android_use_game_dir(dir);
+                    } else {
+                        self.android_reload_profile();
+                    }
+                    self.window_dirty = true;
+                    self.scene_loads();
+                }
+            }
+            return;
+        }
         if let Some(fr) = self.first_run.as_mut() {
             match fr.ui(ctx, self.modern.as_ref().filter(|_| self.cfg.modern_ui)) {
+                #[cfg(target_os = "android")]
+                firstrun::Action::Servers => self.server_picker = Some(server_picker::Picker::new(&self.cfg)),
                 firstrun::Action::Quit => self.exit_requested = true,
                 firstrun::Action::Ready => {
                     let dir = fr.game_dir().to_path_buf();
@@ -16540,6 +16610,10 @@ impl App {
                     {
                         log::info!("first start ready: {}", dir.display());
                         self.status = "Loading game data…".into();
+                        if horizon::installed_source(&dir).as_deref() == Some("") {
+                            self.cfg.select_profile(&server_picker::horizon_profile(), dir.clone());
+                            self.phase = Phase::login(&self.cfg);
+                        }
                         self.android_use_game_dir(dir);
                         self.window_dirty = true;
                         self.scene_loads();
@@ -16667,7 +16741,10 @@ impl App {
                         format!("{label}  {}   (Account > Game files)", dir.display())
                     });
                     let account_field = if playonline { 3 } else { 2 };
+                    #[cfg(not(target_os = "android"))]
                     let mut server_type = SERVER_TYPES[!playonline as usize].to_string();
+                    #[cfg(target_os = "android")]
+                    let mut server_type = server_picker::selected_name(&self.cfg);
                     let used = |list: &[String], plain: &'static str, combo: &'static str| {
                         if list.is_empty() { plain } else { combo }
                     };
@@ -16692,6 +16769,7 @@ impl App {
                         options: Vec::new(),
                         read_only: false,
                     };
+                    #[cfg(not(target_os = "android"))]
                     let type_field = LoginField {
                         options: SERVER_TYPES.map(String::from).to_vec(),
                         read_only: true,
@@ -16701,6 +16779,18 @@ impl App {
                             false,
                             "",
                             "PlayOnline, or a private server. Left / Right or Alt+Down: change it.",
+                        )
+                    };
+                    #[cfg(target_os = "android")]
+                    let type_field = LoginField {
+                        options: vec![server_type.clone()],
+                        read_only: true,
+                        ..field(
+                            "Server",
+                            &mut server_type,
+                            false,
+                            "",
+                            "Choose a server or add your own. Cross opens Servers.",
                         )
                     };
                     let code_hint = if self.cfg.trust_computer && !self.cfg.trust_token.is_empty() {
@@ -16745,7 +16835,16 @@ impl App {
                         ]
                     };
                     if !playonline {
-                        fields[1].options = servers.clone();
+                        #[cfg(not(target_os = "android"))]
+                        {
+                            fields[1].options = servers.clone();
+                        }
+                        #[cfg(target_os = "android")]
+                        {
+                            fields[1].label = "Host";
+                            fields[1].read_only = true;
+                            fields[1].help = "Select Server to change the host or game files.";
+                        }
                     }
                     fields[account_field].options = accounts.clone();
                     let remembered = self.cfg.remember_password;
@@ -16892,6 +16991,12 @@ impl App {
                     if let Some(t) = self.twofa.as_mut() {
                         // Game files: a folder picked is the server's once it holds the game files.
                         if let Some(dir) = t.take_picked() {
+                            #[cfg(target_os = "android")]
+                            let r = server_picker::checked_folder(
+                                &dir,
+                                &crate::config::ServerProfile::from_config(&self.cfg),
+                            );
+                            #[cfg(not(target_os = "android"))]
                             let r = firstrun::existing(&dir).map_err(|e| format!("{e:#}")).and_then(|g| {
                                 match crate::config::game_files_missing(&g.join("FINAL FANTASY XI")) {
                                     Some(m) => Err(format!("No {m} in {}: pick a full game folder.", g.display())),
@@ -16934,9 +17039,27 @@ impl App {
                             Some(twofa::Act::Close) => self.twofa = None,
                             Some(twofa::Act::DefaultFolder) => {
                                 let server = self.cfg.server.trim().to_string();
-                                self.cfg.set_server_game_dir(&server, None);
-                                save |= self.drive.login.is_none() || crate::config::is_copy();
-                                t.folder_set(Ok(None));
+                                #[cfg(target_os = "android")]
+                                let selection = server_picker::checked_folder(
+                                    &self.cfg.game_dir,
+                                    &crate::config::ServerProfile::from_config(&self.cfg),
+                                )
+                                .map(|d| {
+                                    self.cfg
+                                        .server_profiles
+                                        .contains_key(&crate::config::ServerProfile::from_config(&self.cfg).key())
+                                        .then_some(d)
+                                });
+                                #[cfg(not(target_os = "android"))]
+                                let selection: Result<
+                                    Option<std::path::PathBuf>,
+                                    String,
+                                > = Ok(None);
+                                if let Ok(dir) = &selection {
+                                    self.cfg.set_server_game_dir(&server, dir.clone());
+                                    save |= self.drive.login.is_none() || crate::config::is_copy();
+                                }
+                                t.folder_set(selection);
                             }
                             Some(twofa::Act::Copy(code)) => {
                                 log::info!("clipboard: copied {} chars", code.chars().count());
@@ -17222,6 +17345,11 @@ impl App {
                     }
                     match chosen.filter(|_| self.login_error.is_none()) {
                         Some(LoginChoice::Exit) => self.exit_requested = true,
+                        #[cfg(target_os = "android")]
+                        Some(LoginChoice::Servers) => {
+                            self.lobby_ime.set(None);
+                            self.server_picker = Some(server_picker::Picker::new(&self.cfg));
+                        }
                         Some(LoginChoice::TwoFa) => {
                             let own = self.cfg.server_game_dir(&self.cfg.server);
                             self.twofa = Some(twofa::TwoFa::new().folders(own, &self.cfg.game_dir));
@@ -19548,6 +19676,7 @@ impl App {
         let ctx = gamepad::Ctx { menu, palette, tabs, field, keyboard, party_cursor, capture };
         #[cfg(target_os = "android")]
         if self.cfg.lotekkie_tools {
+            self.touch_pad.server_menu(self.server_picker.is_some());
             self.touch_pad.viewport([gfx.config.width, gfx.config.height], field);
             let bounds = if let Phase::World(w) = &mut self.phase {
                 dictation::update(w, gfx.egui_ctx.memory(|m| m.focused()));
@@ -19838,7 +19967,7 @@ impl App {
                     self.ui(ui.ctx(), size);
                     #[cfg(target_os = "android")]
                     if self.cfg.lotekkie_tools
-                        && self.first_run.is_none()
+                        && (self.first_run.is_none() || self.server_picker.is_some())
                         && self.opening.is_none()
                         && !matches!(&self.phase,Phase::World(w) if lua::mobile_picker::open(w))
                     {
@@ -22779,7 +22908,11 @@ impl ApplicationHandler for App {
         #[cfg(target_os = "android")]
         match &event {
             WindowEvent::Focused(false) | WindowEvent::Resized(_) => self.touch_pad.release(),
-            WindowEvent::Touch(t) if self.cfg.lotekkie_tools && self.opening.is_none() && self.first_run.is_none() => {
+            WindowEvent::Touch(t)
+                if self.cfg.lotekkie_tools
+                    && self.opening.is_none()
+                    && (self.first_run.is_none() || self.server_picker.is_some()) =>
+            {
                 use vana_touch_pad::Phase as Finger;
                 let phase = match t.phase {
                     TouchPhase::Started => Finger::Down,
