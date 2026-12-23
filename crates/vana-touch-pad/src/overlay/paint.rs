@@ -432,11 +432,8 @@ impl Overlay {
             }
         }
         if let Some(d) = self.mini_draft {
-            let panel = self.mini_panel();
             chrome(Rect::from_min_max(panel.min * u, panel.max * u));
             let pt = |x, y: f32| (panel.center() + vec2(x, y - 200.)) * u;
-            chart::compass(&ui, pt(-153., 40.), u, gold);
-            label(pt(-93., 40.), "Mini Map", 18., text);
             ui.line_segment([pt(-166., 64.), pt(166., 64.)], stroke(rim));
             regular(pt(-167., 87.), Align2::LEFT_CENTER, "Shape", 14., text);
             regular(pt(-167., 239.), Align2::LEFT_CENTER, "Show on map", 14., text);
@@ -573,14 +570,20 @@ impl Overlay {
             };
             match b.action {
                 MovePanel => {
-                    for x in [-119., -114.] {
+                    let left = r.left_center();
+                    for x in [10., 15.] {
                         for y in [-5., 0., 5.] {
-                            ui.circle_filled(mid + vec2(x, y) * u, 1.3 * u, color("muted"));
+                            ui.circle_filled(left + vec2(x, y) * u, 1.3 * u, color("muted"));
                         }
                     }
-                    icon(&ui, Icon::Controller, mid - vec2(91. * u, 0.), 23. * u, gold);
+                    let at = left + vec2(38. * u, 0.);
+                    if self.mini_draft.is_some() {
+                        chart::compass(&ui, at, u, gold);
+                    } else {
+                        icon(&ui, Icon::Controller, at, 23. * u, gold);
+                    }
                     ui.text(
-                        mid - vec2(72. * u, 0.),
+                        left + vec2(57. * u, 0.),
                         Align2::LEFT_CENTER,
                         b.label,
                         FontId::new(17. * u, strong.clone()),

@@ -127,6 +127,61 @@ fn classic_buttons_preview_save_and_cancel_keep_the_same_inputs() {
 }
 
 #[test]
+fn mini_map_header_moves_the_editor_independently_of_the_map() {
+    use egui::{Color32, Context, Shape};
+    let mut pad = screen();
+    let mut expected = pad.settings().clone();
+    let edit = |pad: &mut Overlay| {
+        tap(pad, 20., 328.);
+        tap(pad, 328., 307.);
+    };
+    let ctx = Context::default();
+    let grip = |pad: &Overlay, x: f32, y: f32| {
+        let mut frame = ctx.run_ui(egui::RawInput::default(), |ui| pad.paint(ui.ctx(), |_| Color32::WHITE));
+        frame.textures_delta.clear();
+        let dots = frame
+            .shapes
+            .iter()
+            .filter(|s| {
+                matches!(&s.shape, Shape::Circle(c)
+            if (c.center.x - x).abs() <= 6. && (c.center.y - y).abs() <= 6.)
+            })
+            .count();
+        assert_eq!(dots, 6, "the Mini Map header needs the same six-dot grip as Gamepad");
+    };
+    edit(&mut pad);
+    grip(&pad, 39., 40.);
+    tap(&mut pad, 290., 87.); // Square, still a draft.
+    assert!(pad.touch(1, Down, [39., 40.]));
+    pad.touch(1, Move, [219., 50.]);
+    grip(&pad, 219., 50.);
+    pad.touch(1, Up, [219., 50.]);
+    assert_eq!(pad.settings(), &expected);
+    assert!(!pad.take_changed());
+    // The panel's empty margin now covers part of the map. Don't drag the map through it.
+    assert!(pad.touch(2, Down, [552., 85.]));
+    pad.touch(2, Move, [656., 185.]);
+    pad.touch(2, Up, [656., 185.]);
+    tap(&mut pad, 290., 174.); // Left end of the relocated opacity slider.
+    tap(&mut pad, 461., 361.); // Save.
+    expected.mini_map.round = false;
+    expected.mini_map.opacity = 20;
+    assert!(pad.take_changed());
+    assert_eq!(pad.settings(), &expected);
+
+    edit(&mut pad);
+    grip(&pad, 39., 40.);
+    tap(&mut pad, 150., 87.); // Round.
+    pad.touch(1, Down, [90., 40.]);
+    pad.touch(1, Move, [796., 396.]);
+    pad.touch(1, Up, [796., 396.]);
+    grip(&pad, 461., 54.); // Clamped to the bottom right.
+    tap(&mut pad, 533., 365.); // Cancel.
+    assert!(!pad.wants_mini_map() && !pad.take_changed());
+    assert_eq!(pad.settings(), &expected);
+}
+
+#[test]
 fn mini_map_edits_survive_reload_and_do_not_toggle_other_tools() {
     let mut pad = screen();
     pad.navigator(Some(false), false);

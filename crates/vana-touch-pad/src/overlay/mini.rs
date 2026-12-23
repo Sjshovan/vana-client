@@ -102,16 +102,13 @@ impl Overlay {
     pub fn set_mini_frame(&mut self, frame: Option<MiniFrame>) {
         self.mini_frame = frame;
     }
-    pub(super) fn mini_panel(&self) -> Rect {
-        let x = if self.mini_draft.is_some_and(|d| d.x < 0.5) { self.screen.x - 196. } else { 196. };
-        Rect::from_center_size(pos2(x, self.screen.y / 2.), vec2(364., 372.))
-    }
     pub(super) fn mini_bars(&self, bars: &mut Vec<Bar>, d: MiniSettings) {
         use MiniAction::*;
-        let origin = self.mini_panel().center();
+        let origin = self.panel().center();
         let mut add = |x, y: f32, w, action, label| {
             bars.push(Bar { area: Rect::from_center_size(origin + vec2(x, y - 200.), vec2(w, 34.)), action, label })
         };
+        add(-54., 40., 226., Action::MovePanel, "Mini Map");
         add(117., 40., 98., Action::Mini(Power), if d.enabled { "Disable" } else { "Enable" });
         add(-44., 87., 119., Action::Mini(Shape(true)), "Round");
         add(96., 87., 138., Action::Mini(Shape(false)), "Square");
@@ -137,6 +134,7 @@ impl Overlay {
     pub(super) fn mini_action(&mut self, action: MiniAction) {
         use MiniAction::*;
         if action == Edit {
+            self.panel_at = None;
             self.mini_draft = Some(self.settings.mini_map);
         } else if let Some(d) = &mut self.mini_draft {
             match action {

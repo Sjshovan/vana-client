@@ -474,8 +474,14 @@ impl Overlay {
     }
 
     fn panel(&self) -> Rect {
-        let size = vec2(364., 264.);
-        let at = self.panel_at.unwrap_or_else(|| pos2(self.screen.x * 0.5, 140.));
+        let (size, home) = if let Some(d) = self.mini_draft {
+            // Keep the editor opposite the map until the player positions it by hand.
+            let x = if d.x < 0.5 { self.screen.x - 196. } else { 196. };
+            (vec2(364., 372.), pos2(x, self.screen.y * 0.5))
+        } else {
+            (vec2(364., 264.), pos2(self.screen.x * 0.5, 140.))
+        };
+        let at = self.panel_at.unwrap_or(home);
         let half = size * 0.5;
         Rect::from_center_size(at.clamp(half.to_pos2(), (self.screen - half).to_pos2()), size)
     }
@@ -563,13 +569,7 @@ impl Overlay {
     fn slide(&mut self, kind: Slider, x: f32) {
         let mini = self.mini_draft.is_some();
         let (min, max) = kind.range(mini);
-        let panel = if self.tools_draft.is_some() {
-            self.tools_panel()
-        } else if mini {
-            self.mini_panel()
-        } else {
-            self.panel()
-        };
+        let panel = if self.tools_draft.is_some() { self.tools_panel() } else { self.panel() };
         let f = ((x - panel.center().x + 86.) / 190.).clamp(0., 1.);
         let value = (min + f * (max - min)).round() as u8;
         if let Some(d) = &mut self.tools_draft {
@@ -790,7 +790,11 @@ impl Overlay {
                     }
                 } else if let Some(d) = self.mini_draft {
                     let area = d.bounds(self.screen);
-                    if area.contains(point) { Touch::MoveMap(point - area.center()) } else { Touch::Blocked }
+                    if area.contains(point) && !self.panel().contains(point) {
+                        Touch::MoveMap(point - area.center())
+                    } else {
+                        Touch::Blocked
+                    }
                 } else if self.about
                     || self.tools_draft.is_some()
                     || (self.draft.is_some() && (self.panel().contains(point) || self.page == Page::Reset))
