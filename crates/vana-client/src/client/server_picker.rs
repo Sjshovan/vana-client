@@ -43,9 +43,10 @@ fn guide(host: &str) -> Option<(&'static str, &'static str)> {
             "Prepare the Eden files on PC, then copy the game folder. Eden uses its own loader. Login is untested.",
             "https://edenxi.com/install",
         )),
-        HORIZON => {
-            Some(("Download a complete copy or update the installed version.", "https://horizonxi.com/play-now"))
-        }
+        HORIZON => Some((
+            "Includes the full game and server updates. No separate base installation required.",
+            "https://horizonxi.com/play-now",
+        )),
         _ => None,
     }
 }
@@ -58,6 +59,7 @@ pub enum Action {
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 enum Page {
+    Storage,
     Home,
     Details,
     Custom,
@@ -124,6 +126,7 @@ enum Finished {
 
 pub struct Picker {
     page: Page,
+    setup: bool,
     nav: Nav,
     home_row: usize,
     opening: bool,
@@ -322,6 +325,7 @@ impl Picker {
             home_row,
             opening: true,
             page: Page::Home,
+            setup: false,
             form: Form {
                 name: String::new(),
                 host: String::new(),
@@ -340,8 +344,21 @@ impl Picker {
             theme: modern::Theme::named("Neon"),
         }
     }
+    pub fn setup(cfg: &Config) -> Self {
+        let mut picker = Self::new(cfg);
+        picker.setup = true;
+        picker.go(Page::Storage);
+        picker
+    }
+    fn storage_access(&mut self, granted: bool) {
+        if self.page == Page::Storage && granted {
+            self.go(Page::Home);
+        }
+    }
     fn title(&self) -> &str {
         match self.page {
+            Page::Storage => "Set up Vana",
+            Page::Home if self.setup => "Choose a server",
             Page::Home => "Servers",
             Page::Custom => "Custom server",
             Page::Details => &self.chosen.name,
@@ -360,7 +377,7 @@ impl Picker {
     }
     fn back(&mut self) -> Action {
         match self.page {
-            Page::Home => return Action::Close,
+            Page::Storage | Page::Home => return Action::Close,
             Page::Busy => return Action::Stay,
             Page::Custom | Page::Details => self.go(Page::Home),
             Page::Inspect => self.go(self.inspect_from),
@@ -440,6 +457,11 @@ impl Picker {
     }
 
     pub fn show(&mut self, ctx: &egui::Context, cfg: &Config) -> Action {
+        #[cfg(target_os = "android")]
+        if self.page == Page::Storage {
+            self.storage_access(crate::android_fs::poll_all_files_access() == Some(true));
+            ctx.request_repaint_after(std::time::Duration::from_millis(200));
+        }
         let back = self.nav.input(ctx);
         if back {
             return self.back();
@@ -491,12 +513,18 @@ impl Picker {
                     painter.text(
                         close.center(),
                         Align2::CENTER_CENTER,
-                        if page == Page::Home { "Close" } else { "Back" },
+                        match page {
+                            Page::Storage | Page::Home if self.setup => "More",
+                            Page::Home => "Close",
+                            _ => "Back",
+                        },
                         FontId::proportional(14.5 * u),
                         colour("text"),
                     );
                 }
-                let footer = if self.note.is_empty() {
+                let footer = if self.note.is_empty() && self.setup && matches!(page, Page::Storage | Page::Home) {
+                    "More opens manual setup and recovery options."
+                } else if self.note.is_empty() {
                     "D-pad   Move       Cross   Select       Circle   Back"
                 } else {
                     &self.note
@@ -526,12 +554,14 @@ impl Picker {
                 body.style_mut().override_text_style = Some(egui::TextStyle::Body);
                 body.style_mut().text_styles.insert(egui::TextStyle::Body, FontId::proportional(14. * u));
                 body.visuals_mut().override_text_color = Some(C::from_rgb(210, 226, 246));
-                egui::ScrollArea::vertical().id_salt(("servers", page as u8, &self.cwd)).auto_shrink([false; 2]).show(
-                    &mut body,
-                    |ui| {
+                // Android forwards touches as left-button pointer events, so egui cannot infer a touchscreen.
+                egui::ScrollArea::vertical()
+                    .scroll_source(egui::scroll_area::ScrollSource::ALL)
+                    .id_salt(("servers", page as u8, &self.cwd))
+                    .auto_shrink([false; 2])
+                    .show(&mut body, |ui| {
                         result = self.content(ui, u, cfg);
-                    },
-                );
+                    });
             });
         if page == self.page {
             self.nav.count = self.nav.next;
@@ -543,17 +573,32 @@ impl Picker {
     }
     fn content(&mut self, ui: &mut Ui, u: f32, cfg: &Config) -> Action {
         match self.page {
+            Page::Storage => {
+                ui.label(
+                    RichText::new("Install and play on this device").size(18. * u).color(self.theme.color("text")),
+                );
+                ui.label("Vana uses All files access to save and read game files in shared storage. Grant access in Android settings, then come back here.");
+                ui.add_space(6. * u);
+                if self.nav.button(ui, u, "Open Android settings", "Allow All files access for Vana") {
+                    #[cfg(target_os = "android")]
+                    crate::android_fs::request_all_files_access();
+                }
+                ui.add_space(6. * u);
+                ui.label(
+                    "Next, choose your server and download its game files. You can sign in when installation finishes.",
+                );
+            }
             Page::Home => {
                 for (i, p) in self.entries.iter().enumerate() {
                     let bound = cfg.server_game_dirs.contains_key(&p.key());
                     let detail = if p.host == RETAIL {
-                        "PlayOnline  /  Square Enix files".to_owned()
+                        "Download on phone  /  Square Enix files".to_owned()
                     } else if bound {
                         format!("{}   /   Saved", p.host)
                     } else if p.host == HORIZON {
-                        "Install, update or choose existing files".into()
+                        "Download on phone  /  Complete game and updates".into()
                     } else if guide(&p.host).is_some() {
-                        "Setup guide  /  Import files  /  Untested".into()
+                        "Import only  /  Login untested".into()
                     } else {
                         p.host.clone()
                     };
@@ -565,7 +610,7 @@ impl Picker {
                         return Action::Stay;
                     }
                 }
-                if self.nav.button(ui, u, "+  Custom server", "Hostname, LAN address or server profile") {
+                if self.nav.button(ui, u, "+  Custom server", "Base game or server download  /  Custom host") {
                     self.home_row = self.entries.len();
                     self.go(Page::Custom);
                 }
@@ -656,8 +701,12 @@ impl Picker {
                         crate::android_fs::open_url(url);
                     }
                 } else {
-                    if self.nav.button(ui, u, "Download Square Enix files", "Install a separate copy of the base game")
-                    {
+                    if self.nav.button(
+                        ui,
+                        u,
+                        "Download Square Enix files",
+                        "Install and patch the base game on this phone",
+                    ) {
                         self.go(Page::ConfirmBase);
                         return Action::Stay;
                     }
@@ -919,6 +968,97 @@ mod tests {
             result.mapped, result.present, result.total, result.commands, result.emotes
         );
         assert_eq!(result.present, result.total);
+    }
+
+    #[test]
+    fn server_profiles_first_install_reaches_download_before_login() {
+        let cfg = Config { game_dir: PathBuf::new(), first_start: true, ..Default::default() };
+        let mut picker = Picker::setup(&cfg);
+        let ctx = egui::Context::default();
+        let mut frame = |access, key: Option<Key>| {
+            let events = key
+                .into_iter()
+                .flat_map(|key| {
+                    [true, false].map(|pressed| Event::Key {
+                        key,
+                        pressed,
+                        repeat: false,
+                        physical_key: None,
+                        modifiers: Default::default(),
+                    })
+                })
+                .collect();
+            let mut out = ctx.run_ui(
+                RawInput {
+                    screen_rect: Some(Rect::from_min_size(egui::Pos2::ZERO, vec2(800., 400.))),
+                    events,
+                    ..Default::default()
+                },
+                |ui| {
+                    picker.storage_access(access);
+                    assert!(matches!(picker.show(ui.ctx(), &cfg), Action::Stay));
+                },
+            );
+            out.textures_delta.clear();
+            picker.title().to_string()
+        };
+        assert_eq!(frame(false, None), "Set up Vana");
+        assert_eq!(frame(true, None), "Choose a server");
+        assert_eq!(frame(true, Some(Key::Enter)), "HorizonXI");
+        assert_eq!(frame(true, Some(Key::Escape)), "Choose a server");
+        frame(true, None);
+        assert_eq!(frame(true, Some(Key::ArrowUp)), "Choose a server");
+        assert_eq!(frame(true, Some(Key::Enter)), "Custom server");
+        assert!(cfg.username.is_empty() && cfg.game_dir.as_os_str().is_empty());
+    }
+
+    #[test]
+    fn server_profiles_swipe_to_custom_without_opening_a_row() {
+        let mut cfg = Config::default();
+        for i in 1..=3 {
+            let p = preset(&format!("Local {i}"), &format!("host{i}.example"));
+            cfg.server_profiles.insert(p.key(), p);
+        }
+        let mut picker = Picker::new(&cfg);
+        let ctx = egui::Context::default();
+        // Android supplies pointer movement and left-button events for a finger.
+        let mut frame = |y, button: Option<bool>| {
+            let pos = egui::pos2(370., y);
+            let mut events = vec![Event::PointerMoved(pos)];
+            if let Some(pressed) = button {
+                events.push(Event::PointerButton {
+                    pos,
+                    pressed,
+                    button: egui::PointerButton::Primary,
+                    modifiers: Default::default(),
+                });
+            }
+            let mut out = ctx.run_ui(
+                RawInput {
+                    screen_rect: Some(Rect::from_min_size(egui::Pos2::ZERO, vec2(800., 400.))),
+                    events,
+                    ..Default::default()
+                },
+                |ui| {
+                    assert!(matches!(picker.show(ui.ctx(), &cfg), Action::Stay));
+                },
+            );
+            out.textures_delta.clear();
+            picker.title().to_string()
+        };
+        for _ in 0..4 {
+            frame(325., None);
+        }
+        frame(325., Some(true));
+        for y in (88..325).rev().step_by(9) {
+            frame(y as f32, None);
+        }
+        assert_eq!(frame(88., Some(false)), "Servers");
+        for _ in 0..90 {
+            frame(320., None);
+        }
+        frame(320., Some(true));
+        assert_eq!(frame(320., Some(false)), "Custom server");
     }
 
     #[test]

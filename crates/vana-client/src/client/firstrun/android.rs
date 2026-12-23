@@ -76,6 +76,7 @@ enum WipeStatus {
 pub struct FirstRun {
     game_dir: PathBuf,
     stage: Arc<Mutex<Stage>>,
+    open_servers: bool,
     progress: Arc<Progress>,
     /// The folder that will hold `FINAL FANTASY XI`, as typed.
     path_input: String,
@@ -132,6 +133,7 @@ impl FirstRun {
         Self {
             path_input: game_dir.display().to_string(),
             game_dir,
+            open_servers: matches!(stage, Stage::Ask),
             stage: Arc::new(Mutex::new(stage)),
             progress: Arc::new(Progress::default()),
             browse: None,
@@ -339,6 +341,10 @@ impl FirstRun {
 
     /// The window (egui: no game art exists yet).
     pub fn ui(&mut self, ctx: &egui::Context, _modern: Option<&super::super::modern::Modern>) -> Action {
+        // A clean start enters the server picker once. Back still reaches the manual and recovery tools.
+        if std::mem::take(&mut self.open_servers) {
+            return Action::Servers;
+        }
         self.poll_wipe_job();
         let failed = match &*self.stage.lock().unwrap() {
             Stage::Done => return Action::Ready,
@@ -379,6 +385,7 @@ impl FirstRun {
                         );
                         ui.add_space(4.0);
                         egui::ScrollArea::vertical()
+                            .scroll_source(egui::scroll_area::ScrollSource::ALL)
                             .id_salt("firstrun body")
                             .auto_shrink([false, false])
                             .max_height(body_scroll)
@@ -568,10 +575,7 @@ impl FirstRun {
         });
         ui.add_space(10.0);
         ui.label(step("Step 2"));
-        if ui
-            .add_enabled(all_files && !self.wipe_running(), egui::Button::new("Choose server  /  Custom server"))
-            .clicked()
-        {
+        if ui.add_enabled(all_files && !self.wipe_running(), egui::Button::new("Choose a server")).clicked() {
             *action = Action::Servers;
             return;
         }

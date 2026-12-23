@@ -81,8 +81,12 @@ pub fn browser(ui: &mut egui::Ui, cwd: &Path, listing: DirListing) -> BrowserAct
         }
     });
     let list_h = (ui.ctx().content_rect().height() * 0.45).clamp(140.0, 420.0);
-    egui::ScrollArea::vertical().id_salt("folder list").max_height(list_h).auto_shrink([false; 2]).show(ui, |ui| {
-        match listing {
+    egui::ScrollArea::vertical()
+        .scroll_source(egui::scroll_area::ScrollSource::ALL)
+        .id_salt("folder list")
+        .max_height(list_h)
+        .auto_shrink([false; 2])
+        .show(ui, |ui| match listing {
             DirListing::Loading => {
                 ui.label(egui::RichText::new("Loading folders…").weak().size(12.0));
             }
@@ -97,8 +101,7 @@ pub fn browser(ui: &mut egui::Ui, cwd: &Path, listing: DirListing) -> BrowserAct
                     }
                 }
             }
-        }
-    });
+        });
     action
 }
 

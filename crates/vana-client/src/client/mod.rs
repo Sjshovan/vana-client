@@ -16601,7 +16601,7 @@ impl App {
         if let Some(fr) = self.first_run.as_mut() {
             match fr.ui(ctx, self.modern.as_ref().filter(|_| self.cfg.modern_ui)) {
                 #[cfg(target_os = "android")]
-                firstrun::Action::Servers => self.server_picker = Some(server_picker::Picker::new(&self.cfg)),
+                firstrun::Action::Servers => self.server_picker = Some(server_picker::Picker::setup(&self.cfg)),
                 firstrun::Action::Quit => self.exit_requested = true,
                 firstrun::Action::Ready => {
                     let dir = fr.game_dir().to_path_buf();

@@ -75,6 +75,7 @@ impl Editor {
                     ui.set_max_width((screen.width() - 28.0).max(320.0));
                     if let Some(installer) = &mut self.installer {
                         let response = egui::ScrollArea::vertical()
+                            .scroll_source(egui::scroll_area::ScrollSource::ALL)
                             .max_height(screen.height() - 48.)
                             .show(ui, |ui| installer.show(ui))
                             .inner;
