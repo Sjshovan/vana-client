@@ -293,6 +293,18 @@ pub(super) fn installed_source(game_dir: &Path) -> Option<String> {
     read_state(&root.join(OTHER)).map(|s| s.source)
 }
 
+/// Version recorded by the last completed download. Imported folders have no version marker.
+pub(super) fn installation_label(dir: &Path) -> String {
+    let state = dir.parent().and_then(|root| read_state(&root.join(MARK)).or_else(|| read_state(&root.join(OTHER))));
+    match state {
+        Some(s) if s.pending.is_some() => "Update incomplete".into(),
+        Some(s) if s.source == "catseye:main" => "CatsEyeXI main".into(),
+        Some(s) if !s.version.trim().is_empty() => format!("Version {}", s.version),
+        Some(s) => format!("Build {}", s.build),
+        None => "Local files".into(),
+    }
+}
+
 /// Older ZIP markers only identify the source. New installs also remember the declared login host.
 pub(crate) fn check_owner(dir: &Path, server: &str) -> Result<(), String> {
     let Some(root) = dir.parent() else { return Ok(()) };

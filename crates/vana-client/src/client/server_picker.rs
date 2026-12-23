@@ -1,5 +1,7 @@
 //! A shared touch and controller picker on the Android setup and sign-in screens.
 mod dashboard;
+mod pad;
+mod pages;
 use super::{distribution, firstrun, folder_pick, horizon, modern};
 use crate::config::{self, Config, ServerProfile};
 use egui::{Align2, Color32 as C, FontId, Key, Rect, RichText, Stroke, StrokeKind, Ui, vec2};
@@ -65,6 +67,9 @@ pub enum Action {
 enum Page {
     Dashboard,
     Preferences,
+    Library,
+    Verify,
+    Files,
     Install,
     Storage,
     Home,
@@ -134,7 +139,8 @@ enum Finished {
 
 pub struct Picker {
     launcher: bool,
-    show_pad: bool,
+    pad: Option<pad::MenuPad>,
+    inspecting: bool,
     ready_cache: Option<(std::time::Instant, bool)>,
     art: Option<egui::TextureHandle>,
     import_profile: bool,
@@ -149,7 +155,8 @@ pub struct Picker {
     cwd: PathBuf,
     source: String,
     pub(super) note: String,
-    inspect_from: Page,
+    history: Vec<(Page, usize)>,
+    after_storage: Page,
     inspection: Option<Inspection>,
     plan: Option<horizon::Plan>,
     worker: Option<JoinHandle<anyhow::Result<Finished>>>,
@@ -217,34 +224,33 @@ impl Nav {
     }
 
     fn button(&mut self, ui: &mut Ui, u: f32, label: &str, detail: &str) -> bool {
+        self.row_button(ui, u, label, detail, None)
+    }
+
+    fn row_button(&mut self, ui: &mut Ui, u: f32, label: &str, detail: &str, switch: Option<bool>) -> bool {
         let i = self.next;
         self.next += 1;
         let focused = i == self.row;
-        let height = if detail.is_empty() { 37. } else { 49. };
+        let height = if detail.is_empty() { 43. } else { 47. };
         let (rect, response) = ui.allocate_exact_size(vec2(ui.available_width(), height * u), egui::Sense::click());
         if focused && (self.moved || self.count == 0) {
             response.scroll_to_me(None)
         }
         let p = ui.painter().with_clip_rect(rect.intersect(ui.clip_rect()));
         let over = focused || response.is_pointer_button_down_on();
-        let edge = if over { C::from_rgb(88, 228, 255) } else { C::from_rgb(61, 85, 129) };
+        let edge = if over { dashboard::GOLD } else { C::from_rgb(46, 67, 91) };
         p.rect(
             rect,
             8. * u,
-            if over { C::from_rgb(23, 65, 98) } else { C::from_rgb(16, 32, 57) },
+            if over { C::from_rgb(26, 52, 78) } else { C::from_rgb(16, 32, 51) },
             Stroke::new(if over { 1.6 * u } else { u }, edge),
             StrokeKind::Inside,
         );
-        if over {
-            p.rect_filled(
-                Rect::from_center_size(rect.left_center() + vec2(4. * u, 0.), vec2(3. * u, 20. * u)),
-                u,
-                C::from_rgb(90, 231, 255),
-            );
-        }
-        let left = rect.left_center() + vec2(14. * u, 0.);
-        let text =
-            p.with_clip_rect(Rect::from_min_max(rect.min, rect.max - vec2(28. * u, 0.)).intersect(p.clip_rect()));
+        let left = rect.left_center() + vec2(15. * u, 0.);
+        let text = p.with_clip_rect(
+            Rect::from_min_max(rect.min, rect.max - vec2(if switch.is_some() { 62. * u } else { 28. * u }, 0.))
+                .intersect(p.clip_rect()),
+        );
         text.text(
             left - vec2(0., if detail.is_empty() { 0. } else { 9. * u }),
             Align2::LEFT_CENTER,
@@ -261,11 +267,22 @@ impl Nav {
                 C::from_rgb(169, 212, 237),
             );
         }
-        let at = rect.right_center() - vec2(16. * u, 0.);
-        p.line(
-            vec![at + vec2(-3., -5.) * u, at + vec2(2., 0.) * u, at + vec2(-3., 5.) * u],
-            Stroke::new(1.7 * u, edge),
-        );
+        if let Some(on) = switch {
+            let at = rect.right_center() - vec2(34. * u, 0.);
+            let track = if on { dashboard::SKY } else { C::from_rgb(72, 91, 113) };
+            p.rect_filled(Rect::from_center_size(at, vec2(37., 21.) * u), 11. * u, track);
+            p.circle_filled(
+                at + vec2(if on { 8. * u } else { -8. * u }, 0.),
+                7.5 * u,
+                if on { C::from_rgb(7, 28, 40) } else { C::WHITE },
+            );
+        } else {
+            let at = rect.right_center() - vec2(17. * u, 0.);
+            p.line(
+                vec![at + vec2(-3., -5.) * u, at + vec2(2., 0.) * u, at + vec2(-3., 5.) * u],
+                Stroke::new(1.7 * u, if over { edge } else { dashboard::SKY }),
+            );
+        }
         if response.clicked_by(egui::PointerButton::Primary) {
             self.row = i;
             return true;
@@ -334,7 +351,8 @@ impl Picker {
         Self {
             chosen: entries[home_row].clone(),
             launcher: false,
-            show_pad: false,
+            pad: None,
+            inspecting: false,
             ready_cache: None,
             art: None,
             import_profile: false,
@@ -351,7 +369,8 @@ impl Picker {
                 advanced: false,
             },
             cwd: folder_pick::storage_root(),
-            inspect_from: Page::Details,
+            history: Vec::new(),
+            after_storage: Page::Home,
             source: String::new(),
             note: String::new(),
             plan: None,
@@ -365,19 +384,22 @@ impl Picker {
     pub fn setup(cfg: &Config) -> Self {
         let mut picker = Self::new(cfg);
         picker.setup = true;
-        picker.go(Page::Storage);
+        picker.enter(Page::Storage);
         picker
     }
     fn storage_access(&mut self, granted: bool) {
         if self.page == Page::Storage && granted {
-            self.go(Page::Home);
+            self.enter(self.after_storage);
         }
     }
     fn title(&self) -> &str {
         match self.page {
             Page::Dashboard => "Vana Client",
             Page::Preferences => "Settings",
-            Page::Install => "Game files",
+            Page::Library => "Game files",
+            Page::Verify => "Verify",
+            Page::Files => "Installation",
+            Page::Install => "Install CatsEyeXI",
             Page::Storage => "Set up Vana",
             Page::Home if self.setup => "Choose a server",
             Page::Home => "Servers",
@@ -387,44 +409,79 @@ impl Picker {
             Page::Manifest => "Server download",
             Page::ConfirmBase => "Square Enix files",
             Page::Review => "Review download",
-            Page::Inspect => "Check game files",
+            Page::Inspect => "File check",
+            Page::Busy if self.inspecting => "Verify",
             Page::Busy => "Game files",
         }
     }
-    fn go(&mut self, page: Page) {
+    fn enter(&mut self, page: Page) {
         self.page = page;
+        if page != Page::Busy {
+            self.inspecting = false;
+        }
         self.ready_cache = None;
         self.note.clear();
         self.nav = Nav { row: if page == Page::Home { self.home_row } else { 0 }, ..Default::default() };
     }
+
+    // The permission screen and running jobs are transient. Back skips them, even on a retry.
+    fn go(&mut self, page: Page) {
+        if self.page != page && !matches!(self.page, Page::Storage | Page::Busy) {
+            self.history.push((self.page, self.nav.row));
+        }
+        self.enter(page);
+    }
+
+    fn open_storage(&mut self, destination: Page) {
+        self.after_storage = destination;
+        self.go(Page::Storage);
+    }
+
+    fn previous(&mut self) -> Action {
+        if let Some((page, row)) = self.history.pop() {
+            self.enter(page);
+            self.nav.row = row;
+            self.nav.moved = true;
+            self.opening = true;
+            Action::Stay
+        } else {
+            Action::Close
+        }
+    }
+
     fn back(&mut self) -> Action {
         match self.page {
-            Page::Dashboard => return Action::Close,
-            Page::Storage | Page::Home | Page::Preferences if self.launcher => self.go(Page::Dashboard),
-            Page::Manifest if self.import_profile => self.go(Page::Home),
-            Page::Review if self.import_profile => self.go(Page::Manifest),
-            Page::Storage | Page::Home => return Action::Close,
             Page::Busy => return Action::Stay,
-            Page::Custom | Page::Details => self.go(Page::Home),
-            Page::Inspect => self.go(self.inspect_from),
             Page::Folders
                 if self.cwd != folder_pick::storage_root() && self.cwd.starts_with(folder_pick::storage_root()) =>
             {
                 self.cwd = folder_pick::go_up(&self.cwd);
-                self.go(Page::Folders)
+                self.enter(Page::Folders);
             }
-            _ => self.go(Page::Details),
+            _ => return self.previous(),
         }
         Action::Stay
     }
-    fn dir(&self, cfg: &Config) -> Option<PathBuf> {
-        if self.chosen.host == RETAIL {
+
+    fn folder_for(cfg: &Config, p: &ServerProfile) -> Option<PathBuf> {
+        if p.host == RETAIL {
+            return horizon::check_owner(&cfg.game_dir, RETAIL).ok().map(|_| cfg.game_dir.clone());
+        }
+        if let Some(dir) = cfg.server_game_dirs.get(&p.key()) {
+            return Some(dir.clone());
+        }
+        if p.host == HORIZON && horizon::installed_source(&cfg.game_dir).as_deref() == Some("") {
             return Some(cfg.game_dir.clone());
         }
-        cfg.server_game_dirs.get(&self.chosen.key()).cloned().or_else(|| {
-            (self.chosen.host == HORIZON && horizon::installed_source(&cfg.game_dir).as_deref() == Some(""))
-                .then(|| cfg.game_dir.clone())
-        })
+        if cfg.installed && ServerProfile::from_config(cfg).key() == p.key() {
+            let dir = cfg.ffxi_dir().parent()?.to_owned();
+            horizon::check_owner(&dir, &p.host).ok()?;
+            return Some(dir);
+        }
+        None
+    }
+    fn dir(&self, cfg: &Config) -> Option<PathBuf> {
+        Self::folder_for(cfg, &self.chosen)
     }
     fn base_dir(&self) -> PathBuf {
         let key = self.chosen.key().replace(':', "_");
@@ -440,7 +497,7 @@ impl Picker {
         }
     }
     fn inspect_folder(&mut self, folder: &Path) {
-        self.inspect_from = self.page;
+        self.inspecting = true;
         let p = self.chosen.clone();
         let folder = folder.to_owned();
         self.progress = Default::default();
@@ -527,9 +584,22 @@ impl Picker {
         }));
     }
     pub fn show(&mut self, ctx: &egui::Context, cfg: &Config) -> Action {
-        if self.page == Page::Dashboard {
-            return self.home(ctx, cfg);
+        self.read_pad(ctx);
+        if self.art.is_none() {
+            self.art = dashboard::art(ctx)
         }
+        let had_pad = self.pad_visible();
+        let before = self.page;
+        let result = if self.page == Page::Dashboard { self.home(ctx, cfg) } else { self.subpage(ctx, cfg) };
+        if had_pad && self.pad_visible() {
+            self.draw_pad(ctx)
+        }
+        if before != self.page || had_pad != self.pad_visible() {
+            ctx.request_repaint()
+        }
+        result
+    }
+    fn subpage(&mut self, ctx: &egui::Context, cfg: &Config) -> Action {
         #[cfg(target_os = "android")]
         if self.page == Page::Storage {
             self.storage_access(crate::android_fs::poll_all_files_access() == Some(true));
@@ -544,98 +614,7 @@ impl Picker {
             self.opening = false;
         }
         let page = self.page;
-        let screen = ctx.content_rect();
-        let u = (screen.width() / 800.).min(screen.height() / 400.).max(0.1);
-        let bounds = Rect::from_center_size(screen.center(), vec2(454., 378.) * u);
-        let mut result = Action::Stay;
-        egui::Area::new(egui::Id::unique("server picker"))
-            .order(egui::Order::Foreground)
-            .fixed_pos(bounds.min)
-            .movable(false)
-            .show(ctx, |ui| {
-                ui.set_width(bounds.width());
-                ui.set_min_height(bounds.height());
-                let painter = ui.painter();
-                painter.rect_filled(screen, 0., C::from_black_alpha(156));
-                let colour = |key: &str| self.theme.color(key);
-                vana_touch_pad::tools_panel(painter, bounds, u, colour);
-                let point = |x: f32, y: f32| bounds.min + vec2(x, y) * u;
-                painter.text(
-                    point(18., 17.),
-                    Align2::LEFT_CENTER,
-                    "LoTekkie’s Tools",
-                    FontId::proportional(12.5 * u),
-                    colour("gold"),
-                );
-                painter.text(
-                    point(18., 40.),
-                    Align2::LEFT_CENTER,
-                    self.title(),
-                    FontId::proportional(21. * u),
-                    colour("text"),
-                );
-                let close = Rect::from_center_size(point(408., 30.), vec2(66., 38.) * u);
-                if page != Page::Busy {
-                    painter.rect(
-                        close,
-                        8. * u,
-                        C::from_rgb(25, 42, 72),
-                        Stroke::new(u, colour("accent2")),
-                        StrokeKind::Inside,
-                    );
-                    painter.text(
-                        close.center(),
-                        Align2::CENTER_CENTER,
-                        match page {
-                            Page::Storage | Page::Home if self.setup => "More",
-                            Page::Home => "Close",
-                            _ => "Back",
-                        },
-                        FontId::proportional(14.5 * u),
-                        colour("text"),
-                    );
-                }
-                let footer = if self.note.is_empty() && self.setup && matches!(page, Page::Storage | Page::Home) {
-                    "More opens manual setup and recovery options."
-                } else if self.note.is_empty() {
-                    "D-pad   Move       Cross   Select       Circle   Back"
-                } else {
-                    &self.note
-                };
-                let bottom = if self.note.is_empty() { 342. } else { 311. };
-                let mut footer_ui = ui.new_child(
-                    egui::UiBuilder::new().max_rect(Rect::from_min_max(point(18., bottom + 6.), point(435., 375.))),
-                );
-                footer_ui.set_clip_rect(footer_ui.max_rect());
-                footer_ui.label(RichText::new(footer).size(13. * u).color(if self.note.is_empty() {
-                    colour("muted").lerp_to_gamma(colour("text"), 0.48)
-                } else {
-                    C::LIGHT_RED
-                }));
-                if page != Page::Busy && ui.interact(close, ui.scope_id().with("close"), egui::Sense::click()).clicked()
-                {
-                    result = self.back();
-                    return;
-                }
-                let mut body = ui.new_child(
-                    egui::UiBuilder::new()
-                        .id_salt(("server content", page as u8))
-                        .max_rect(Rect::from_min_max(point(15., 61.), point(439., bottom))),
-                );
-                body.set_clip_rect(body.max_rect());
-                body.spacing_mut().item_spacing = vec2(6., 6.) * u;
-                body.style_mut().override_text_style = Some(egui::TextStyle::Body);
-                body.style_mut().text_styles.insert(egui::TextStyle::Body, FontId::proportional(14. * u));
-                body.visuals_mut().override_text_color = Some(C::from_rgb(210, 226, 246));
-                // Android forwards touches as left-button pointer events, so egui cannot infer a touchscreen.
-                egui::ScrollArea::vertical()
-                    .scroll_source(egui::scroll_area::ScrollSource::ALL)
-                    .id_salt(("servers", page as u8, &self.cwd))
-                    .auto_shrink([false; 2])
-                    .show(&mut body, |ui| {
-                        result = self.content(ui, u, cfg);
-                    });
-            });
+        let result = self.page_ui(ctx, cfg);
         if page == self.page {
             self.nav.count = self.nav.next;
             self.nav.row = self.nav.row.min(self.nav.count.saturating_sub(1));
@@ -647,6 +626,54 @@ impl Picker {
     fn content(&mut self, ui: &mut Ui, u: f32, cfg: &Config) -> Action {
         match self.page {
             Page::Dashboard => unreachable!(),
+            Page::Library | Page::Verify => {
+                let verify = self.page == Page::Verify;
+                let active = ServerProfile::from_config(cfg).key();
+                let mut found = false;
+                for p in &self.entries {
+                    let Some(dir) = Self::folder_for(cfg, p) else { continue };
+                    let game = dir.join("FINAL FANTASY XI");
+                    let complete = firstrun::install_complete(&game) && horizon::check_owner(&dir, &p.host).is_ok();
+                    if !complete && !cfg.server_game_dirs.contains_key(&p.key()) {
+                        continue;
+                    }
+                    found = true;
+                    let status = if !complete {
+                        "Needs attention"
+                    } else if p.key().eq_ignore_ascii_case(&active) {
+                        "Selected"
+                    } else {
+                        "Installed"
+                    };
+                    let subtitle = format!("{status}   /   {}", horizon::installation_label(&dir));
+                    if self.nav.button(ui, u, &p.name, &subtitle) {
+                        self.chosen = p.clone();
+                        self.source.clear();
+                        self.import_profile = false;
+                        if verify && complete {
+                            self.inspect_folder(&dir)
+                        } else {
+                            self.go(Page::Files)
+                        }
+                        return Action::Stay;
+                    }
+                }
+                if !found {
+                    ui.label(RichText::new("No game files set up yet").size(20. * u).color(C::WHITE));
+                    ui.label("Choose a server to install its files or link a folder already on this device.");
+                    ui.add_space(8. * u);
+                }
+                if !verify || !found {
+                    if self.nav.button(
+                        ui,
+                        u,
+                        if found { "Add installation" } else { "Set up game files" },
+                        "Choose a server, download or import",
+                    ) {
+                        self.go(Page::Home);
+                    }
+                }
+            }
             Page::Preferences => {
                 for (label, key, on) in [
                     ("Opening movie", "0022", cfg.tool("0022") != 0),
@@ -654,7 +681,7 @@ impl Picker {
                     ("Modern interface", "modern", cfg.modern_ui),
                     ("LoTekkie’s Tools", "tools", cfg.lotekkie_tools),
                 ] {
-                    if self.nav.button(ui, u, &format!("{label}     {}", if on { "On" } else { "Off" }), "") {
+                    if self.nav.row_button(ui, u, label, "", Some(on)) {
                         return Action::Toggle(key);
                     }
                 }
@@ -681,9 +708,7 @@ impl Picker {
                     crate::android_fs::request_all_files_access();
                 }
                 ui.add_space(6. * u);
-                ui.label(
-                    "Next, choose your server and download its game files. You can sign in when installation finishes.",
-                );
+                ui.label("Vana will return to the page you selected when access is granted.");
             }
             Page::Home => {
                 self.import_profile = false;
@@ -741,7 +766,7 @@ impl Picker {
                         Ok(p) => {
                             self.chosen = self.entries.iter().find(|e| e.key() == p.key()).cloned().unwrap_or(p);
                             self.source.clear();
-                            self.go(Page::Details);
+                            self.go(Page::Files);
                         }
                     }
                 }
@@ -749,19 +774,53 @@ impl Picker {
             Page::Details => {
                 let dir = self.dir(cfg);
                 let p = &self.chosen;
+                let retail = p.host == RETAIL;
+                ui.label(
+                    RichText::new(if retail { "PlayOnline".to_owned() } else { p.host.clone() })
+                        .size(18. * u)
+                        .color(dashboard::SKY),
+                );
+                if !retail {
+                    ui.label(format!("Login {}     Data {}     View {}", p.auth, p.data, p.view));
+                }
+                ui.add_space(5. * u);
+                let ready = dir.as_deref().is_some_and(|dir| {
+                    firstrun::install_complete(&dir.join("FINAL FANTASY XI"))
+                        && horizon::check_owner(dir, &p.host).is_ok()
+                });
+                if let Some(ref dir) = dir
+                    && ready
+                    && self.nav.button(ui, u, "Use this server", "Return with this profile selected")
+                {
+                    return self.select(dir);
+                }
+                if self.nav.button(
+                    ui,
+                    u,
+                    if ready { "Manage game files" } else { "Set up game files" },
+                    if ready { "Check or update this installation" } else { "Download or choose an existing folder" },
+                ) {
+                    self.go(Page::Files);
+                    return Action::Stay;
+                }
+                if let Some((msg, url)) = guide(&p.host) {
+                    ui.label(msg);
+                    if self.nav.button(ui, u, "Setup guide", url) {
+                        #[cfg(target_os = "android")]
+                        crate::android_fs::open_url(url);
+                    }
+                }
+            }
+            Page::Files => {
+                let dir = self.dir(cfg);
+                let p = &self.chosen;
                 let host = p.host.as_str();
                 let retail = host == RETAIL;
                 let info = (p.auth == 54231 && p.data == 54230 && p.view == 54001).then(|| guide(host)).flatten();
-                ui.label(
-                    RichText::new(if retail {
-                        "Square Enix  /  PlayOnline".into()
-                    } else {
-                        format!("{}  /  Login {}", host, p.auth)
-                    })
-                    .size(15. * u)
-                    .color(self.theme.color("accent")),
-                );
-                if let Some((msg, _)) = info {
+                if let Some(d) = dir.as_deref().filter(|d| d.join("FINAL FANTASY XI").is_dir()) {
+                    ui.label(RichText::new(horizon::installation_label(d)).size(17. * u).color(dashboard::SKY));
+                    ui.label(d.display().to_string());
+                } else if let Some((msg, _)) = info {
                     ui.label(msg);
                 }
                 let source = dir.as_deref().and_then(horizon::installed_source);
@@ -769,9 +828,6 @@ impl Picker {
                     && (!retail || source.is_none())
                     && firstrun::install_complete(&d.join("FINAL FANTASY XI"))
                 {
-                    if self.nav.button(ui, u, "Use this server", &d.display().to_string()) {
-                        return self.select(d);
-                    }
                     if self.nav.button(ui, u, "Check game files", "Check DAT tables, basic commands and emotes") {
                         self.inspect_folder(d);
                         return Action::Stay;
@@ -839,9 +895,6 @@ impl Picker {
                         self.go(Page::Manifest);
                         return Action::Stay;
                     }
-                }
-                if self.home_row == self.entries.len() + 1 && self.nav.button(ui, u, "Edit connection", "") {
-                    self.go(Page::Custom);
                 }
             }
             Page::Folders => {
@@ -927,7 +980,8 @@ impl Picker {
                                 let plan = horizon::install(plan, &progress)?;
                                 Ok(Finished::Ready(plan.folder()))
                             }));
-                            self.go(Page::Busy);
+                            // The worker owns this plan. Return to its source if installation fails.
+                            self.enter(Page::Busy);
                         }
                     }
                 } else if self.nav.button(ui, u, "Use these files", "Up to date") {
@@ -954,6 +1008,12 @@ impl Picker {
                 });
                 ui.label(if report.emotes { "English emote file found" } else { "English emote file not found" });
                 ui.label("These checks cover local files only. Login and server compatibility are untested.");
+                if !matches!(self.history.last(), Some((Page::Folders, _))) {
+                    if self.nav.button(ui, u, "Done", "Return without changing your server") {
+                        return self.back();
+                    }
+                    return Action::Stay;
+                }
                 if report.present > 0
                     && self.nav.button(
                         ui,
@@ -1006,15 +1066,11 @@ impl Picker {
                             self.go(Page::Inspect);
                         }
                         Ok(Finished::Ready(dir)) => {
-                            self.go(Page::Details);
+                            let _ = self.previous();
                             return self.select(&dir);
                         }
                         Err(e) => {
-                            self.go(if self.import_profile && self.source.starts_with("https://") {
-                                Page::Manifest
-                            } else {
-                                Page::Details
-                            });
+                            let _ = self.previous();
                             self.note = format!("{e:#}");
                         }
                     }
@@ -1042,6 +1098,45 @@ mod tests {
     use super::*;
     use egui::{Event, Key, RawInput};
 
+    fn launcher_key(picker: &mut Picker, cfg: &Config, ctx: &egui::Context, key: Option<Key>) {
+        let events = key
+            .into_iter()
+            .flat_map(|key| {
+                [true, false].map(|pressed| Event::Key {
+                    key,
+                    pressed,
+                    repeat: false,
+                    physical_key: None,
+                    modifiers: Default::default(),
+                })
+            })
+            .collect();
+        let raw = RawInput {
+            screen_rect: Some(Rect::from_min_size(egui::Pos2::ZERO, vec2(800., 400.))),
+            events,
+            ..Default::default()
+        };
+        let mut output = ctx.run_ui(raw, |ui| {
+            assert!(matches!(picker.show(ui.ctx(), cfg), Action::Stay));
+        });
+        output.textures_delta.clear();
+    }
+
+    #[test]
+    fn game_files_has_its_own_destination_before_install() {
+        let cfg = Config { installed: false, game_dir: PathBuf::new(), ..Default::default() };
+        let mut p = Picker::dashboard(&cfg);
+        let ctx = egui::Context::default();
+        for k in [Key::ArrowRight, Key::ArrowRight, Key::Enter] {
+            launcher_key(&mut p, &cfg, &ctx, Some(k));
+        }
+        p.storage_access(true);
+        assert_eq!(p.title(), "Game files");
+        launcher_key(&mut p, &cfg, &ctx, Some(Key::Escape));
+        assert_eq!(p.title(), "Vana Client");
+        assert!(cfg.server_game_dirs.is_empty());
+    }
+
     #[test]
     fn dashboard_keeps_play_separate_from_setup() {
         let cfg = Config { game_dir: PathBuf::new(), ..Default::default() };
@@ -1055,6 +1150,84 @@ mod tests {
         assert_eq!(p.page, Page::Dashboard);
         assert_eq!(dashboard::step(0, Key::ArrowRight), 1);
         assert_eq!(dashboard::step(1, Key::ArrowDown), 3);
+    }
+
+    #[test]
+    fn launcher_pad_is_optional_even_when_the_tools_are_disabled() {
+        let cfg = Config { lotekkie_tools: false, ..Default::default() };
+        let mut p = Picker::dashboard(&cfg);
+        let ctx = egui::Context::default();
+        assert!(!p.pad_visible());
+        for key in [Key::ArrowDown, Key::Enter] {
+            launcher_key(&mut p, &cfg, &ctx, Some(key));
+        }
+        assert_eq!(p.title(), "Vana Client");
+        assert!(p.pad_visible());
+        launcher_key(&mut p, &cfg, &ctx, Some(Key::Enter));
+        assert!(!p.pad_visible());
+        assert!(!cfg.lotekkie_tools);
+    }
+
+    #[test]
+    fn launcher_cross_and_circle_work_with_in_game_tools_off() {
+        use vana_touch_pad::Phase;
+        let cfg = Config { lotekkie_tools: false, installed: false, game_dir: PathBuf::new(), ..Default::default() };
+        let mut p = Picker::dashboard(&cfg);
+        let ctx = egui::Context::default();
+        p.toggle_pad();
+        launcher_key(&mut p, &cfg, &ctx, None);
+        for (at, page) in [([720., 254.], Page::Storage), ([762., 212.], Page::Dashboard)] {
+            assert!(p.pad_touch(1, Phase::Down, at));
+            launcher_key(&mut p, &cfg, &ctx, None);
+            assert!(p.pad_touch(1, Phase::Up, at));
+            launcher_key(&mut p, &cfg, &ctx, None);
+            assert_eq!(p.page, page);
+        }
+        assert!(!cfg.lotekkie_tools);
+    }
+
+    #[test]
+    fn checking_an_installation_returns_to_its_page_and_keeps_the_active_profile() {
+        let scratch = std::env::temp_dir().join(format!("vana-library-{}", std::process::id()));
+        std::fs::create_dir(&scratch).unwrap();
+        let root = scratch.join("SquareEnix");
+        let game = root.join("FINAL FANTASY XI");
+        std::fs::create_dir_all(&game).unwrap();
+        std::fs::write(game.join("VTABLE.DAT"), [1; 4]).unwrap();
+        std::fs::write(game.join("FTABLE.DAT"), [0; 8]).unwrap();
+        std::fs::write(game.join("FFXiMain.dll"), [0; 4]).unwrap();
+        let mut cfg = Config { installed: false, game_dir: PathBuf::new(), ..Default::default() };
+        cfg.server_game_dirs.insert(horizon_profile().key(), root.clone());
+        let active = cfg.server.clone();
+        let ctx = egui::Context::default();
+        for page in [Page::Library, Page::Verify] {
+            let mut picker = Picker::dashboard(&cfg);
+            picker.open_storage(page);
+            picker.storage_access(true);
+            launcher_key(&mut picker, &cfg, &ctx, None);
+            launcher_key(&mut picker, &cfg, &ctx, Some(Key::Enter));
+            if page == Page::Library {
+                assert_eq!(picker.page, Page::Files);
+                launcher_key(&mut picker, &cfg, &ctx, Some(Key::Enter));
+            }
+            assert_eq!(picker.page, Page::Busy);
+            let start = std::time::Instant::now();
+            while picker.page == Page::Busy && start.elapsed().as_secs() < 5 {
+                launcher_key(&mut picker, &cfg, &ctx, None);
+                std::thread::yield_now();
+            }
+            assert_eq!(picker.page, Page::Inspect, "{}", picker.note);
+            launcher_key(&mut picker, &cfg, &ctx, Some(Key::Enter));
+            if page == Page::Library {
+                assert_eq!(picker.page, Page::Files);
+                launcher_key(&mut picker, &cfg, &ctx, Some(Key::Escape));
+            }
+            assert_eq!(picker.page, page);
+            launcher_key(&mut picker, &cfg, &ctx, Some(Key::Escape));
+            assert_eq!(picker.page, Page::Dashboard);
+            assert_eq!(cfg.server, active);
+        }
+        std::fs::remove_dir_all(scratch).unwrap();
     }
 
     #[test]
@@ -1215,8 +1388,8 @@ mod tests {
         for _ in 0..90 {
             frame(320., None);
         }
-        frame(320., Some(true));
-        assert_eq!(frame(320., Some(false)), "Custom server");
+        frame(360., Some(true));
+        assert_eq!(frame(360., Some(false)), "Custom server");
     }
 
     #[test]
@@ -1249,7 +1422,8 @@ mod tests {
             picker.title().to_string()
         };
         assert_eq!(tap(370., 95.), "HorizonXI");
-        assert_eq!(tap(580., 40.), "Servers");
+        // Back stays at the upper left of the full page at every depth.
+        assert_eq!(tap(60., 32.), "Servers");
     }
 
     #[test]

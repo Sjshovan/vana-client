@@ -12,7 +12,7 @@ pub(super) fn step(i: usize, key: Key) -> usize {
         _ => i,
     }
 }
-fn art(ctx: &egui::Context) -> Option<TextureHandle> {
+pub(super) fn art(ctx: &egui::Context) -> Option<TextureHandle> {
     let mut dec = png::Decoder::new(std::io::Cursor::new(&include_bytes!("../../../assets/dashboard.png")[..]));
     dec.set_transformations(png::Transformations::normalize_to_color8() | png::Transformations::ALPHA);
     let mut reader = dec.read_info().ok()?;
@@ -22,18 +22,21 @@ fn art(ctx: &egui::Context) -> Option<TextureHandle> {
         ColorImage::from_rgba_unmultiplied([info.width as usize, info.height as usize], &buf[..info.buffer_size()]);
     Some(ctx.load_texture("Vana landscapes", image, egui::TextureOptions::LINEAR))
 }
-const GOLD: C = C::from_rgb(255, 206, 135);
-const MUTE: C = C::from_rgb(190, 211, 227);
-const SKY: C = C::from_rgb(112, 231, 246);
+pub(super) const GOLD: C = C::from_rgb(255, 206, 135);
+pub(super) const MUTE: C = C::from_rgb(190, 211, 227);
+pub(super) const SKY: C = C::from_rgb(112, 231, 246);
+pub(super) fn landscape_uv(id: usize, rect: Rect) -> Rect {
+    let (x, y) = ((id % 2) as f32 * 0.5, (id / 2) as f32 * 0.5);
+    let w = rect.width() / rect.height();
+    Rect::from_center_size(pos2(x + 0.25, y + 0.25), vec2((w / 1.5).min(1.), (1.5 / w).min(1.)) * 0.491)
+}
 fn tile(p: &egui::Painter, rect: Rect, art: Option<&TextureHandle>, id: usize, focused: bool, u: f32) {
     let round = 14. * u;
     let mut shape = egui::epaint::RectShape::filled(rect, round, C::from_rgb(24, 45, 73));
     if let Some(t) = art
         && id < 4
     {
-        let (x, y) = ((id % 2) as f32 * 0.5, (id / 2) as f32 * 0.5);
-        let w = rect.width() / rect.height();
-        let uv = Rect::from_center_size(pos2(x + 0.25, y + 0.25), vec2((w / 1.5).min(1.), (1.5 / w).min(1.)) * 0.491);
+        let uv = landscape_uv(id, rect);
         shape = egui::epaint::RectShape::filled(rect, round, C::WHITE).with_texture(t.id(), uv);
     }
     p.add(shape);
@@ -74,14 +77,14 @@ impl Picker {
     pub(in crate::client) fn dashboard(cfg: &Config) -> Self {
         let mut p = Self::new(cfg);
         p.launcher = true;
-        p.go(Page::Dashboard);
+        p.enter(Page::Dashboard);
         p
     }
     pub(in crate::client) fn in_launcher(&self) -> bool {
         self.launcher
     }
     pub(in crate::client) fn pad_visible(&self) -> bool {
-        self.page != Page::Dashboard || self.show_pad
+        self.pad.is_some()
     }
     fn ready(&self, cfg: &Config) -> bool {
         let f = cfg.ffxi_dir();
@@ -93,13 +96,10 @@ impl Picker {
         if self.ready(cfg) {
             return Action::Play;
         }
-        self.go(Page::Storage);
+        self.open_storage(Page::Home);
         Action::Stay
     }
     pub(super) fn home(&mut self, ctx: &egui::Context, cfg: &Config) -> Action {
-        if self.art.is_none() {
-            self.art = art(ctx)
-        }
         // Avoid reading markers in Android shared storage on every frame. Play checks again.
         let ready = match self.ready_cache {
             Some((when, ready)) if when.elapsed().as_secs() < 2 => ready,
@@ -127,12 +127,14 @@ impl Picker {
             })
         });
         let rect = ctx.content_rect();
-        let u = (rect.width() / 800.).min(rect.height() / 400.).max(0.1);
-        let w = (rect.width() / u - 44.).min(900.);
+        let unit = (rect.width() / 800.).min(rect.height() / 400.).max(0.1);
+        let available = rect.width() - if self.pad_visible() { 308. * unit } else { 0. };
+        let u = (available / 800.).min(rect.height() / 400.).max(0.1);
+        let w = (available / u - 44.).min(900.);
         let start = rect.center() - vec2(w, 400.) * (0.5 * u);
         let point = |x: f32, y: f32| start + vec2(x, y) * u;
         let area = |x, y, dx, dy| Rect::from_min_size(point(x, y), vec2(dx, dy) * u);
-        egui::Area::new(egui::Id::new("vana dashboard"))
+        egui::Area::new(egui::Id::unique("vana dashboard"))
             .fixed_pos(rect.min)
             .movable(false)
             .order(egui::Order::Foreground)
@@ -217,13 +219,7 @@ impl Picker {
                     2.,
                     376.,
                     left,
-                    if !cfg.lotekkie_tools {
-                        "Controller settings"
-                    } else if self.show_pad {
-                        "Hide controller"
-                    } else {
-                        "Show controller"
-                    },
+                    if self.pad_visible() { "Hide controller" } else { "Show controller" },
                     14.,
                     if pad { GOLD } else { MUTE },
                 );
@@ -232,7 +228,15 @@ impl Picker {
                     w / 2.,
                     376.,
                     Align2::CENTER_CENTER,
-                    if self.note.is_empty() { "Touch or use the D-pad" } else { &self.note },
+                    if self.note.is_empty() {
+                        if self.pad_visible() {
+                            "Cross to select    Circle to go back"
+                        } else {
+                            "Touch or use the D-pad"
+                        }
+                    } else {
+                        &self.note
+                    },
                     13.,
                     if self.note.is_empty() { MUTE } else { GOLD },
                 );
@@ -244,23 +248,11 @@ impl Picker {
             self.nav.row = i;
             match i {
                 0 => return self.primary(cfg),
-                1 => self.go(Page::Storage),
-                2 | 3 if ready => {
-                    self.chosen = ServerProfile::from_config(cfg);
-                    if self.chosen.host.eq_ignore_ascii_case(RETAIL) {
-                        self.chosen = preset("Retail", RETAIL);
-                    }
-                    if i == 3 {
-                        let dir = cfg.ffxi_dir();
-                        self.inspect_folder(dir.parent().unwrap());
-                    } else {
-                        self.go(Page::Details);
-                    }
-                }
-                2 | 3 => self.go(Page::Storage),
+                1 => self.open_storage(Page::Home),
+                2 => self.open_storage(Page::Library),
+                3 => self.open_storage(Page::Verify),
                 4 => self.go(Page::Preferences),
-                5 if cfg.lotekkie_tools => self.show_pad = !self.show_pad,
-                5 => self.go(Page::Preferences),
+                5 => self.toggle_pad(),
                 6 => {
                     #[cfg(target_os = "android")]
                     crate::android_fs::open_url("https://ko-fi.com/T8V12CVV2B");

@@ -16583,6 +16583,7 @@ impl App {
             self.ui_drawn = true;
             self.lobby_ime.set(None);
             let launcher = picker.in_launcher();
+            let pad_visible = picker.pad_visible();
             match picker.show(ctx, &self.cfg) {
                 server_picker::Action::Stay => {}
                 server_picker::Action::Close if launcher => self.exit_requested = true,
@@ -16633,7 +16634,11 @@ impl App {
                         self.android_reload_profile();
                     }
                     if launcher || first {
-                        self.server_picker = Some(server_picker::Picker::dashboard(&self.cfg));
+                        let mut dashboard = server_picker::Picker::dashboard(&self.cfg);
+                        if pad_visible {
+                            dashboard.toggle_pad();
+                        }
+                        self.server_picker = Some(dashboard);
                     }
                     self.window_dirty = true;
                     self.scene_loads();
@@ -19792,8 +19797,7 @@ impl App {
         let capture = matches!(&self.phase, Phase::World(w) if w.padcfg.open && w.padcfg.listening.is_some());
         let ctx = gamepad::Ctx { menu, palette, tabs, field, keyboard, party_cursor, capture };
         #[cfg(target_os = "android")]
-        if self.cfg.lotekkie_tools {
-            self.touch_pad.server_menu(self.server_picker.is_some());
+        if self.cfg.lotekkie_tools && self.server_picker.is_none() {
             self.touch_pad.viewport([gfx.config.width, gfx.config.height], field);
             let bounds = if let Phase::World(w) = &mut self.phase {
                 dictation::update(w, gfx.egui_ctx.memory(|m| m.focused()));
@@ -19811,6 +19815,9 @@ impl App {
                 self.touch_pad.release();
             }
             self.gamepad.touch = self.touch_pad.poll();
+        } else {
+            self.touch_pad.release();
+            self.gamepad.touch = Default::default();
         }
         let phase = &mut self.phase;
         let mut to_mods = |b: &[u8], a: [f32; 6], on: bool| match phase {
@@ -20084,8 +20091,8 @@ impl App {
                     self.ui(ui.ctx(), size);
                     #[cfg(target_os = "android")]
                     if self.cfg.lotekkie_tools
-                        && self.server_picker.as_ref().is_none_or(|p| p.pad_visible())
-                        && (self.first_run.is_none() || self.server_picker.is_some())
+                        && self.server_picker.is_none()
+                        && self.first_run.is_none()
                         && self.opening.is_none()
                         && !matches!(&self.phase,Phase::World(w) if lua::mobile_picker::open(w))
                     {
@@ -23025,12 +23032,15 @@ impl ApplicationHandler for App {
         }
         #[cfg(target_os = "android")]
         match &event {
-            WindowEvent::Focused(false) | WindowEvent::Resized(_) => self.touch_pad.release(),
+            WindowEvent::Focused(false) | WindowEvent::Resized(_) => {
+                self.touch_pad.release();
+                if let Some(picker) = &mut self.server_picker {
+                    picker.release_pad();
+                }
+            }
             WindowEvent::Touch(t)
-                if self.cfg.lotekkie_tools
-                    && self.server_picker.as_ref().is_none_or(|p| p.pad_visible())
-                    && self.opening.is_none()
-                    && (self.first_run.is_none() || self.server_picker.is_some()) =>
+                if self.opening.is_none()
+                    && (self.server_picker.is_some() || self.cfg.lotekkie_tools && self.first_run.is_none()) =>
             {
                 use vana_touch_pad::Phase as Finger;
                 let phase = match t.phase {
@@ -23039,7 +23049,11 @@ impl ApplicationHandler for App {
                     TouchPhase::Ended => Finger::Up,
                     TouchPhase::Cancelled => Finger::Cancel,
                 };
-                if !matches!(&self.phase,Phase::World(w) if lua::mobile_picker::open(w))
+                if let Some(picker) = &mut self.server_picker {
+                    if picker.pad_touch(t.id, phase, [t.location.x as f32, t.location.y as f32]) {
+                        return;
+                    }
+                } else if !matches!(&self.phase,Phase::World(w) if lua::mobile_picker::open(w))
                     && self.touch_pad.touch(t.id, phase, [t.location.x as f32, t.location.y as f32])
                 {
                     if let Some(request) = self.touch_pad.request()
