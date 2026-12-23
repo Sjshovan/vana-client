@@ -47,7 +47,9 @@ the Lua files alone cannot add these features to an older client.
 - Enable [Mini Map](gamepad.md#mini-map) in the Tools drawer to see the current leg, destination and saved
   pins while Navigator is tucked away. Turning Mini Map off keeps guidance running.
 - The **Back** arrow returns from **Steps** to **Directions**, then to the map. Guidance continues
-  until you tap **End** or enter `//gps clear`. The compass switches between fitting the route and
+  until you tap **End** or enter `//gps clear`. **End** inside Navigator returns to **Where to?**
+  so you can pick a new destination. **End** on the HUD keeps you in the field.
+  The compass switches between fitting the route and
   the full map page. The route line dims while you place a pin.
 - Within four yalms on a reachable floor, choose **Remove** to finish or **Keep** to dismiss the prompt.
   Walking away keeps the pin. Saved locations remain available from **Saved pins**.

@@ -101,18 +101,20 @@ function app.locate(entity)
   app.open(nil)
 end
 
-function app.go(pin)
-  if deck and not pin then
-    deck=nil
-    finish_route()
-    app.open(nil)
-    return
+function app.go(pin,tab)
+  if not deck or pin then
+    directions=nil
+    storage.character.destination=pin
   end
   deck=nil
-  directions=nil
-  storage.character.destination=pin
   finish_route()
-  app.open(nil)
+  -- Reset the camera on End without briefly closing the map and releasing input.
+  state=nil
+  app.open(tab)
+end
+
+function app.end_in_panel()
+  app.go(nil,"map")
 end
 
 function app.place(pin)
@@ -460,7 +462,11 @@ local function frame(dt)
     end
     screen_key=key
   end
-  if state then panel.update_location(me) return end
+  if state then
+    if not pin then publish(me.zone,nil) end
+    panel.update_location(me)
+    return
+  end
   if arrive or not pin then publish(me.zone,pin) return end
   guide=guide or Guide.new(pin)
   elapsed=elapsed+dt

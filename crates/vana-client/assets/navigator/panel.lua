@@ -709,7 +709,7 @@ function M.show(me,screen,u,state,app,arrive,map)
     local travel=pin.travel or "walk"
     local current=active and active.zone==pin.zone and active.map==pin.map and active.x==pin.x and active.z==pin.z
       and (active.travel or "walk")==travel
-    if current then button("stop",left,H-68,86,51,"End",function() app.go(nil) end,blue,red,edge) end
+    if current then button("stop",left,H-68,86,51,"End",app.end_in_panel,blue,red,edge) end
     local function options(m,steps,page) app.options(m,steps,page) end
     box("zones",left,65,211,44,clear,10)
     click("zones",function() app.picker() end)
@@ -845,7 +845,7 @@ function M.show(me,screen,u,state,app,arrive,map)
   if state.mode=="draft" then last("cancel","Clear",back,danger)
   elseif state.previous then last("cancel","Undo",function() app.relocate(state.previous,true) end)
   elseif pin.x then last("remove","Remove",function() app.open("map",pin,"remove") end,danger)
-  elseif active then last("stop","End route",function() app.go(nil) end,danger) end
+  elseif active then last("stop","End route",app.end_in_panel,danger) end
   rule("bookmarksLine",370)
   save_here(392,pin.x and 163 or 338)
   if pin.x then action("savePin",175,392,163,"Save pin",function() app.bookmark(pin) end,teal) end

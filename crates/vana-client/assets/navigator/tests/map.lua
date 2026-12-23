@@ -361,6 +361,11 @@ frame()
 assert(ui.route1 and ui.here.text=="East Sarutabaruta" and ui.startLabel.text=="Resume" and searches==3,"the next zone gets its own leg")
 tap("stop")
 assert(not storage.character.destination and not next(shapes))
+assert(ui.brand and ui.brand.text=="Navigator" and ui.find and ui.pins and not ui.route1,
+  "End inside Directions should leave the destination search ready without reopening Navigator")
+tap("map",ui.map.x+ui.map.w/2,ui.map.y+ui.map.h/2)
+assert(ui.cancel and not storage.character.destination,"drop a new pin immediately after ending guidance")
+tap("close")
 
 tap("gps")
 assert(not ui.route1 and not ui.activeRoute1 and ui.brand.text=="Navigator" and not ui.start,
@@ -613,8 +618,9 @@ tap("gps")
 assert(ui.brand.text=="Directions" and ui.stop and not ui.start and count==2,
   "the player can end an active search from the reopened Directions page")
 tap("stop")
-tap("gps")
-assert(ui.brand.text=="Navigator" and not ui.route1 and not storage.character.destination and count==2)
+assert(ui.brand and ui.brand.text=="Navigator" and ui.find and not ui.route1 and not storage.character.destination and count==2)
+assert(not snapshot.pin and not snapshot.view and snapshot.pins==storage.character.pins,
+  "the Mini Map should drop the old route while Navigator is still open")
 
 -- Journal actions carry a stable log key and preview without replacing the active destination.
 tap("close")
