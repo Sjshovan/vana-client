@@ -104,6 +104,12 @@ pub(in crate::client) enum Kind {
         pts: [[f32; 2]; 3],
         colour: [u8; 4],
     },
+    #[cfg(any(target_os = "android", test))]
+    PlayerMarker {
+        radius: f32,
+        heading: Option<f32>,
+        clip: [f32; 2],
+    },
 }
 
 /// A speech bubble's tail: the point it aims at (window pixels), its base width and its longest length.
@@ -585,6 +591,8 @@ fn apply(e: &mut Elem, t: &Table) -> mlua::Result<()> {
                 *size = v.max(1.0);
             }
         }
+        #[cfg(any(target_os = "android", test))]
+        Kind::PlayerMarker { .. } => {}
         Kind::Tri { pts, colour: c } => {
             for (i, k) in ["x1", "y1", "x2", "y2", "x3", "y3"].into_iter().enumerate() {
                 if let Some(v) = t.get::<Option<f32>>(k)? {
@@ -597,6 +605,19 @@ fn apply(e: &mut Elem, t: &Table) -> mlua::Result<()> {
         }
     }
     Ok(())
+}
+
+/// Only the private Navigator bridge installs this function. The marker is
+/// centred in window pixels and clipped to the map left of the route panel.
+#[cfg(any(target_os = "android", test))]
+pub(super) fn player_marker(lua: &Lua, spec: Table) -> mlua::Result<()> {
+    let radius = spec.get::<f32>("radius")?;
+    let clip = [spec.get::<f32>("width")?, spec.get::<f32>("height")?];
+    if ![radius, clip[0], clip[1]].iter().all(|n| n.is_finite() && *n > 0.) {
+        return Err(mlua::Error::runtime("invalid player marker size"));
+    }
+    let kind = Kind::PlayerMarker { radius, heading: spec.get("heading")?, clip };
+    put(lua, "location".into(), kind, spec)
 }
 
 fn put(lua: &Lua, id: String, kind: Kind, spec: Table) -> mlua::Result<()> {
@@ -1196,6 +1217,18 @@ pub(super) fn draw(gu: &mut super::super::game_ui::GameUi, w: &World, top: bool)
                     gu.quad([p[0], p[1], p[2], p[2]], [c[0], c[1], c[2], c[2]]);
                 }
                 [x, y, bw * k.0, bh * k.1]
+            }
+            #[cfg(any(target_os = "android", test))]
+            Kind::PlayerMarker { radius, heading, clip } => {
+                let mesh = vana_touch_pad::player_marker(egui::pos2(px, py), *radius, *heading);
+                gu.clip(Some([0., 0., clip[0] * k.0, clip[1] * k.1]));
+                for tri in mesh.indices.chunks_exact(3) {
+                    let verts = [tri[0], tri[1], tri[2], tri[2]].map(|i| mesh.vertices[i as usize]);
+                    let points = verts.map(|v| [v.pos.x * k.0, v.pos.y * k.1]);
+                    gu.quad(points, verts.map(|v| rgba(v.color.to_srgba_unmultiplied())));
+                }
+                gu.clip(None);
+                [x - radius * k.0, y - radius * k.1, 2. * radius * k.0, 2. * radius * k.1]
             }
             Kind::Tri { pts, colour } => {
                 let p = pts.map(|pt| [(px + pt[0]) * k.0, (py + pt[1]) * k.1]);

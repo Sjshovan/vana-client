@@ -25,7 +25,8 @@ the Lua files alone cannot add these features to an older client.
 ## Directions
 
 - Tap **Open** under **Navigator** or enter `//gps`. Pinch to zoom around your fingers and drag the map to pan.
-  The blue dot marks your position. Its pointer shows your heading as you turn, even while standing still.
+  The blue dot marks your position. A soft blue cone on both maps shows which way you're facing,
+  even when you turn in place.
   Tap a visible map to drop a pin. [All Maps](gamepad.md#android-touch-controller) also shows installed
   maps without their key items. **Rename** opens Android text input. **Clear** discards a proposed destination.
 - Drag a pin for fine adjustments. With a local pin already guiding you, drag it or tap a new spot to update

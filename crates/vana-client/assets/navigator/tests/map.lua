@@ -70,6 +70,26 @@ me.heading=math.pi/2
 frame()
 assert(ui.heading.y1>0 and math.abs(ui.heading.x1)<0.01,"turn south without moving")
 assert(math.abs(ui.heading.x-ui.location.x-ui.location.w/2)<0.01,"keep the location dot")
+do
+  local previous=ui.location
+  ui.heading,ui.headingEdge=nil,nil
+  nav={player_marker=function(spec) ui.location=spec end}
+  me.heading=0
+  frame()
+  local first=ui.location
+  assert(first.heading==0 and not ui.heading and not ui.headingEdge,"use the shared Android marker")
+  assert(math.abs(first.x-previous.x-previous.w/2)<0.01 and math.abs(first.radius-previous.w/2)<0.01)
+  assert(first.width<=box.w+1 and first.height<=screen.height+1,"clip the cone to the map")
+  me.heading=-math.pi/2
+  frame()
+  assert(ui.location.heading==me.heading and ui.location.x==first.x and ui.location.y==first.y)
+  me.heading=nil
+  frame()
+  assert(ui.location and ui.location.heading==nil,"no assumed direction without a heading")
+  nav=nil
+  me.heading=math.pi/2
+  frame()
+end
 local mx,my = box.x+box.w*266/512,box.y+box.h/2
 assert(touch(4,"start",mx,my))
 touch(4,"end",mx,my,true)

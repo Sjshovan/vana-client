@@ -154,6 +154,13 @@ fn element(
             }
             r
         }
+        #[cfg(any(target_os = "android", test))]
+        Kind::PlayerMarker { radius, heading, clip } => {
+            let pane = Rect::from_min_size(Pos2::ZERO, vec2(pt(clip[0]), pt(clip[1])));
+            let mesh = vana_touch_pad::player_marker(at, pt(*radius), *heading);
+            painter.with_clip_rect(pane).add(egui::Shape::mesh(mesh));
+            Rect::from_center_size(at, vec2(2. * pt(*radius), 2. * pt(*radius)))
+        }
         Kind::Tri { pts, colour } => {
             let (px, py) = (at.x * ppp, at.y * ppp);
             let verts: Vec<Pos2> = pts.iter().map(|p| pos2(pt(px + p[0]), pt(py + p[1]))).collect();

@@ -263,6 +263,53 @@ fn old_settings_and_pad_reset_keep_map_independent() {
 }
 
 #[test]
+fn mini_map_player_keeps_the_blue_dot_and_fades_along_the_heading() {
+    use egui::{Color32, Context, Pos2, Shape, TextureId, Vec2, pos2};
+    use vana_touch_pad::{MiniFrame, Settings};
+    let ctx = Context::default();
+    let center = pos2(400., 200.);
+    for (angle, round, size) in [(0., true, 84), (std::f32::consts::FRAC_PI_2, false, 138)] {
+        let mut settings = Settings::default();
+        let map = &mut settings.mini_map;
+        (map.enabled, map.round, map.size, map.x, map.y, map.opacity) = (true, round, size, 0.5, 0.5, 100);
+        let mut pad = Overlay::new(settings);
+        pad.viewport([800, 400], true);
+        pad.set_mini_frame(Some(MiniFrame {
+            texture: TextureId::User(12),
+            uv: Pos2::ZERO,
+            facing: angle,
+            dots: vec![],
+            route: vec![],
+        }));
+        let mut frame = ctx.run_ui(egui::RawInput::default(), |ui| pad.paint(ui.ctx(), |_| Color32::WHITE));
+        frame.textures_delta.clear();
+        let dot = Color32::from_rgb(55, 146, 255);
+        let mesh = frame
+            .shapes
+            .iter()
+            .find_map(|s| match &s.shape {
+                Shape::Mesh(m) if m.vertices.iter().any(|v| v.pos == center && v.color == dot) => Some(m),
+                _ => None,
+            })
+            .expect("same blue dot as Navigator");
+        assert!(mesh.is_valid());
+        assert!(mesh.vertices.iter().any(|v| v.color == Color32::from_rgb(233, 242, 255)));
+        let ahead = Vec2::angled(angle);
+        let mut beam = vec![];
+        for v in &mesh.vertices {
+            let delta = v.pos - center;
+            assert!(delta.length() <= size as f32 / 2., "outside Mini Map");
+            if delta.length() > 19. && delta.dot(ahead.rot90()).abs() < 0.01 {
+                assert!(delta.dot(ahead) > 0., "behind the player");
+                beam.push((delta.length(), v.color.a()));
+            }
+        }
+        beam.sort_by(|a, b| a.0.total_cmp(&b.0));
+        assert!(beam.len() >= 2 && beam[0].1 > 0 && beam.last().unwrap().1 == 0, "fade to transparent");
+    }
+}
+
+#[test]
 fn dismissing_tools_releases_inputs_and_keeps_saved_choices() {
     let mut pad = screen();
     let original = pad.settings().clone();

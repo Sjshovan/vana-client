@@ -11,6 +11,8 @@ game.map = function()
   return {zone=100,number=1,kind="map",owned=true,px_per_unit=2,origin={x=-256,y=-256}}
 end
 panel.show(p,screen,2.7,{tab="map"},app,false)
+p.heading=math.pi/2
+panel.update_location(p)
 game.floor=function() return 0 end
 game.camera = function() return {eye={x=0,z=-5},look={x=0,z=0}} end
 draw.to_screen = function() return {x=1170,y=420,on_screen=true} end

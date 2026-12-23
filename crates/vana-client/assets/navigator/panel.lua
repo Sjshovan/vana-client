@@ -594,6 +594,11 @@ function M.show(me,screen,u,state,app,arrive,map)
         for _,id in ipairs({"accuracy","halo","location","heading","headingEdge"}) do hud.remove(id) end
         return
       end
+      if nav and nav.player_marker then
+        nav.player_marker({x=px*u,y=py*u,radius=9*u,heading=angle,width=a*u,height=H*u,layer=10})
+        return
+      end
+      -- Older clients with the stand-alone Lua files have no gradient renderer.
       dot("accuracy",px,py,23,{48,152,255,78},nil,9)
       dot("halo",px,py,12,pale,nil,10)
       dot("location",px,py,9,{55,146,255,255},nil,11)

@@ -116,13 +116,10 @@ impl Overlay {
                 inner.circle(at, 2.8 * u, tint(kind), edge);
             }
         }
-        let front = Vec2::angled(frame.facing) * u;
-        let wing = front.rot90();
-        p.add(Shape::convex_polygon(
-            vec![c + front * 10., c - front * 6. + wing * 6., c - front * 6. - wing * 6.],
-            C::from_rgb(24, 108, 237),
-            Stroke::new(1.7 * u, WHITE),
-        ));
+        // Match Navigator's screen scale, allowing space for north on the smallest map.
+        let radius = 9. * u * (self.screen.x / 1024.).min(self.screen.y / 540.);
+        let radius = radius.min((r - 12. * u) / crate::player_marker::REACH);
+        p.add(Shape::mesh(crate::player_marker(c, radius, Some(frame.facing))));
         p.add(Shape::closed_line(border(r), Stroke::new(1.5 * u, accent)));
         let north = c - vec2(0., r - 7. * u);
         p.circle_filled(north, 8. * u, INK);

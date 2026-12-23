@@ -157,6 +157,8 @@ impl Planner {
 
 pub(super) fn install(lua: &Lua) -> mlua::Result<()> {
     let nav = lua.create_table()?;
+    #[cfg(any(target_os = "android", test))]
+    nav.set("player_marker", lua.create_function(super::hud::player_marker)?)?;
     let planner = std::rc::Rc::new(std::cell::RefCell::new(Planner::default()));
     let cancel = planner.clone();
     nav.set(
