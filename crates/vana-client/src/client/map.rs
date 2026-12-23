@@ -2784,22 +2784,20 @@ pub fn grid_text(w: &World, regions: &[Region]) -> String {
 /// ("There is no map for this area.").
 pub(super) fn record(w: &World, regions: &[Region]) -> Option<(Region, Show)> {
     let r = Region::here(regions, w)?;
-    Some((
-        r,
-        if r.need() == Need::Nothing {
-            Show::NoMapNeeded
-        } else if owned(w, &r) {
-            Show::Map
-        } else {
-            Show::NotOwned
-        },
-    ))
+    Some((r, r.need().show(&w.opts, |id| w.has_key_item(id))))
 }
 
 fn owned(w: &World, region: &Region) -> bool {
-    match region.need() {
-        Need::Item(id) => w.opts.all_maps || w.has_key_item(id),
-        _ => true,
+    region.need().show(&w.opts, |id| w.has_key_item(id)) != Show::NotOwned
+}
+
+impl Need {
+    fn show(self, opts: &super::Opts, has_key_item: impl FnOnce(u16) -> bool) -> Show {
+        match self {
+            Self::Nothing => Show::NoMapNeeded,
+            Self::Item(id) if !opts.tools_all_maps && !opts.all_maps && !has_key_item(id) => Show::NotOwned,
+            _ => Show::Map,
+        }
     }
 }
 
@@ -3103,6 +3101,25 @@ fn load_shaded(index: Arc<DatIndex>, file: u32) -> Receiver<ShadedLoaded> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn tools_all_maps_only_changes_key_item_gated_maps() {
+        let mut opts = super::super::Opts::default();
+        let jeuno = Need::Item(388);
+        let qufim = Need::Item(389);
+        let has_item = |id| id == 387;
+        assert_eq!(jeuno.show(&opts, has_item), Show::NotOwned);
+        opts.tools_all_maps = true;
+        assert_eq!(jeuno.show(&opts, has_item), Show::Map);
+        assert_eq!(qufim.show(&opts, has_item), Show::Map);
+        assert_eq!(Need::Nothing.show(&opts, has_item), Show::NoMapNeeded);
+        opts.tools_all_maps = false;
+        assert_eq!(qufim.show(&opts, has_item), Show::NotOwned);
+        assert_eq!(Need::Item(387).show(&opts, has_item), Show::Map);
+        assert_eq!(Need::Always.show(&opts, has_item), Show::Map);
+        opts.all_maps = true;
+        assert_eq!(jeuno.show(&opts, has_item), Show::Map);
+    }
 
     /// An event's illustration (zone -100) and region map (-1) give helpwind no place; a zone's map gives its own.
     #[test]

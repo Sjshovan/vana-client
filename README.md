@@ -23,8 +23,9 @@ play on a phone without a controller or keyboard.
 
 ## What this fork adds
 
-- **LoTekkie’s Tools** puts Gamepad and Navigator in one drawer. Tap the little grid tab to
-  open it, or drag it to any edge. Each tool has its own switch.
+- **[LoTekkie’s Tools](docs/gamepad.md#android-touch-controller)** puts Gamepad, Navigator and Mini Map
+  in one drawer. Tap the grid tab to open it or drag it to any edge. The gear next to **About** lets
+  you preview drawer opacity and turn on **All Maps** (off by default).
 - **[PS2-style touch controls](docs/gamepad.md#android-touch-controller)** include two analogue sticks, a D-pad,
   face buttons and shoulder buttons. Move, resize or remap controls and adjust their opacity. Tap L2 or R2
   to toggle a macro palette, or switch to **Hold** in the pad editor.

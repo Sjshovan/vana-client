@@ -97,6 +97,7 @@ pub struct Settings {
     // Keep the original fixed-length array readable in saved layouts.
     keyboard: Place,
     pub tools_opacity: u8,
+    pub all_maps: bool,
     tools_right: bool,
     tools_y: f32,
     // None keeps the original left/right dock. Top and bottom store the horizontal fraction.
@@ -115,6 +116,7 @@ impl Default for Settings {
             adjust: [Adjustment::default(); 19],
             bindings: std::array::from_fn(|i| i as u8),
             tools_opacity: 100,
+            all_maps: false,
             tools_right: false,
             tools_y: 0.82,
             tools_x: None,
@@ -203,6 +205,7 @@ enum Action {
     Drawer,
     DrawerPanel,
     DrawerSettings,
+    AllMaps(bool),
     Mini(MiniAction),
     About,
     MapPower(bool),
@@ -249,7 +252,7 @@ pub struct Overlay {
     mini_draft: Option<MiniSettings>,
     mini_frame: Option<MiniFrame>,
     about: bool,
-    tools_draft: Option<u8>,
+    tools_draft: Option<drawer::ToolsDraft>,
     selected: usize,
     button: Option<u8>,
     page: Page,
@@ -538,8 +541,8 @@ impl Overlay {
     }
 
     fn slider_value(&self, kind: Slider) -> u8 {
-        if let Some(value) = self.tools_draft {
-            return value;
+        if let Some(d) = self.tools_draft {
+            return d.opacity;
         }
         if let Some(d) = self.mini_draft {
             return match kind {
@@ -570,7 +573,7 @@ impl Overlay {
         let f = ((x - panel.center().x + 86.) / 190.).clamp(0., 1.);
         let value = (min + f * (max - min)).round() as u8;
         if let Some(d) = &mut self.tools_draft {
-            *d = value;
+            d.opacity = value;
         } else if let Some(d) = &mut self.mini_draft {
             match kind {
                 Slider::Size => d.size = value,
@@ -655,7 +658,12 @@ impl Overlay {
             *target = Touch::Blocked;
         }
         match action {
-            DrawerSettings => self.tools_draft = Some(self.settings.tools_opacity),
+            DrawerSettings => self.tools_draft = Some(drawer::ToolsDraft::from(&self.settings)),
+            AllMaps(on) => {
+                if let Some(d) = &mut self.tools_draft {
+                    d.all_maps = on;
+                }
+            }
             About => self.about = !self.about,
             Mini(a) => self.mini_action(a),
             MapPower(on) => self.tool_request = Some(ToolRequest::NavigatorEnabled(on)),
@@ -689,9 +697,10 @@ impl Overlay {
                 self.tools_draft = None;
             }
             Save => {
-                if let Some(value) = self.tools_draft.take() {
-                    self.dirty |= self.settings.tools_opacity != value;
-                    self.settings.tools_opacity = value;
+                if let Some(d) = self.tools_draft.take() {
+                    self.dirty |= drawer::ToolsDraft::from(&self.settings) != d;
+                    self.settings.tools_opacity = d.opacity;
+                    self.settings.all_maps = d.all_maps;
                 } else if let Some(draft) = self.draft.take() {
                     self.settings = draft;
                     self.dirty = true;
@@ -727,6 +736,7 @@ impl Overlay {
                                 enabled: d.enabled,
                                 mini_map: d.mini_map,
                                 tools_opacity: d.tools_opacity,
+                                all_maps: d.all_maps,
                                 tools_right: d.tools_right,
                                 tools_y: d.tools_y,
                                 tools_x: d.tools_x,

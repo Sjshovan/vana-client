@@ -1,5 +1,17 @@
 use super::*;
 
+#[derive(Clone, Copy, PartialEq)]
+pub(super) struct ToolsDraft {
+    pub(super) opacity: u8,
+    pub(super) all_maps: bool,
+}
+
+impl From<&Settings> for ToolsDraft {
+    fn from(settings: &Settings) -> Self {
+        Self { opacity: settings.tools_opacity, all_maps: settings.all_maps }
+    }
+}
+
 /// The host owns mod configuration and loading. The drawer only reports explicit choices.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum ToolRequest {
@@ -67,15 +79,17 @@ impl Overlay {
 
     pub(super) fn tools_panel(&self) -> Rect {
         let x = if self.tool_anchor().x < self.screen.x * 0.5 { 0.75 } else { 0.25 };
-        Rect::from_center_size(pos2(self.screen.x * x, self.screen.y * 0.5), vec2(376., 178.))
+        Rect::from_center_size(pos2(self.screen.x * x, self.screen.y * 0.5), vec2(376., 224.))
     }
 
     pub(super) fn tools_bars(&self, bars: &mut Vec<Bar>) {
         let centre = self.tools_panel().center();
         for (x, y, w, action, label) in [
-            (9., 0., 190., Action::Slide(Slider::Opacity), "Opacity"),
-            (-87., 54., 158., Action::Cancel, "Cancel"),
-            (87., 54., 158., Action::Save, "Save"),
+            (63., -49., 62., Action::AllMaps(false), "Off"),
+            (135., -49., 62., Action::AllMaps(true), "On"),
+            (9., 3., 190., Action::Slide(Slider::Opacity), "Opacity"),
+            (-87., 71., 158., Action::Cancel, "Cancel"),
+            (87., 71., 158., Action::Save, "Save"),
         ] {
             bars.push(Bar { area: Rect::from_center_size(centre + vec2(x, y), vec2(w, 38.)), action, label });
         }

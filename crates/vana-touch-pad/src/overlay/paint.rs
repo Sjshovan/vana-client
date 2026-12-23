@@ -359,7 +359,7 @@ impl Overlay {
         let box_at = |at, w, h| Rect::from_center_size(at, vec2(w * u, h * u));
         let drawer = bars.iter().any(|bar| bar.action == Action::Drawer);
         if drawer {
-            ui.set_opacity(self.tools_draft.unwrap_or(self.settings.tools_opacity) as f32 / 100.);
+            ui.set_opacity(self.tools_draft.map_or(self.settings.tools_opacity, |d| d.opacity) as f32 / 100.);
         }
         let label = |at, text: &str, size: f32, col| {
             ui.text(at, Align2::CENTER_CENTER, text, FontId::new(size * u, strong.clone()), col);
@@ -468,8 +468,11 @@ impl Overlay {
             let panel = self.tools_panel();
             let centre = panel.center() * u;
             chrome(Rect::from_min_max(panel.min * u, panel.max * u));
-            label(centre - vec2(0., 59.) * u, "Drawer settings", 19., text);
-            label(centre - vec2(0., 35.) * u, "Applies to the tab and open drawer", 13., muted);
+            let left = |y| centre + vec2(-167., y) * u;
+            label(centre - vec2(0., 87.) * u, "Tools settings", 19., text);
+            regular(left(-59.), Align2::LEFT_CENTER, "All Maps", 15., text);
+            regular(left(-39.), Align2::LEFT_CENTER, "View maps without key items", 12.5, muted);
+            regular(left(28.), Align2::LEFT_CENTER, "Opacity affects the drawer and tab only", 12.5, muted);
         }
         if let Some(card) = bars.iter().find(|b| b.action == Action::DrawerPanel) {
             let origin = card.area.min * u;
@@ -561,6 +564,7 @@ impl Overlay {
                 Bind(n) => self.button.is_some_and(|i| self.layout().bindings[i as usize] == n),
                 All(value) => self.all == value,
                 Classic(on) => self.layout().classic == on,
+                AllMaps(on) => self.tools_draft.is_some_and(|d| d.all_maps == on),
                 Mode(hold) => self.layout().hold == hold,
                 Mini(MiniAction::Shape(round)) => self.mini_draft.is_some_and(|d| d.round == round),
                 Mini(MiniAction::Filter(m)) => self.mini_draft.is_some_and(|d| d.shown(m)),

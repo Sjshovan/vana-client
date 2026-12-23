@@ -7,6 +7,45 @@ fn screen() -> Overlay {
 }
 
 #[test]
+fn all_maps_is_opt_in_and_survives_reload_and_a_gamepad_reset() {
+    use vana_touch_pad::Settings;
+    let old: Settings = serde_json::from_str(r#"{"tools_opacity":65,"hold":true}"#).unwrap();
+    let mut pad = Overlay::new(old.clone());
+    pad.viewport([800, 400], true);
+    assert!(!pad.settings().all_maps);
+    for save in [false, true] {
+        tap(&mut pad, 20., 328.);
+        tap(&mut pad, 282., 233.);
+        tap(&mut pad, 733., 150.); // All Maps on
+        assert!(!pad.settings().all_maps);
+        tap(&mut pad, if save { 687. } else { 513. }, 271.);
+        assert_eq!(pad.take_changed(), save);
+        assert_eq!(pad.settings().all_maps, save);
+    }
+    assert_eq!(pad.settings().tools_opacity, 65);
+    assert_eq!(pad.settings().mini_map, old.mini_map);
+    assert!(pad.settings().hold);
+    assert!(pad.take_tool_request().is_none());
+    let path = std::env::temp_dir().join(format!("vana-tools-{}.json", std::process::id()));
+    pad.settings().save(&path).unwrap();
+    let mut pad = Overlay::new(Settings::load(&path));
+    std::fs::remove_file(path).unwrap();
+    pad.viewport([800, 400], true);
+    assert!(pad.settings().all_maps);
+    tap(&mut pad, 20., 328.);
+    tap(&mut pad, 96., 307.);
+    tap(&mut pad, 535., 29.);
+    tap(&mut pad, 485., 165.);
+    tap(&mut pad, 518., 248.);
+    assert!(pad.take_changed() && !pad.settings().hold && pad.settings().all_maps);
+    tap(&mut pad, 20., 328.);
+    tap(&mut pad, 282., 233.);
+    tap(&mut pad, 663., 150.); // All Maps off
+    tap(&mut pad, 687., 271.);
+    assert!(pad.take_changed() && !pad.settings().all_maps);
+}
+
+#[test]
 fn drawer_and_tab_preview_slider_motion_without_fading_the_settings() {
     use egui::{Color32, Context, Shape, TextureId};
     let ctx = Context::default();
@@ -49,7 +88,7 @@ fn drawer_opacity_is_previewed_separately_and_saved_only_on_apply() {
         tap(&mut pad, 609., 200.);
         assert_eq!(pad.settings(), &original);
         assert!(!pad.take_changed());
-        tap(&mut pad, if save { 687. } else { 513. }, 254.);
+        tap(&mut pad, if save { 687. } else { 513. }, 271.);
         assert_eq!(pad.take_changed(), save);
     }
     let json = serde_json::to_value(pad.settings()).unwrap();

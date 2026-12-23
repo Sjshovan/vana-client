@@ -658,6 +658,8 @@ struct Opts {
     /// test, the AH and nomad moogle menus closing 6 away.
     move_lock: bool,
     all_maps: bool,
+    /// The saved drawer preference is independent of temporary Lua option overrides.
+    tools_all_maps: bool,
     dead_commands: bool,
     radar_mobs: bool,
     player_bump: bool,
@@ -682,6 +684,7 @@ impl Default for Opts {
             ambient: None,
             move_lock: true,
             all_maps: false,
+            tools_all_maps: false,
             dead_commands: false,
             radar_mobs: false,
             player_bump: true,
@@ -19417,7 +19420,11 @@ impl App {
                 w.chat.push_colour(n, lua::ERROR);
             }
             #[cfg(target_os = "android")]
-            lua::native_pad(w, self.touch_pad.settings().enabled, &self.cfg.mods);
+            {
+                let tools = self.touch_pad.settings();
+                w.opts.tools_all_maps = tools.all_maps;
+                lua::native_pad(w, tools.enabled, &self.cfg.mods);
+            }
             lua::frame(w, self.game_ui.as_ref());
             // Keys the mods pressed: the key functions now, egui with this frame's input.
             for k in std::mem::take(&mut w.lua.synth) {

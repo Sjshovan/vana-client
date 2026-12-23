@@ -14,11 +14,20 @@ tuck the drawer away. Two squares stay visible at the edge. Tap or drag there to
 its own switch. Hiding the drawer leaves active guidance running. **About** lists the contributors
 and explains which tools ship as native controls and which use Lua.
 
+Tap the **gear** next to **About** to change settings in either Classic or Modern.
+
+- **All Maps** starts off. Choose **On** and **Save** to view installed area maps without the
+  corresponding key items in the game map, Navigator and Mini Map. Reopen the game map if it was
+  already open. This device-wide preference leaves your character's key items alone. Areas with
+  no map data still have no map. Check your server's rules before enabling it.
+- **Opacity** previews the drawer and tab as you drag. **Save** keeps both choices across launches.
+  **Cancel** discards both changes.
+
 ### Mini Map
 
 In the field, open **LoTekkie’s Tools → Mini Map → Enable**. The built-in Mini Map starts off and
 works independently of the downloadable Minimap mod. If both are visible, you can switch either off.
-It uses the zone map you own and only shows characters visible to Vana's radar.
+It uses the same area maps as the game map and only shows characters visible to Vana's radar.
 
 Choose **Edit** to move the preview, switch between Round and Square, adjust size, opacity and zoom,
 or filter NPCs, mobs, players, party and alliance members, and saved pins. **Save** keeps the layout
