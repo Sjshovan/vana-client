@@ -223,7 +223,10 @@ fn import_profile(base: PathBuf, source: &str, p: Profile) -> Result<(crate::con
     ensure!(
         !matches!(
             profile.host.as_str(),
-            super::server_picker::HORIZON | super::distribution::CAT | super::distribution::EDEN
+            super::server_picker::HORIZON
+                | super::distribution::CAT
+                | crate::config::OLD_CATSEYE
+                | super::distribution::EDEN
         ),
         "Use the built-in server entry"
     );
@@ -301,6 +304,12 @@ pub(super) fn installed_source(game_dir: &Path) -> Option<String> {
     read_state(&root.join(OTHER)).map(|s| s.source)
 }
 
+pub(super) fn pending(game_dir: &Path) -> bool {
+    game_dir.parent().is_some_and(|root| {
+        [MARK, OTHER].iter().any(|name| read_state(&root.join(name)).is_some_and(|s| s.pending.is_some()))
+    })
+}
+
 /// Version recorded by the last completed download. Imported folders have no version marker.
 pub(super) fn installation_label(dir: &Path) -> String {
     let state = dir.parent().and_then(|root| read_state(&root.join(MARK)).or_else(|| read_state(&root.join(OTHER))));
@@ -314,6 +323,14 @@ pub(super) fn installation_label(dir: &Path) -> String {
     }
 }
 
+fn matches_owner(s: &State, server: &str) -> bool {
+    s.server.is_empty()
+        || s.server.eq_ignore_ascii_case(server)
+        || (s.source == "catseye:main"
+            && s.server == crate::config::OLD_CATSEYE
+            && server.eq_ignore_ascii_case(super::distribution::CAT))
+}
+
 /// Older ZIP markers only identify the source. New installs also remember the declared login host.
 pub(crate) fn check_owner(dir: &Path, server: &str) -> Result<(), String> {
     let Some(root) = dir.parent() else { return Ok(()) };
@@ -323,7 +340,7 @@ pub(crate) fn check_owner(dir: &Path, server: &str) -> Result<(), String> {
         && read_state(&other).is_none_or(|s| {
             super::is_playonline(server)
                 || (horizon && (s.source != "local" || s.server.is_empty()))
-                || (!s.server.is_empty() && !s.server.eq_ignore_ascii_case(server))
+                || !matches_owner(&s, server)
         });
     if (root.join(MARK).is_file() && !horizon) || mismatch {
         return Err("That installation belongs to another server.".into());
@@ -731,7 +748,7 @@ pub(super) fn managed_install(
     write: impl FnOnce() -> Result<()>,
 ) -> Result<PathBuf> {
     let mut state = state(root, source)?;
-    ensure!(state.server.is_empty() || state.server == host, "Server folder in use");
+    ensure!(matches_owner(&state, host), "Server folder in use");
     fs::create_dir_all(root)?;
     state.server = host.into();
     state.pending = Some(1);

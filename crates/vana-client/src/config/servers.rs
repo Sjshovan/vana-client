@@ -1,6 +1,9 @@
 //! Private server installations and saved accounts, selected together before sign-in.
 use super::*;
 
+pub(crate) const CATSEYE: &str = "server.catseyexi.com";
+pub(crate) const OLD_CATSEYE: &str = "connect.catseyexi.com";
+
 #[cfg(test)]
 use std::path::Path;
 
@@ -45,7 +48,7 @@ impl ServerProfile {
 
     pub fn from_config(c: &Config) -> Self {
         let host = server_key(&c.server);
-        let key = endpoint(&host, c.auth_port, c.data_port, c.view_port);
+        let key = c.profile_key(&host);
         c.server_profiles.get(&key).cloned().unwrap_or_else(|| Self {
             name: host.clone(),
             host,
@@ -66,9 +69,47 @@ fn endpoint(host: &str, auth: u16, data: u16, view: u16) -> String {
 }
 
 impl Config {
+    /// Repair only the shipped preset. Never redirect a user's custom endpoint or its credentials.
+    pub(super) fn repair_catseye_preset(&mut self) {
+        if !self.server_profiles.get(OLD_CATSEYE).is_some_and(|p| p.name == "CatsEyeXI" && p.key() == OLD_CATSEYE)
+            || self.server_profiles.contains_key(CATSEYE)
+            || self.server_game_dirs.contains_key(CATSEYE)
+        {
+            return;
+        }
+        let mut p = self.server_profiles.remove(OLD_CATSEYE).unwrap();
+        p.host = CATSEYE.into();
+        self.server_profiles.insert(p.key(), p);
+        if let Some(dir) = self.server_game_dirs.remove(OLD_CATSEYE) {
+            self.server_game_dirs.insert(CATSEYE.into(), dir);
+        }
+        if let Some(dats) = self.profile_dats.remove(OLD_CATSEYE) {
+            self.profile_dats.entry(CATSEYE.into()).or_insert(dats);
+        }
+        if endpoint(&self.server, self.auth_port, self.data_port, self.view_port) == OLD_CATSEYE {
+            self.use_login(&SavedLogin { server: CATSEYE.into(), ..Default::default() });
+        }
+    }
+
+    pub(crate) fn connection<'a>(&'a self, profile: &'a ServerProfile) -> &'a ServerProfile {
+        self.server_connections.get(&profile.key()).unwrap_or(profile)
+    }
+
+    fn set_connection(&mut self, profile: &ServerProfile, address: ServerProfile) {
+        let key = profile.key();
+        if key == address.key() {
+            self.server_connections.remove(&key);
+        } else {
+            self.server_connections.insert(key, address);
+        }
+    }
+
     pub(super) fn profile_key(&self, server: &str) -> String {
         if same_server(server, &self.server) {
             let key = endpoint(server, self.auth_port, self.data_port, self.view_port);
+            if let Some((owner, _)) = self.server_connections.iter().find(|(_, p)| p.key() == key) {
+                return owner.clone();
+            }
             if self.server_profiles.contains_key(&key) {
                 return key;
             }
@@ -78,29 +119,41 @@ impl Config {
 
     pub(super) fn account_scope(&self, server: &str) -> String {
         let k = self.profile_key(server);
+        if let Some(address) = self.server_connections.get(&k)
+            && same_server(server, &address.host)
+        {
+            return address.key();
+        }
         if k == server_key(server) { String::new() } else { k }
     }
 
     pub fn select_profile(&mut self, p: &ServerProfile, dir: PathBuf) {
+        self.select_connection(p, dir, None);
+    }
+
+    pub(crate) fn select_connection(&mut self, p: &ServerProfile, dir: PathBuf, address: Option<ServerProfile>) {
         let key = p.key();
         let old = self.profile_key(&self.server);
+        if let Some(address) = address {
+            self.set_connection(p, address);
+        }
         self.server_profiles.insert(key.clone(), p.clone());
-        self.activate_endpoint(&old, &p.host, p.auth, p.data, p.view);
+        let login = self.connection(p).clone();
+        self.activate_endpoint(&old, &key, &login.host, login.auth, login.data, login.view);
         self.server_game_dirs.insert(key, dir.clone());
         self.login_game_dir = Some(dir);
     }
 
     pub fn select_retail(&mut self) {
-        self.activate_endpoint(&self.profile_key(&self.server), "PlayOnline", 54231, 54230, 54001);
+        self.activate_endpoint(&self.profile_key(&self.server), "playonline", "PlayOnline", 54231, 54230, 54001);
     }
 
-    fn activate_endpoint(&mut self, old: &str, server: &str, auth: u16, data: u16, view: u16) {
-        let new = endpoint(server, auth, data, view);
+    fn activate_endpoint(&mut self, old: &str, new: &str, server: &str, auth: u16, data: u16, view: u16) {
         if old != new && !self.mods.is_empty() {
             // Same distinction as the DAT and Lua pages in Settings.
             let lua = crate::modpack::lua_folders();
             let mut enabled = Vec::new();
-            let selected = self.profile_dats.remove(&new).unwrap_or_default();
+            let selected = self.profile_dats.remove(new).unwrap_or_default();
             for pack in self.mods.iter_mut().filter(|m| !lua.contains(&m.name)) {
                 if pack.enabled {
                     enabled.push(pack.name.clone())
@@ -123,6 +176,39 @@ impl Config {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn catseye_repair_keeps_install_and_separates_login_identities() {
+        let mut c = Config::default();
+        let old = ServerProfile::new("CatsEyeXI", "connect.catseyexi.com", 54231, 54230, 54001).unwrap();
+        let dir = PathBuf::from("original-folder");
+        c.select_profile(&old, dir.clone());
+        c.trust_token = "old-only".into();
+        c.saved_password = "old-only".into();
+        c.repair_catseye_preset();
+        assert_eq!(c.server, "server.catseyexi.com");
+        assert_eq!(c.server_game_dir(&c.server), Some(dir.as_path()));
+        assert!(c.trust_token.is_empty() && c.saved_password.is_empty());
+        let official = ServerProfile::from_config(&c);
+        c.repair_catseye_preset();
+        let alternate = ServerProfile::new("CatsEyeXI", "test.example", 54232, 54230, 54001).unwrap();
+        c.username = "test".into();
+        c.trust_token = "original-only".into();
+        c.remember_login();
+        c.mods.push(ModRef::new("fixture-overlay", true));
+        c.select_connection(&official, dir.clone(), Some(alternate));
+        assert!(c.mods[0].enabled);
+        assert_eq!(c.server, "test.example");
+        assert_eq!(c.auth_port, 54232);
+        assert!(c.trust_token.is_empty() && c.saved_password.is_empty());
+        let mut restored: Config = serde_json::from_str(&serde_json::to_string(&c).unwrap()).unwrap();
+        assert_eq!(ServerProfile::from_config(&restored), official);
+        assert_eq!(restored.server_game_dir("test.example"), Some(dir.as_path()));
+        restored.select_connection(&official, dir, Some(official.clone()));
+        assert!(restored.mods[0].enabled);
+        assert_eq!(restored.server, "server.catseyexi.com");
+        assert_eq!(restored.trust_token, "original-only");
+    }
 
     #[test]
     fn server_profiles_missing_binding_cannot_use_the_previous_game() {

@@ -52,9 +52,10 @@ fn heading(p: &egui::Painter, at: Pos2, anchor: Align2, text: &str, max_width: f
 impl Picker {
     fn section(&self) -> (usize, &'static str, &str) {
         match self.page {
-            Page::Home => (1, "Connections", "Choose a server or add your own."),
+            Page::Home => (1, "Connections", "Ready means the game files are available on this device."),
             Page::Custom => (1, "Connection details", "Use a hostname or a local network address."),
             Page::Details => (1, "Server profile", "Check the connection and select your installation."),
+            Page::Edit => (1, "Connection details", &self.chosen.name),
             Page::Library => (2, "Installations", "Manage the game files on this device."),
             Page::Files => (2, "Game files", &self.chosen.name),
             Page::Verify => (3, "Choose an installation", "Check local files without changing your active server."),

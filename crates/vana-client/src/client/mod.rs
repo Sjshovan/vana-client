@@ -16622,7 +16622,7 @@ impl App {
                         picker.note = format!("Could not save settings: {e}");
                     }
                 }
-                server_picker::Action::Use(p, dir) => {
+                server_picker::Action::Use(p, dir, connection) => {
                     self.server_picker = None;
                     self.touch_pad.release();
                     let first =
@@ -16631,7 +16631,7 @@ impl App {
                     if retail {
                         self.cfg.select_retail()
                     } else {
-                        self.cfg.select_profile(&p, dir.clone())
+                        self.cfg.select_connection(&p, dir.clone(), connection)
                     }
                     self.phase = Phase::login(&self.cfg);
                     self.trust_for = (self.cfg.server.clone(), self.cfg.username.clone());

@@ -405,6 +405,7 @@ pub struct RestModel {
 
 mod servers;
 pub use servers::ServerProfile;
+pub(crate) use servers::{CATSEYE, OLD_CATSEYE};
 
 #[derive(Clone, Serialize, Deserialize)]
 #[serde(default)]
@@ -422,6 +423,9 @@ pub struct Config {
     pub logins: Vec<SavedLogin>,
     #[serde(skip_serializing_if = "std::collections::BTreeMap::is_empty")]
     pub server_profiles: std::collections::BTreeMap<String, ServerProfile>,
+    /// User-selected login endpoints. Install ownership stays with the original profile.
+    #[serde(default, skip_serializing_if = "std::collections::BTreeMap::is_empty")]
+    pub server_connections: std::collections::BTreeMap<String, ServerProfile>,
     /// Enabled data packs for inactive profiles. Lua switches continue to use their own scopes.
     #[serde(skip_serializing_if = "std::collections::BTreeMap::is_empty")]
     pub profile_dats: std::collections::BTreeMap<String, Vec<String>>,
@@ -912,6 +916,7 @@ impl Default for Config {
             pol_id: String::new(),
             logins: Vec::new(),
             server_profiles: Default::default(),
+            server_connections: Default::default(),
             profile_dats: Default::default(),
             server_game_dirs: Default::default(),
             login_game_dir: None,
@@ -1050,6 +1055,7 @@ impl Config {
         if c.logins.is_empty() && !c.server.trim().is_empty() && !c.username.trim().is_empty() {
             c.remember_login();
         }
+        c.repair_catseye_preset();
         c.modern_modes.split_timers();
         c.follow_applied_version();
         // Movement Rate has two values; a hand-edited other one runs at the game's and is saved as it.
@@ -1215,7 +1221,10 @@ impl Config {
             return Err("Choose files for this server before logging in.".into());
         }
         #[cfg(target_os = "android")]
-        crate::client::horizon::check_owner(dir.as_ref().unwrap_or(&self.game_dir), &self.server)?;
+        crate::client::horizon::check_owner(
+            dir.as_ref().unwrap_or(&self.game_dir),
+            &ServerProfile::from_config(self).host,
+        )?;
         #[cfg(target_os = "android")]
         if crate::client::horizon::incomplete(&dir.as_ref().unwrap_or(&self.game_dir).join("FINAL FANTASY XI")) {
             return Err("Finish the server update in Game files before logging in.".into());

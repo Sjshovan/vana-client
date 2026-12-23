@@ -17,7 +17,7 @@ use std::{
 mod transport;
 static CLIENT: LazyLock<transport::Client> = LazyLock::new(transport::Client::new);
 
-pub(super) const CAT: &str = "connect.catseyexi.com";
+pub(super) const CAT: &str = crate::config::CATSEYE;
 pub(super) const EDEN: &str = "play.edenxi.com";
 const ORIGIN: &str = "https://launcher.catseyexi.com";
 const PARALLEL: usize = 4;

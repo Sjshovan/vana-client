@@ -1,10 +1,12 @@
 //! Touch pages for Android setup and server selection.
 mod dashboard;
 mod pages;
+mod status;
 use super::{distribution, firstrun, folder_pick, horizon, modern};
 use crate::config::{self, Config, ServerProfile};
 use crate::dat::library;
 use egui::{Align2, Color32 as C, FontId, Key, Rect, RichText, Stroke, StrokeKind, Ui, vec2};
+use status::FileState;
 use std::{
     path::{Path, PathBuf},
     sync::Arc,
@@ -19,7 +21,14 @@ fn profiles() -> PathBuf {
 }
 
 fn profile_root(p: &ServerProfile) -> PathBuf {
-    profiles().join(p.key().replace(':', "_"))
+    let root = profiles().join(p.key().replace(':', "_"));
+    if p.key() == distribution::CAT && !root.exists() {
+        let old = profiles().join(config::OLD_CATSEYE);
+        if horizon::installed_source(&old.join("SquareEnix")).as_deref() == Some("catseye:main") {
+            return old;
+        }
+    }
+    root
 }
 
 fn snapshot_root(p: &ServerProfile, dir: &Path) -> PathBuf {
@@ -41,7 +50,7 @@ pub fn selected_name(cfg: &Config) -> String {
     match current.host.as_str() {
         HORIZON => "HorizonXI",
         "play.edenxi.com" => "Eden",
-        "connect.catseyexi.com" => "CatsEyeXI",
+        distribution::CAT => "CatsEyeXI",
         "playonline" => "Retail",
         _ => "Choose server…",
     }
@@ -54,7 +63,7 @@ fn preset(name: &str, host: &str) -> ServerProfile {
 
 fn guide(host: &str) -> Option<(&'static str, &'static str)> {
     match host {
-        "connect.catseyexi.com" => Some((
+        distribution::CAT => Some((
             "Create your character on the CatsEyeXI website before signing in.",
             "https://catseyexi.com/download",
         )),
@@ -73,7 +82,7 @@ pub enum Action {
     Play,
     Manual,
     Toggle(&'static str),
-    Use(ServerProfile, PathBuf),
+    Use(ServerProfile, PathBuf, Option<ServerProfile>),
 }
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
@@ -88,6 +97,7 @@ enum Page {
     Storage,
     Home,
     Details,
+    Edit,
     Custom,
     Folders,
     Manifest,
@@ -104,10 +114,39 @@ struct Form {
     advanced: bool,
 }
 impl Form {
+    fn connection(p: &ServerProfile) -> Self {
+        Self {
+            name: p.name.clone(),
+            host: p.host.clone(),
+            ports: [p.auth, p.data, p.view].map(|x| x.to_string()),
+            advanced: false,
+        }
+    }
+
     fn profile(&self) -> Result<ServerProfile, String> {
-        let port =
-            |n: usize| self.ports[n].trim().parse::<u16>().map_err(|_| "Use a port from 1 to 65535.".to_string());
-        ServerProfile::new(&self.name, &self.host, port(0)?, port(1)?, port(2)?)
+        let host = self.host.trim();
+        if host.is_empty() {
+            return Err("Enter a host or IPv4 address to continue.".into());
+        }
+        if host.eq_ignore_ascii_case(config::OLD_CATSEYE) {
+            return Err("Use server.catseyexi.com for CatsEyeXI.".into());
+        }
+        if host.contains('.')
+            && host.bytes().all(|c| c == b'.' || c.is_ascii_digit())
+            && host.parse::<std::net::Ipv4Addr>().is_err()
+        {
+            return Err("Enter an IPv4 address such as 192.168.1.20.".into());
+        }
+        let name = if self.name.trim().is_empty() { host.chars().take(32).collect() } else { self.name.clone() };
+        let port = |n: usize| {
+            self.ports[n]
+                .trim()
+                .parse::<u16>()
+                .ok()
+                .filter(|&p| p > 0)
+                .ok_or_else(|| format!("{} port must be 1 to 65535.", ["Login", "Data", "View"][n]))
+        };
+        ServerProfile::new(&name, host, port(0)?, port(1)?, port(2)?)
     }
 }
 
@@ -155,6 +194,7 @@ pub struct Picker {
     launcher: bool,
     inspecting: bool,
     ready_cache: Option<(std::time::Instant, bool)>,
+    states: Vec<FileState>,
     resume_update: bool,
     art: Option<egui::TextureHandle>,
     import_profile: bool,
@@ -243,9 +283,21 @@ impl Nav {
     }
 
     fn row_button(&mut self, ui: &mut Ui, u: f32, label: &str, detail: &str, switch: Option<bool>) -> bool {
+        self.row(ui, u, label, detail, switch, None)
+    }
+
+    fn row(
+        &mut self,
+        ui: &mut Ui,
+        u: f32,
+        label: &str,
+        detail: &str,
+        switch: Option<bool>,
+        state: Option<FileState>,
+    ) -> bool {
         let i = self.next;
         self.next += 1;
-        let focused = i == self.row;
+        let focused = ui.is_enabled() && i == self.row;
         let height = if detail.is_empty() { 43. } else { 47. };
         let (rect, response) = ui.allocate_exact_size(vec2(ui.available_width(), height * u), egui::Sense::click());
         if focused && (self.moved || self.count == 0) {
@@ -262,10 +314,15 @@ impl Nav {
             StrokeKind::Inside,
         );
         let left = rect.left_center() + vec2(15. * u, 0.);
-        let text = p.with_clip_rect(
-            Rect::from_min_max(rect.min, rect.max - vec2(if switch.is_some() { 62. * u } else { 28. * u }, 0.))
-                .intersect(p.clip_rect()),
-        );
+        let reserve = if let Some(state) = state {
+            state.badge(&p, rect, u)
+        } else if switch.is_some() {
+            62. * u
+        } else {
+            28. * u
+        };
+        let text =
+            p.with_clip_rect(Rect::from_min_max(rect.min, rect.max - vec2(reserve, 0.)).intersect(p.clip_rect()));
         text.text(
             left - vec2(0., if detail.is_empty() { 0. } else { 9. * u }),
             Align2::LEFT_CENTER,
@@ -297,6 +354,9 @@ impl Nav {
                 vec![at + vec2(-3., -5.) * u, at + vec2(2., 0.) * u, at + vec2(-3., 5.) * u],
                 Stroke::new(1.7 * u, if over { edge } else { dashboard::SKY }),
             );
+        }
+        if !ui.is_enabled() {
+            return false;
         }
         if response.clicked_by(egui::PointerButton::Primary) {
             self.row = i;
@@ -342,7 +402,7 @@ impl Picker {
     pub fn new(cfg: &Config) -> Self {
         let mut private = vec![
             preset("HorizonXI", HORIZON),
-            preset("CatsEyeXI", "connect.catseyexi.com"),
+            preset("CatsEyeXI", distribution::CAT),
             preset("Eden", "play.edenxi.com"),
         ];
         let retail = preset("Retail", RETAIL);
@@ -356,6 +416,8 @@ impl Picker {
             cfg.logins.iter().filter(|l| l.profile.is_empty()).map(|l| &l.server).chain(cfg.server_game_dirs.keys())
         {
             if let Ok(p) = ServerProfile::new(host, host, 54231, 54230, 54001)
+                && p.host != config::OLD_CATSEYE
+                && !cfg.server_connections.values().any(|c| c.host == p.host)
                 && !private.iter().any(|e| e.key() == p.key())
             {
                 private.push(p);
@@ -370,6 +432,7 @@ impl Picker {
             launcher: false,
             inspecting: false,
             ready_cache: None,
+            states: Vec::new(),
             resume_update: false,
             art: None,
             import_profile: false,
@@ -423,6 +486,7 @@ impl Picker {
             Page::Home if self.setup => "Choose a server",
             Page::Home => "Servers",
             Page::Custom => "Custom server",
+            Page::Edit => "Edit connection",
             Page::Details => &self.chosen.name,
             Page::Folders => "Choose game files",
             Page::Manifest => "Server download",
@@ -435,6 +499,7 @@ impl Picker {
     }
     fn enter(&mut self, page: Page) {
         self.page = page;
+        self.states.clear();
         self.resume_update =
             matches!(page, Page::Install | Page::ConfirmBase) && firstrun::ready_to_patch(&self.base_dir());
         if page != Page::Busy {
@@ -486,10 +551,21 @@ impl Picker {
 
     fn folder_for(cfg: &Config, p: &ServerProfile) -> Option<PathBuf> {
         if p.host == RETAIL {
+            let base = status::base_for(p);
+            if !firstrun::install_complete(&cfg.main_ffxi_dir()) && base.is_dir() {
+                return Some(base);
+            }
             return horizon::check_owner(&cfg.game_dir, RETAIL).ok().map(|_| cfg.game_dir.clone());
         }
         if let Some(dir) = cfg.server_game_dirs.get(&p.key()) {
             return Some(dir.clone());
+        }
+        let managed = profile_root(p).join("SquareEnix");
+        if horizon::installed_source(&managed).is_some() {
+            return Some(managed);
+        }
+        if guide(&p.host).is_none() && status::base_for(p).is_dir() {
+            return Some(status::base_for(p));
         }
         if p.host == HORIZON && horizon::installed_source(&cfg.game_dir).as_deref() == Some("") {
             return Some(cfg.game_dir.clone());
@@ -505,12 +581,18 @@ impl Picker {
         Self::folder_for(cfg, &self.chosen)
     }
     fn base_dir(&self) -> PathBuf {
-        let key = self.chosen.key().replace(':', "_");
-        folder_pick::storage_root().join("Game/Vana/Bases").join(key)
+        let base = status::base_for(&self.chosen);
+        if self.chosen.key() == distribution::CAT && !base.exists() {
+            let old = folder_pick::storage_root().join("Game/Vana/Bases").join(config::OLD_CATSEYE);
+            if old.is_dir() {
+                return old;
+            }
+        }
+        base
     }
     fn select(&mut self, folder: &Path) -> Action {
         match checked_folder(folder, &self.chosen) {
-            Ok(dir) => Action::Use(self.chosen.clone(), dir),
+            Ok(dir) => Action::Use(self.chosen.clone(), dir, None),
             Err(e) => {
                 self.note = e;
                 Action::Stay
@@ -574,7 +656,7 @@ impl Picker {
 
     fn install_catseye(&mut self, cfg: &Config) {
         let storage = folder_pick::storage_root();
-        let legacy = storage.join("Game/Vana/Servers").join(self.chosen.key().replace(':', "_"));
+        let legacy = storage.join("Game/Vana/Servers").join(config::OLD_CATSEYE);
         let current = profile_root(&self.chosen);
         let root = if !current.exists() && legacy.exists() { legacy } else { current };
         let main = cfg.main_ffxi_dir();
@@ -780,7 +862,13 @@ impl Picker {
             }
             Page::Home => {
                 self.import_profile = false;
-                if self.nav.button(ui, u, "Retail", "") {
+                if self.states.is_empty() {
+                    self.states = std::iter::once(&self.retail)
+                        .chain(&self.private)
+                        .map(|p| FileState::for_profile(cfg, p))
+                        .collect();
+                }
+                if self.nav.row(ui, u, "Retail", "", None, Some(self.states[0])) {
                     self.home_row = self.nav.row;
                     self.chosen = self.retail.clone();
                     self.source.clear();
@@ -788,6 +876,7 @@ impl Picker {
                     return Action::Stay;
                 }
                 if self.nav.button(ui, u, "Custom server", "") {
+                    self.form = Form::connection(&preset("", ""));
                     self.home_row = self.nav.row;
                     self.go(Page::Custom);
                     return Action::Stay;
@@ -804,9 +893,13 @@ impl Picker {
                     [heading.right_center() + vec2(12. * u, 0.), line.right_center()],
                     Stroke::new(u, C::from_rgb(46, 67, 91)),
                 );
-                for p in &self.private {
-                    let detail = if guide(&p.host).is_some() { "" } else { &p.host };
-                    if self.nav.button(ui, u, &p.name, detail) {
+                for (i, p) in self.private.iter().enumerate() {
+                    let detail = if guide(&p.host).is_some() && !cfg.server_connections.contains_key(&p.key()) {
+                        ""
+                    } else {
+                        &cfg.connection(p).host
+                    };
+                    if self.nav.row(ui, u, &p.name, detail, None, Some(self.states[i + 1])) {
                         self.home_row = self.nav.row;
                         self.chosen = p.clone();
                         self.source.clear();
@@ -816,53 +909,119 @@ impl Picker {
                 }
             }
             Page::Custom => {
-                if self.nav.button(ui, u, "Add from URL", "Use a server owner’s HTTPS profile") {
-                    self.import_profile = true;
-                    self.source.clear();
-                    self.go(Page::Manifest);
-                    return Action::Stay;
-                }
                 let form = &mut self.form;
-                self.nav.text(ui, u, "Server name", &mut form.name, 32);
                 self.nav.text(ui, u, "Host or IPv4 address", &mut form.host, 253);
-                ui.label("For a PC on your Wi-Fi, enter its LAN address. Localhost means this phone.");
+                self.nav.text(ui, u, "Server name (optional)", &mut form.name, 32);
                 if self.nav.button(ui, u, if form.advanced { "Hide ports" } else { "Advanced ports" }, "") {
                     form.advanced = !form.advanced;
-                    return Action::Stay;
                 }
                 if form.advanced {
                     for (s, label) in form.ports.iter_mut().zip(["Login", "Data", "View"]) {
                         self.nav.text(ui, u, label, s, 5);
                     }
                 }
-                if self.nav.button(ui, u, "Choose game files", "") {
-                    match form.profile() {
-                        Err(e) => self.note = e,
-                        Ok(p) => {
-                            self.chosen = self.private.iter().find(|e| e.key() == p.key()).cloned().unwrap_or(p);
-                            self.source.clear();
-                            self.go(Page::Files);
-                        }
+                let valid = form.profile();
+                // Reserve the same line as the host changes between incomplete and
+                // valid. Otherwise actions jump up and down with every dot typed.
+                ui.label(match &valid {
+                    Err(e) => RichText::new(e).color(dashboard::GOLD),
+                    Ok(_) => RichText::new("Choose how to connect.").color(dashboard::MUTE),
+                });
+                let (try_now, files) = ui
+                    .add_enabled_ui(valid.is_ok(), |ui| {
+                        (
+                            self.nav.button(ui, u, "Try this server", "Use installed files and continue to login"),
+                            self.nav.button(ui, u, "Choose game files", "Download, import or select another folder"),
+                        )
+                    })
+                    .inner;
+                if (try_now || files)
+                    && let Ok(p) = valid
+                {
+                    self.chosen = self
+                        .private
+                        .iter()
+                        .find(|e| e.key() == p.key() || cfg.connection(e).key() == p.key())
+                        .cloned()
+                        .unwrap_or(p);
+                    self.source.clear();
+                    if try_now && let Some(dir) = self.try_folder(cfg) {
+                        return self.select(&dir);
                     }
+                    self.go(Page::Files);
+                    if try_now {
+                        self.note =
+                            "No compatible installation found. Choose or download game files to continue.".into();
+                    }
+                    return Action::Stay;
+                }
+                if self.nav.button(ui, u, "Add from URL", "Use a server owner’s HTTPS profile") {
+                    self.import_profile = true;
+                    self.source.clear();
+                    self.go(Page::Manifest);
+                    return Action::Stay;
+                }
+            }
+            Page::Edit => {
+                let p = &self.chosen;
+                ui.label(format!(
+                    "Only the login address changes. {} keeps its installed files and update source.",
+                    p.name
+                ));
+                self.nav.text(ui, u, "Host or IPv4 address", &mut self.form.host, 253);
+                if self.nav.button(ui, u, if self.form.advanced { "Hide ports" } else { "Advanced ports" }, "") {
+                    self.form.advanced = !self.form.advanced;
+                }
+                if self.form.advanced {
+                    for (port, label) in self.form.ports.iter_mut().zip(["Login", "Data", "View"]) {
+                        self.nav.text(ui, u, label, port, 5);
+                    }
+                }
+                let valid = self.form.profile().and_then(|addr| {
+                    if self.private.iter().any(|other| {
+                        other.key() != p.key()
+                            && (other.key() == addr.key() || cfg.connection(other).key() == addr.key())
+                    }) {
+                        Err("That connection already belongs to another server.".to_owned())
+                    } else {
+                        Ok(addr)
+                    }
+                });
+                ui.label(match &valid {
+                    Err(e) => RichText::new(e).color(dashboard::GOLD),
+                    Ok(_) => RichText::new("Sign in separately for a different address.").color(dashboard::MUTE),
+                });
+                let save = ui.add_enabled_ui(valid.is_ok(), |ui| self.nav.button(ui, u, "Save and use", "")).inner;
+                if save && let Ok(addr) = valid {
+                    if let Some(dir) = self.dir(cfg) {
+                        match checked_folder(&dir, p) {
+                            Ok(folder) => return Action::Use(p.clone(), folder, Some(addr)),
+                            Err(error) => self.note = error,
+                        }
+                    } else {
+                        self.note = "Choose game files first.".into();
+                    }
+                }
+                if self.nav.button(ui, u, "Restore default", &p.host) {
+                    self.form = Form::connection(p);
+                    self.note.clear();
                 }
             }
             Page::Details => {
                 let dir = self.dir(cfg);
                 let p = &self.chosen;
                 let retail = p.host == RETAIL;
+                let login = cfg.connection(p);
                 ui.label(
-                    RichText::new(if retail { "PlayOnline".to_owned() } else { p.host.clone() })
+                    RichText::new(if retail { "PlayOnline".to_owned() } else { login.host.clone() })
                         .size(18. * u)
                         .color(dashboard::SKY),
                 );
                 if !retail {
-                    ui.label(format!("Login {}     Data {}     View {}", p.auth, p.data, p.view));
+                    ui.label(format!("Login {}     Data {}     View {}", login.auth, login.data, login.view));
                 }
                 ui.add_space(5. * u);
-                let ready = dir.as_deref().is_some_and(|dir| {
-                    firstrun::install_complete(&dir.join("FINAL FANTASY XI"))
-                        && horizon::check_owner(dir, &p.host).is_ok()
-                });
+                let ready = dir.as_deref().is_some_and(|dir| checked_folder(dir, p).is_ok());
                 if let Some(ref dir) = dir
                     && ready
                     && self.nav.button(ui, u, "Use this server", "")
@@ -871,6 +1030,11 @@ impl Picker {
                 }
                 if self.nav.button(ui, u, if ready { "Manage game files" } else { "Set up game files" }, "") {
                     self.go(Page::Files);
+                    return Action::Stay;
+                }
+                if ready && !retail && self.nav.button(ui, u, "Edit connection", "Change the login host or ports") {
+                    self.form = Form::connection(login);
+                    self.go(Page::Edit);
                     return Action::Stay;
                 }
                 if let Some((msg, url)) = guide(&p.host) {
@@ -1179,7 +1343,10 @@ pub(super) fn checked_folder(folder: &Path, p: &ServerProfile) -> Result<PathBuf
     horizon::check_owner(&dir, &p.host)?;
     if let Some(root) = dir.parent().filter(|r| library::is_profile(r)) {
         let key = p.key().replace(':', "_");
-        if !root.ends_with(&key) && !root.ends_with(format!("{key}_local")) {
+        let old_cat = key == distribution::CAT
+            && root.ends_with(config::OLD_CATSEYE)
+            && horizon::installed_source(&dir).as_deref() == Some("catseye:main");
+        if !root.ends_with(&key) && !root.ends_with(format!("{key}_local")) && !old_cat {
             return Err("That library copy belongs to another connection.".into());
         }
     }
@@ -1190,6 +1357,114 @@ pub(super) fn checked_folder(folder: &Path, p: &ServerProfile) -> Result<PathBuf
 mod tests {
     use super::*;
     use egui::{Event, Key, RawInput};
+
+    fn screen_text(picker: &mut Picker, cfg: &Config) -> Vec<String> {
+        let ctx = egui::Context::default();
+        let draw = |p: &mut Picker| {
+            ctx.run_ui(
+                RawInput {
+                    screen_rect: Some(Rect::from_min_size(egui::Pos2::ZERO, vec2(866., 400.))),
+                    ..Default::default()
+                },
+                |ui| {
+                    p.show(ui.ctx(), cfg);
+                },
+            )
+        };
+        draw(picker).textures_delta.clear();
+        let mut frame = draw(picker);
+        frame.textures_delta.clear();
+        frame
+            .shapes
+            .into_iter()
+            .filter_map(|s| match s.shape {
+                egui::Shape::Text(t) => Some(t.galley.text().to_string()),
+                _ => None,
+            })
+            .collect()
+    }
+
+    #[test]
+    fn catseye_preset_matches_official_ashita_boot_host() {
+        let picker = Picker::new(&Config::default());
+        let cat = picker.private.iter().find(|p| p.name == "CatsEyeXI").unwrap();
+        assert_eq!(cat.host, "server.catseyexi.com");
+    }
+
+    #[test]
+    fn catseye_reuses_the_original_managed_folder_only_for_the_right_server() -> anyhow::Result<()> {
+        let dir = std::env::temp_dir().join(format!("vana-cats-login-{}", std::process::id()));
+        let profile = dir.join("Library/profiles/connect.catseyexi.com");
+        let root = profile.join("SquareEnix");
+        let game = root.join("FINAL FANTASY XI");
+        std::fs::create_dir_all(&game)?;
+        for file in ["VTABLE.DAT", "FTABLE.DAT", "FFXiMain.dll"] {
+            std::fs::write(game.join(file), b"fixture")?;
+        }
+        std::fs::write(profile.join(".vana-rom-v1.json"), b"{}")?;
+        std::fs::write(
+            profile.join(".vana-install.json"),
+            br#"{"format":"vana-zip-1","server":"connect.catseyexi.com","source":"catseye:main","build":1}"#,
+        )?;
+        let cat = preset("CatsEyeXI", distribution::CAT);
+        assert_eq!(checked_folder(&root, &cat), Ok(root.clone()));
+        assert!(checked_folder(&root, &preset("Eden", "play.edenxi.com")).is_err());
+        assert!(checked_folder(&root, &preset("Retail", RETAIL)).is_err());
+        let mut cfg = Config::default();
+        cfg.select_profile(&cat, root);
+        let mut p = Picker::new(&cfg);
+        p.enter(Page::Details);
+        assert!(screen_text(&mut p, &cfg).iter().any(|t| t == "Edit connection"));
+        std::fs::remove_dir_all(dir)?;
+        Ok(())
+    }
+
+    #[test]
+    fn launcher_shows_custom_host_hint_until_valid_and_offers_a_direct_try() -> anyhow::Result<()> {
+        let dir = std::env::temp_dir().join(format!("vana-custom-try-{}", std::process::id()));
+        let game = dir.join("FINAL FANTASY XI");
+        std::fs::create_dir_all(&game)?;
+        for name in ["VTABLE.DAT", "FTABLE.DAT", "FFXiMain.dll"] {
+            std::fs::write(game.join(name), b"base")?;
+        }
+        let cfg = Config { game_dir: dir.clone(), ..Default::default() };
+        let mut p = Picker::new(&cfg);
+        p.enter(Page::Custom);
+        let blank = screen_text(&mut p, &cfg);
+        p.form.host = "192.168.1.20".into();
+        let valid = screen_text(&mut p, &cfg);
+        p.chosen = p.form.profile().unwrap();
+        let folder = p.try_folder(&cfg).expect("use the existing clean base");
+        assert!(
+            matches!(p.select(&folder), Action::Use(profile, path, None) if profile.host == "192.168.1.20" && path == dir)
+        );
+        std::fs::remove_dir_all(dir)?;
+        assert!(blank.iter().any(|t| t.contains("Enter a host")), "{blank:?}");
+        assert_eq!(p.form.profile().unwrap().name, "192.168.1.20");
+        assert!(valid.iter().any(|t| t == "Try this server"), "{valid:?}");
+        Ok(())
+    }
+
+    #[test]
+    fn launcher_shows_install_state() -> anyhow::Result<()> {
+        let dir = std::env::temp_dir().join(format!("vana-launch-status-{}", std::process::id()));
+        let game = dir.join("FINAL FANTASY XI");
+        std::fs::create_dir_all(&game)?;
+        for file in ["VTABLE.DAT", "FTABLE.DAT", "FFXiMain.dll"] {
+            std::fs::write(game.join(file), b"fixture")?;
+        }
+        let cfg = Config { game_dir: dir.clone(), ..Default::default() };
+        let mut p = Picker::new(&cfg);
+        let ready = screen_text(&mut p, &cfg);
+        std::fs::write(dir.join(".vana-installing"), b"")?;
+        p.enter(Page::Home);
+        let partial = screen_text(&mut p, &cfg);
+        std::fs::remove_dir_all(dir)?;
+        assert!(ready.iter().any(|t| t == "Ready"), "{ready:?}");
+        assert!(partial.iter().any(|t| t == "Resume"), "{partial:?}");
+        assert!(!partial.iter().any(|t| t == "Ready"));
+        Ok(())
+    }
 
     fn launcher_key(picker: &mut Picker, cfg: &Config, ctx: &egui::Context, key: Option<Key>) {
         let events = key
@@ -1382,7 +1657,9 @@ mod tests {
                 assert!(labels.contains(&picker.title()), "Missing title for {page:?}");
                 if page == Page::Home {
                     let choices = ["Retail", "Custom server", "Private servers", "HorizonXI", "CatsEyeXI", "Eden"];
-                    assert!(labels.windows(choices.len()).any(|rows| rows == choices), "{labels:?}");
+                    let rows: Vec<_> = labels.iter().copied().filter(|s| choices.contains(s)).collect();
+                    assert_eq!(rows, choices, "{labels:?}");
+                    assert_eq!(labels.iter().filter(|&&s| s == "Set up").count(), 4);
                 }
                 assert!(
                     !labels.iter().any(|s| s.contains("controller") || s.contains("D-pad")),
@@ -1630,12 +1907,64 @@ mod tests {
         assert_eq!(tap(370., 95.), "Retail");
         assert_eq!(tap(60., 32.), "Servers");
         assert_eq!(tap(370., 148.), "Custom server");
-        assert_eq!(tap(370., 95.), "Server download");
-        assert_eq!(tap(60., 32.), "Custom server");
+        // Neither action should start a lookup while the host is empty.
+        assert_eq!(tap(370., 281.), "Custom server");
+        assert_eq!(tap(370., 338.), "Custom server");
         assert_eq!(tap(60., 32.), "Servers");
         assert_eq!(tap(370., 230.), "HorizonXI");
         // Back stays at the upper left of the full page at every depth.
         assert_eq!(tap(60., 32.), "Servers");
+    }
+
+    #[test]
+    fn profile_url_does_not_require_a_custom_host() {
+        let cfg = Config::default();
+        let mut picker = Picker::new(&cfg);
+        picker.enter(Page::Custom);
+        let ctx = egui::Context::default();
+        launcher_key(&mut picker, &cfg, &ctx, None);
+        launcher_key(&mut picker, &cfg, &ctx, Some(Key::ArrowUp));
+        launcher_key(&mut picker, &cfg, &ctx, Some(Key::Enter));
+        assert_eq!(picker.title(), "Server download");
+        launcher_key(&mut picker, &cfg, &ctx, Some(Key::Escape));
+        assert_eq!(picker.page, Page::Custom);
+    }
+
+    #[test]
+    fn typing_a_custom_host_keeps_keyboard_and_form_in_place() {
+        let cfg = Config::default();
+        let mut picker = Picker::new(&cfg);
+        picker.enter(Page::Custom);
+        let ctx = egui::Context::default();
+        launcher_key(&mut picker, &cfg, &ctx, None);
+        launcher_key(&mut picker, &cfg, &ctx, Some(Key::Enter));
+        let mut action_y = None;
+        for ch in "192.168.1.2".chars() {
+            let mut frame = ctx.run_ui(
+                RawInput {
+                    screen_rect: Some(Rect::from_min_size(egui::Pos2::ZERO, vec2(866., 400.))),
+                    events: vec![Event::Text(ch.to_string())],
+                    ..Default::default()
+                },
+                |ui| {
+                    assert!(matches!(picker.show(ui.ctx(), &cfg), Action::Stay));
+                },
+            );
+            frame.textures_delta.clear();
+            let mut ime = frame.platform_output.ime.expect("keyboard stays open");
+            assert!(!super::super::android_keyboard_tap(&mut ime, None));
+            assert!(!ime.should_interrupt_composition);
+            let y = frame
+                .shapes
+                .iter()
+                .find_map(|s| match &s.shape {
+                    egui::Shape::Text(t) if t.galley.text() == "Try this server" => Some(t.pos.y),
+                    _ => None,
+                })
+                .expect("action visible");
+            assert_eq!(*action_y.get_or_insert(y), y);
+        }
+        assert_eq!(picker.form.host, "192.168.1.2");
     }
 
     #[test]

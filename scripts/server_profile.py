@@ -52,7 +52,7 @@ def profile(name, host, url, paths):
         raise ValueError("Supply a public HTTPS folder URL without credentials or query parameters")
     if not 1 <= len(name.strip()) <= 32 or not name.isprintable():
         raise ValueError("Supply a printable name of 1–32 characters")
-    if (len(host) > 253 or host.lower() in {"playonline", "play.horizonxi.com", "connect.catseyexi.com", "play.edenxi.com"}
+    if (len(host) > 253 or host.lower() in {"playonline", "play.horizonxi.com", "connect.catseyexi.com", "server.catseyexi.com", "play.edenxi.com"}
             or any(not re.fullmatch(r"[a-zA-Z0-9](?:[a-zA-Z0-9-]{0,61}[a-zA-Z0-9])?", s) for s in host.split("."))):
         raise ValueError("Use a custom DNS hostname or IPv4 address without a port")
     if not 1 <= len(paths) <= 512 or len({p.name.lower() for p in paths}) != len(paths):
