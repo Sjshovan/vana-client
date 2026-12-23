@@ -80,7 +80,7 @@ mod write {
         let d: u16 = dir.parse().ok()?;
         let f: u16 = file.parse().ok()?;
         if it.next().is_some()
-            || !(1..=10).contains(&rom)
+            || !(1..=crate::dat::MAX_ROM).contains(&rom)
             || d >= 512
             || f >= 128
             || (!suffix.is_empty() && (rom == 1 || suffix != rom.to_string()))

@@ -74,6 +74,8 @@ impl<T: Sync + 'static> DllTable<T> {
     }
 }
 
+const MAX_ROM: u8 = 10;
+
 /// `VTABLE{n}.DAT` holds one byte per file id (the ROM number when present);
 /// `FTABLE{n}.DAT` a u16 per id: `dir << 7 | file`.
 pub struct DatIndex {
@@ -95,11 +97,11 @@ impl DatIndex {
     /// Read the selected installation alone, even while a different server's overlays are active.
     pub fn open_stock(ffxi_dir: &Path) -> Result<Self> {
         let mut entries: Vec<(u8, u16)> = Vec::new();
-        for rom in 1..=10u8 {
-            let (dir, suffix) = if rom == 1 {
+        for table in 1..=MAX_ROM {
+            let (dir, suffix) = if table == 1 {
                 (ffxi_dir.to_path_buf(), String::new())
             } else {
-                (ffxi_dir.join(format!("ROM{rom}")), rom.to_string())
+                (ffxi_dir.join(format!("ROM{table}")), table.to_string())
             };
             let vpath = dir.join(format!("VTABLE{suffix}.DAT"));
             if !vpath.exists() {
@@ -113,10 +115,15 @@ impl DatIndex {
             if entries.len() < v.len() {
                 entries.resize(v.len(), (0, 0));
             }
-            for (id, &present) in v.iter().enumerate() {
-                if present != 0 {
-                    entries[id] = (rom, u16::from_le_bytes([f[id * 2], f[id * 2 + 1]]));
+            // A later table can refer back to an earlier ROM. Keep the paired FTABLE offset.
+            for (id, &target_rom) in v.iter().enumerate() {
+                if target_rom == 0 {
+                    continue;
                 }
+                if target_rom > MAX_ROM {
+                    bail!("{}: resource {id} references unsupported ROM {target_rom}", vpath.display());
+                }
+                entries[id] = (target_rom, u16::from_le_bytes([f[id * 2], f[id * 2 + 1]]));
             }
         }
         if entries.is_empty() {
@@ -353,6 +360,65 @@ mod tests {
         fs::write(dir.join("Library/profiles/one/.vana-rom-v1.json"), br#"{"65537":"../escape"}"#)?;
         assert!(DatIndex::open_stock(a.root()).is_err());
         fs::remove_dir_all(dir)?;
+        Ok(())
+    }
+
+    #[test]
+    fn repeated_vtable_entry_reads_the_rom_named_by_the_byte() -> Result<()> {
+        use std::fs;
+        let root = std::env::temp_dir().join(format!("vana-repeated-rom-{}", std::process::id()));
+        fs::create_dir(&root)?;
+        fs::create_dir_all(root.join("ROM/27"))?;
+        fs::write(root.join("ROM/27/103.DAT"), b"original")?;
+        fs::write(root.join("VTABLE.DAT"), [1])?;
+        fs::write(root.join("FTABLE.DAT"), [0xe7, 0x0d])?;
+        let later = root.join("ROM9");
+        fs::create_dir(&later)?;
+        fs::write(later.join("VTABLE9.DAT"), [1])?;
+        fs::write(later.join("FTABLE9.DAT"), [0xe7, 0x0d])?;
+        let result = DatIndex::open_stock(&root)?.read(0);
+        fs::remove_dir_all(root)?;
+        assert_eq!(result?, b"original");
+        Ok(())
+    }
+
+    #[test]
+    fn shared_index_keeps_the_offset_from_the_winning_pair() -> Result<()> {
+        use std::fs;
+        let dir = std::env::temp_dir().join(format!("vana-cross-table-{}", std::process::id()));
+        fs::create_dir(&dir)?;
+        let root = dir.join("Library/profiles/test");
+        let game = root.join("SquareEnix/FINAL FANTASY XI");
+        let later = game.join("ROM9");
+        fs::create_dir_all(&later)?;
+        fs::write(game.join("VTABLE.DAT"), [1, 1])?;
+        fs::write(game.join("FTABLE.DAT"), [2, 0, 2, 0])?;
+        fs::write(later.join("VTABLE9.DAT"), [1, 0])?;
+        fs::write(later.join("FTABLE9.DAT"), [3, 0, 0, 0])?;
+        let mut writer = library::Writer::open(&root)?;
+        writer.put(Path::new("ROM/0/2.DAT"), &mut &b"base"[..])?;
+        writer.put(Path::new("ROM/0/3.DAT"), &mut &b"override"[..])?;
+        writer.commit()?;
+        let index = DatIndex::open_stock(&game)?;
+        let overridden = index.read(0);
+        let retained = index.read(1);
+        fs::remove_dir_all(dir)?;
+        assert_eq!(overridden?, b"override");
+        assert_eq!(retained?, b"base");
+        Ok(())
+    }
+
+    #[test]
+    fn unsupported_rom_reports_the_table_and_resource() -> Result<()> {
+        use std::fs;
+        let root = std::env::temp_dir().join(format!("vana-invalid-rom-{}", std::process::id()));
+        fs::create_dir(&root)?;
+        fs::write(root.join("VTABLE.DAT"), [0, 11])?;
+        fs::write(root.join("FTABLE.DAT"), [0; 4])?;
+        let result = DatIndex::open_stock(&root);
+        fs::remove_dir_all(root)?;
+        let error = result.err().expect("unsupported ROM accepted").to_string();
+        assert!(error.contains("VTABLE.DAT") && error.contains("resource 1") && error.contains("ROM 11"), "{error}");
         Ok(())
     }
 
