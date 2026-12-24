@@ -9,6 +9,8 @@ in Rust.
 My goal is to continue their work by fixing bugs, adding features, and making XI more comfortable to
 play on a phone without a controller or keyboard.
 
+**[Download the Android APK · 1.0.17-sj59](https://github.com/Sjshovan/vana-client/releases/download/android-v1.0.17-sj59/vana-client-android-aarch64.apk)** · [Release notes and checksum](https://github.com/Sjshovan/vana-client/releases/tag/android-v1.0.17-sj59)
+
 <p align="center">
   <a href="https://ko-fi.com/T8V12CVV2B" target="_blank" rel="noopener noreferrer">
     <img src="https://storage.ko-fi.com/cdn/kofi5.png?v=6" height="36" alt="Buy me a Coffee +1 on Ko-fi">
@@ -23,15 +25,17 @@ play on a phone without a controller or keyboard.
 
 ## What this fork adds
 
-- **[Android launcher and server profiles](docs/android-server-installs.md)** are in the source preview.
-  Use touch to choose a server, check or update its files, adjust settings, then tap **Play now**.
+- **[Android launcher and server profiles](docs/android-server-installs.md)** let you choose a server,
+  install or update its files, adjust settings, then tap **Play now**. Phoenix and Supernova can
+  use the same Square Enix base, including its sound and movie files.
   **Custom server → Add from URL** accepts a server owner's download profile. The CatsEyeXI installer
   has been tested on a Galaxy S24 Ultra. [Eden requires its own bootloader](https://edenxi.com/rules).
 - **[LoTekkie’s Tools](docs/gamepad.md#android-touch-controller)** puts Gamepad, Navigator and Mini Map
   in one drawer. Tap the grid tab to open it or drag it to any edge. The gear next to **About** lets
   you preview drawer opacity and turn on **All Maps** (off by default).
 - **[PS2-style touch controls](docs/gamepad.md#android-touch-controller)** include two analogue sticks, a D-pad,
-  face buttons and shoulder buttons. Move, resize or remap controls and adjust their opacity. Tap L2 or R2
+  face buttons and shoulder buttons. Choose fixed or floating sticks. Move, hide, resize or remap
+  individual controls and adjust their opacity. Tap L2 or R2
   to toggle a macro palette, or switch to **Hold** in the pad editor.
 - **[Speech-to-text](docs/gamepad.md#keyboard-and-dictation-on-android)** turns “party hello” into
   `/party hello` and “emote wave” into `/wave`. Vana uses the game's commands and zone names to correct
@@ -56,13 +60,13 @@ features as I go.
 
 ## Getting started on Android
 
-For the launcher and latest Navigator changes, [build the ARM64 APK](android/README.md#building)
-from the `android` branch. The [sj12 release](https://github.com/Sjshovan/vana-client/releases/tag/android-v1.0.17-sj12)
-predates the launcher. You’ll need a Vulkan-capable Android device and
-your own FINAL FANTASY XI game files. The APK contains no game data.
+Open the downloaded APK on an ARM64 Android device with Vulkan support and tap **Install**.
+If you already use a public SJ release, install the update over it to keep your settings.
+You can also [build from source](android/README.md#building). The APK contains no game data.
 
 Follow the [Android setup guide](docs/installing-android.md#2-grant-all-files-access) to grant storage access.
-If you already have an installation updated for your server, choose **Existing install** and select the
+Tap **Choose server** and select **Install** on a supported server.
+If you already have an installation updated for your server, choose **Choose existing folder** and select the
 folder that contains `FINAL FANTASY XI`. You can also use this option if the built-in installer fails to
 unpack the archives. Avoid using the unpatched 2019 installer files directly. Their command IDs can
 cause a typed command or macro to run a different action.
