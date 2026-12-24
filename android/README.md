@@ -6,13 +6,13 @@ The APK does **not** ship FINAL FANTASY XI game data. Square Enix’s install is
 
 `game_dir` is the folder that **contains** `FINAL FANTASY XI` (the same as a Windows install’s `PlayOnline\SquareEnix` or similar). Inside that folder the client looks for `FINAL FANTASY XI/VTABLE.DAT` and the rest of the retail files.
 
-On first launch, follow these two steps.
+On first launch, choose a server under **Servers**. Use **Game files** for [server installations and updates](../docs/android-server-installs.md), including HorizonXI.
 
-1. Under **All files access**, tap **Open settings** and allow vana-client to access the game files on shared storage.
-2. Choose the game files to use by default.
-   - **Download Square Enix files** downloads, unpacks and patches the game before setup finishes.
-   - For a [server installation](../docs/android-server-installs.md), choose **HorizonXI install / update** or **Server profile…** and use a separate folder. The server installer checks the IDs for `/heal`, `/yes`, `/no` and `/wave` in the installed DLL. Other commands can still differ.
-   - **Existing install** lets you select the folder containing `FINAL FANTASY XI`. This option skips the command check. Use files updated for your server. The unpatched 2019 files can trigger unintended actions.
+For a manual installation or recovery, open **Settings → Advanced setup**. Under **All files access**, tap **Open settings** if access is inactive.
+
+- **Download Square Enix files** downloads, unpacks and patches the original game. Use **Browse install folder** to choose where it goes.
+- **Existing install** lets you select the folder containing `FINAL FANTASY XI`. Choose **Use these files** to accept it. This skips the server installer's command check, so use files updated for your server.
+- **Back** returns to the launcher without accepting a folder. Completing setup also returns to the launcher. Choose **Play** when ready.
 
 **Config → Game data** on the title screen changes the folder later. Config, mods, logs and caches stay in app storage.
 

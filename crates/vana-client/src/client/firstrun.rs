@@ -269,7 +269,11 @@ enum Stage {
 pub enum Action {
     #[cfg(target_os = "android")]
     Servers,
+    /// Leave manual setup without accepting the displayed folder.
+    #[cfg(target_os = "android")]
+    Back,
     None,
+    #[cfg(not(target_os = "android"))]
     Quit,
     /// The download starts in this folder: the config keeps it, so a resumed start finds it.
     Begin(PathBuf),

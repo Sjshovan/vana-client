@@ -16705,6 +16705,12 @@ impl App {
             match fr.ui(ctx, self.modern.as_ref().filter(|_| self.cfg.modern_ui)) {
                 #[cfg(target_os = "android")]
                 firstrun::Action::Servers => self.server_picker = Some(server_picker::Picker::setup(&self.cfg)),
+                #[cfg(target_os = "android")]
+                firstrun::Action::Back => {
+                    self.first_run = None;
+                    self.server_picker = Some(server_picker::Picker::dashboard(&self.cfg));
+                }
+                #[cfg(not(target_os = "android"))]
                 firstrun::Action::Quit => self.exit_requested = true,
                 firstrun::Action::Ready => {
                     let dir = fr.game_dir().to_path_buf();

@@ -2,7 +2,6 @@
 //! (with automatic cleanup) or pick an existing install on the device.
 
 use super::{Action, Stage, closing_note, existing, install_complete, install_incomplete_detail, needs_recovery, set};
-use crate::client::horizon::{Choice, Installer};
 use crate::install::Progress;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::Ordering;
@@ -126,7 +125,6 @@ pub struct FirstRun {
     /// The folder that will hold `FINAL FANTASY XI`, as typed.
     path_input: String,
     browse: Option<Browse>,
-    installer: Option<Installer>,
     /// Folder the in-app list is showing while `browse` is set.
     browser_at: PathBuf,
     note: String,
@@ -145,17 +143,17 @@ impl FirstRun {
         existing(&pick).ok()
     }
 
-    fn try_start(&mut self, action: &mut Action) {
+    fn use_files(&mut self, action: &mut Action) {
         self.note.clear();
         if !crate::android_fs::has_all_files_access() {
-            self.note = "Turn on All files access (step 1), then tap Start.".into();
+            self.note = "Turn on All files access (step 1), then choose Use these files.".into();
             return;
         }
         let typed = PathBuf::from(self.path_input.trim());
         let pick = if typed.as_os_str().is_empty() { self.game_dir.clone() } else { typed };
         match existing(&pick) {
             Ok(game_dir) => {
-                log::info!("starting with game files in {}", game_dir.display());
+                log::info!("using game files in {}", game_dir.display());
                 crate::android_fs::mark_setup_done(&game_dir);
                 self.path_input = game_dir.display().to_string();
                 self.game_dir = game_dir;
@@ -188,7 +186,6 @@ impl FirstRun {
             stage: Arc::new(Mutex::new(stage)),
             progress: Arc::new(Progress::default()),
             browse: None,
-            installer: None,
             browser_at: crate::client::folder_pick::storage_root(),
             note: String::new(),
             wipe_confirm: None,
@@ -336,17 +333,17 @@ impl FirstRun {
             Browse::Existing => {
                 self.path_input = dir.display().to_string();
                 if !crate::android_fs::has_all_files_access() {
-                    self.note = "Turn on All files access (step 1), then tap Start.".into();
+                    self.note = "Turn on All files access (step 1) to use this folder.".into();
                 } else {
                     match existing(dir) {
                         Ok(game_dir) => {
                             log::info!("picked game files in {}", game_dir.display());
                             self.path_input = game_dir.display().to_string();
                             self.game_dir = game_dir;
-                            self.note = "Folder set — tap Start.".into();
+                            self.note.clear();
                         }
                         Err(e) => {
-                            self.note = format!("{e:#} Tap Start to try this path, or pick a parent folder.");
+                            self.note = format!("{e:#}");
                         }
                     }
                 }
@@ -407,10 +404,7 @@ impl FirstRun {
         let recovery = matches!(&*self.stage.lock().unwrap(), Stage::Recovery);
         let mut action = Action::None;
         let viewport = firstrun_viewport(ctx);
-        let ask = failed.is_none() && !working && !recovery;
-        let pin_start = ask && self.browse.is_none() && self.installer.is_none();
-        let pin_recovery_footer = recovery && !wiping;
-        let pin_footer = failed.is_some() || pin_start || pin_recovery_footer;
+        let pin_footer = !working && !wiping && self.browse.is_none();
         let footer_reserve = if pin_footer { FIRSTRUN_FOOTER_H } else { 0.0 };
         let body_scroll = (viewport.height() - FIRSTRUN_HEADER_H - FIRSTRUN_FRAME_VPAD - footer_reserve).max(64.0);
         ctx.layer_painter(egui::LayerId::background()).rect_filled(
@@ -418,7 +412,7 @@ impl FirstRun {
             0.0,
             egui::Color32::from_rgb(0x12, 0x14, 0x22),
         );
-        egui::Area::new(egui::Id::new("first run")).fixed_pos(viewport.min).show(ctx, |ui| {
+        egui::Area::new(egui::Id::unique("first run")).fixed_pos(viewport.min).show(ctx, |ui| {
             ui.set_width(viewport.width());
             ui.set_min_height(viewport.height());
             egui::Frame::new()
@@ -443,30 +437,30 @@ impl FirstRun {
                             .show(ui, |ui| {
                                 ui.set_width(ui.available_width());
                                 match (&failed, working, recovery) {
-                                    (Some(e), _, _) => self.failed_body(ui, e),
+                                    (Some(e), _, _) => self.failed_body(ui, e, &mut action),
                                     (None, true, _) => self.progress_ui(ui),
-                                    (None, false, true) => self.recovery_body(ui),
+                                    (None, false, true) => {
+                                        self.recovery_body(ui);
+                                        if !wiping {
+                                            self.recovery_actions(ui, &mut action);
+                                        }
+                                    }
                                     (None, false, false) => self.ask_ui_scroll(ui, &mut action),
                                 }
                             });
-                        if let Some(e) = &failed {
-                            self.failed_actions(ui, e, &mut action);
-                        } else if pin_recovery_footer {
-                            self.recovery_actions(ui, &mut action);
-                        } else if pin_start {
-                            self.ask_ui_start_row(ui, &mut action);
+                        if pin_footer && matches!(action, Action::None) && !self.wipe_running() {
+                            ui.add_space(8.0);
+                            if ui.button(egui::RichText::new("Back").size(18.0)).clicked()
+                                || ctx.input(|i| i.key_pressed(egui::Key::Escape))
+                            {
+                                action = Action::Back;
+                            }
                         }
                     });
                 });
         });
         ctx.request_repaint_after(std::time::Duration::from_millis(if working || wiping { 250 } else { 16 }));
         action
-    }
-
-    fn can_start(&self) -> bool {
-        crate::android_fs::poll_all_files_access().unwrap_or(false)
-            && !self.wipe_running()
-            && self.resolved_game_dir().is_some()
     }
 
     fn check_install_complete(&mut self, action: &mut Action) {
@@ -587,25 +581,10 @@ impl FirstRun {
                 *self.stage.lock().unwrap() = Stage::Ask;
                 self.note.clear();
             }
-            if ui.button("Quit").clicked() {
-                *action = Action::Quit;
-            }
         });
     }
 
     fn ask_ui_scroll(&mut self, ui: &mut egui::Ui, action: &mut Action) {
-        if let Some(installer) = &mut self.installer {
-            match installer.show(ui) {
-                Choice::Back => self.installer = None,
-                Choice::Stay => {}
-                Choice::Use(dir) => {
-                    self.path_input = dir.display().to_string();
-                    self.installer = None;
-                    self.try_start(action);
-                }
-            }
-            return;
-        }
         if self.folder_browser(ui) {
             return;
         }
@@ -626,26 +605,16 @@ impl FirstRun {
         });
         ui.add_space(10.0);
         ui.label(step("Step 2"));
-        if ui.add_enabled(all_files && !self.wipe_running(), egui::Button::new("Choose a server")).clicked() {
-            *action = Action::Servers;
-            return;
-        }
-        ui.label(
-            egui::RichText::new("Select existing files or install a separate copy. Your first selection becomes the default. Use Account > Game files to choose files for a server.")
-                .size(13.0),
-        );
-        ui.add_space(6.0);
+        let available = all_files && !self.wipe_running();
         ui.horizontal_wrapped(|ui| {
-            let can_download = all_files && !self.wipe_running() && self.resolved_game_dir().is_none();
-            if ui.add_enabled(can_download, egui::Button::new("Download Square Enix files")).clicked() {
+            if available && self.resolved_game_dir().is_some() {
+                if ui.button("Use these files").clicked() {
+                    self.use_files(action);
+                }
+            } else if ui.add_enabled(available, egui::Button::new("Download Square Enix files")).clicked() {
                 *action = self.begin_download();
             }
-            for (title, custom) in [("HorizonXI install / update", false), ("Server profile…", true)] {
-                if ui.add_enabled(all_files && !self.wipe_running(), egui::Button::new(title)).clicked() {
-                    self.installer = Some(Installer::new(custom, &install_parent));
-                }
-            }
-            if ui.button("Existing install").clicked() {
+            if ui.add_enabled(available, egui::Button::new("Existing install")).clicked() {
                 self.note = "Choose the folder that contains FINAL FANTASY XI.".into();
                 self.open_browser(Browse::Existing, &install_parent);
             }
@@ -654,7 +623,7 @@ impl FirstRun {
             ui.label(egui::RichText::new(&self.note).size(13.0).color(egui::Color32::from_rgb(0xe0, 0xa0, 0x70)));
         }
         ui.add_space(8.0);
-        self.ask_ui_install_to(ui, &install_parent);
+        ui.add_enabled_ui(available, |ui| self.ask_ui_install_to(ui, &install_parent));
     }
 
     fn ask_ui_install_to(&mut self, ui: &mut egui::Ui, install_parent: &Path) {
@@ -669,7 +638,7 @@ impl FirstRun {
 
     fn ask_ui_wipe_install(&mut self, ui: &mut egui::Ui, install_parent: &Path) {
         if crate::client::horizon::managed(&install_parent.join("FINAL FANTASY XI")) {
-            ui.label("Server files are managed separately. Choose the matching installer above.");
+            ui.label("Manage server files in Game files on the launcher.");
             return;
         }
         if self.wipe_running() {
@@ -717,22 +686,6 @@ impl FirstRun {
         }
     }
 
-    fn ask_ui_start_row(&mut self, ui: &mut egui::Ui, action: &mut Action) {
-        ui.add_space(8.0);
-        ui.horizontal(|ui| {
-            if ui.button("Quit").clicked() {
-                *action = Action::Quit;
-            }
-            let start = ui.add_enabled(self.can_start(), egui::Button::new(egui::RichText::new("Start").size(18.0)));
-            if start.clicked() {
-                self.try_start(action);
-            }
-        });
-        if !crate::android_fs::poll_all_files_access().unwrap_or(false) {
-            ui.label(egui::RichText::new("All files access must be Active before Start.").size(12.0).weak());
-        }
-    }
-
     fn progress_ui(&self, ui: &mut egui::Ui) {
         let p = &self.progress;
         let (done, total) = (p.done.load(Ordering::Relaxed), p.total.load(Ordering::Relaxed));
@@ -757,12 +710,9 @@ impl FirstRun {
         );
     }
 
-    fn failed_body(&mut self, ui: &mut egui::Ui, failed: &str) {
+    fn failed_body(&mut self, ui: &mut egui::Ui, failed: &str, action: &mut Action) {
         ui.label("It did not finish:");
         ui.label(egui::RichText::new(failed).weak().size(13.0));
-    }
-
-    fn failed_actions(&mut self, ui: &mut egui::Ui, _failed: &str, action: &mut Action) {
         ui.add_space(8.0);
         ui.horizontal_wrapped(|ui| {
             if ui.button("Try again").clicked() {
@@ -773,9 +723,6 @@ impl FirstRun {
                 *self.stage.lock().unwrap() = Stage::Recovery;
                 self.note.clear();
             }
-            if ui.button("Quit").clicked() {
-                *action = Action::Quit;
-            }
         });
     }
 }
@@ -783,6 +730,54 @@ impl FirstRun {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn advanced_setup_has_only_original_files_and_returns_to_launcher() {
+        let ctx = egui::Context::default();
+        let mut setup = FirstRun::manual(PathBuf::from("/storage/emulated/0/empty-setup-fixture"));
+        let mut frame = |events| {
+            let mut action = Action::None;
+            let input = egui::RawInput {
+                screen_rect: Some(egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(800., 400.))),
+                events,
+                ..Default::default()
+            };
+            let mut output = ctx.run_ui(input, |ui| action = setup.ui(ui.ctx(), None));
+            output.textures_delta.clear();
+            let labels: Vec<_> = output
+                .shapes
+                .iter()
+                .filter_map(|s| match &s.shape {
+                    egui::Shape::Text(t) => Some((t.galley.text().to_string(), t.pos + t.galley.size() * 0.5)),
+                    _ => None,
+                })
+                .collect();
+            (action, labels)
+        };
+        frame(vec![]);
+        let (_, labels) = frame(vec![]);
+        for text in ["Download Square Enix files", "Existing install", "Browse install folder", "Back"] {
+            assert!(labels.iter().any(|(s, _)| s == text), "{labels:?}");
+        }
+        assert!(!labels.iter().any(|(s, _)| s.contains("HorizonXI")
+            || s.contains("Server profile")
+            || matches!(s.as_str(), "Choose a server" | "Start" | "Quit")));
+        let pos = labels.iter().find(|(s, _)| s == "Back").unwrap().1;
+        assert!(pos.y > 340. && pos.y < 400.);
+        let tap = |pressed| {
+            vec![
+                egui::Event::PointerMoved(pos),
+                egui::Event::PointerButton {
+                    pos,
+                    pressed,
+                    button: egui::PointerButton::Primary,
+                    modifiers: Default::default(),
+                },
+            ]
+        };
+        frame(tap(true));
+        assert!(matches!(frame(tap(false)).0, Action::Back));
+    }
 
     #[test]
     fn default_install_dir_matches_emulated_and_sdcard_aliases() {
