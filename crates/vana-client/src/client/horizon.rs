@@ -881,6 +881,7 @@ fn torrent(a: &Archive, dir: &Path, progress: &Progress) -> Result<PathBuf> {
     use librqbit::{AddTorrent, AddTorrentOptions, DhtSessionConfig, Session, SessionOptions};
     let file = a.url.split('&').find_map(|s| s.strip_prefix("dn=")).context("Missing ZIP name")?;
     let path = checked(dir, Path::new(file))?;
+    crate::android_fs::init_tracker_tls().context("Could not prepare Android certificate checks for trackers")?;
     tokio::runtime::Builder::new_multi_thread().worker_threads(2).enable_all().build()?.block_on(async {
         let opts = SessionOptions {
             dht: Some(DhtSessionConfig { persistence: None, ..Default::default() }),

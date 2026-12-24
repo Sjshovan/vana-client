@@ -97,6 +97,9 @@ windows-sys = { version = "0.61.2", features = ["Win32_System_Time", "Win32_Foun
 
 [target."cfg(target_os = \"android\")".dependencies]
 librqbit = { version = "9.1.0", default-features = false, features = ["rust-tls", "disable-upload"] }
+# Use the same verifier and JNI types as librqbit's reqwest client.
+rustls-platform-verifier = "0.7.1"
+jni_verifier = { package = "jni", version = "0.22" }
 # winit's NativeActivity glue (the patched winit also takes the controllers off its input queue).
 winit = { version = "0.30.13", features = ["android-native-activity"] }
 android_log-sys = "0.3"

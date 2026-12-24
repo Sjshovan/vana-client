@@ -64,6 +64,33 @@ pub fn with_activity<R>(f: impl FnOnce(&mut JNIEnv<'_>, &JObject<'_>) -> anyhow:
     result
 }
 
+/// HTTPS trackers use Android's trust store. The verifier retains the application
+/// context, so a recreated activity is never kept alive by an ongoing download.
+pub fn init_tracker_tls() -> anyhow::Result<()> {
+    use jni_verifier::{EnvUnowned, Outcome, objects::JObject};
+
+    with_activity(|env, activity| {
+        env.with_local_frame(8, |env| {
+            let context =
+                env.call_method(activity, "getApplicationContext", "()Landroid/content/Context;", &[])?.l()?;
+            anyhow::ensure!(!context.is_null(), "No Android application context");
+            // SAFETY: bridge the app's jni 0.21 frame to the verifier's jni 0.22.
+            // The thread stays attached and ownership of this local reference
+            // passes once, inside the same frame, before it is popped.
+            let mut borrowed = unsafe { EnvUnowned::from_raw(env.get_raw().cast()) };
+            let result = borrowed.with_env(|env| {
+                let app = unsafe { JObject::from_raw(env, context.into_raw().cast()) };
+                rustls_platform_verifier::android::init_with_env(env, app)
+            });
+            match result.into_outcome() {
+                Outcome::Ok(()) => Ok(()),
+                Outcome::Err(e) => Err(e.into()),
+                Outcome::Panic(_) => anyhow::bail!("Android certificate verifier failed to start"),
+            }
+        })
+    })
+}
+
 /// Android 11+'s All files access (`MANAGE_EXTERNAL_STORAGE`): the game files and installer volumes are read and
 /// written as plain paths on shared storage.
 pub fn has_all_files_access() -> bool {
