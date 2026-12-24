@@ -3,7 +3,10 @@ package org.vanaclient;
 import android.app.Dialog;
 import android.os.Build;
 import android.graphics.Typeface;
+import android.graphics.drawable.ColorDrawable;
 import android.graphics.drawable.GradientDrawable;
+import android.graphics.drawable.InsetDrawable;
+import android.graphics.drawable.StateListDrawable;
 import android.text.Editable;
 import android.text.InputFilter;
 import android.text.InputType;
@@ -35,8 +38,10 @@ import java.util.TreeMap;
 
 /** Destination browser, shared by Classic and Modern. The game owns the area names and ranking. */
 final class NavigatorPicker extends Dialog {
-    private static final int INK = 0xff0c1824, FIELD = 0xff193040, AQUA = 0xff5ee3d0;
-    private static final int TEXT = 0xffe6f2f8, MUTED = 0xffa0bbcb, GOLD = 0xffffcc70;
+    // Same surfaces, type and accent as assets/navigator/panel.lua.
+    private static final int INK = 0xff0d1528, FIELD = 0xff1b2e48, AQUA = 0xff8ff3ff;
+    private static final int TEXT = 0xffe9f2ff, MUTED = 0xff9fbac9, GOLD = 0xffffcc70;
+    private static final int RULE = 0xff2b3d54, PRESSED = 0xff254260, EDGE = 0x8836e2ff;
     private static final String LOCAL = "Nearby", ALL = "All zones";
     private final long id;
     private final int here;
@@ -132,6 +137,10 @@ final class NavigatorPicker extends Dialog {
         LinearLayout page = strip(LinearLayout.VERTICAL);
         page.setPadding(dp(22), dp(10), dp(22), dp(8));
         page.setBackgroundColor(INK);
+        View accent = new View(owner);
+        accent.setBackground(new GradientDrawable(GradientDrawable.Orientation.LEFT_RIGHT,
+                new int[]{0xff36e2ff, 0xff477fff, 0xffa36cff, 0xffff68bf}));
+        page.addView(accent, row(2));
         LinearLayout top = strip(LinearLayout.HORIZONTAL);
         if (rename) {
             top.addView(text(data.optBoolean("saving") ? "Save location" : "Rename pin", 20, TEXT, true), flex());
@@ -139,6 +148,10 @@ final class NavigatorPicker extends Dialog {
             for (String name : new String[]{"Zones","NPCs","Missions","Quests","Players"}) {
                 TextView tab = text(name, 15, TEXT, true);
                 tab.setGravity(Gravity.CENTER);
+                tab.setSingleLine();
+                tab.setAutoSizeTextTypeUniformWithConfiguration(12, 15, 1, android.util.TypedValue.COMPLEX_UNIT_SP);
+                // The highlight stays compact without shrinking the touch target.
+                tab.setBackground(new InsetDrawable(feedback(false), dp(2), dp(7), dp(2), dp(7)));
                 tab.setOnClickListener(v -> browse(name, ""));
                 tabs.put(name, tab);
                 top.addView(tab, flex());
@@ -147,10 +160,10 @@ final class NavigatorPicker extends Dialog {
         back = action("Back to map", false);
         back.setOnClickListener(v -> goBack());
         top.addView(back);
-        page.addView(top, row(46));
+        page.addView(top, row(48));
 
         LinearLayout bar = strip(LinearLayout.HORIZONTAL);
-        bar.setBackground(fill(FIELD));
+        bar.setBackground(fill(FIELD, RULE));
         input = new EditText(activity);
         input.setBackground(null);
         input.setSingleLine(true);
@@ -171,15 +184,15 @@ final class NavigatorPicker extends Dialog {
         ImageButton mic = new ImageButton(activity);
         mic.setContentDescription(rename ? "Dictate pin name" : "Speak destination");
         mic.setImageResource(android.R.drawable.ic_btn_speak_now);
-        mic.setColorFilter(INK);
-        mic.setBackground(fill(AQUA));
+        mic.setColorFilter(AQUA);
+        mic.setBackground(feedback(false));
         mic.setOnClickListener(v -> owner.speakDestination(this));
         if (!rename) {
             TextView clear = action("Clear", false);
             clear.setOnClickListener(v -> input.setText(""));
             bar.addView(clear);
         }
-        bar.addView(mic, new LinearLayout.LayoutParams(dp(56), dp(48)));
+        bar.addView(mic, new LinearLayout.LayoutParams(dp(48), dp(48)));
         page.addView(bar, row(48));
 
         if (!rename) {
@@ -208,19 +221,19 @@ final class NavigatorPicker extends Dialog {
             page.addView(save, button);
         } else {
             LinearLayout heads = strip(LinearLayout.HORIZONTAL);
-            regionHeading = text("REGIONS", 12, MUTED, true);
-            regionHeading.setGravity(Gravity.CENTER);
-            regionHeading.setMinimumHeight(dp(42));
+            regionHeading = text("Regions", 14, MUTED, true);
+            regionHeading.setPadding(dp(12), 0, 0, 0);
             heads.addView(regionHeading, weighted(0.36f));
-            heading = text("", 13, GOLD, true);
-            heading.setPadding(dp(10), 0, 0, 0);
+            heading = text("", 14, AQUA, true);
+            heading.setPadding(dp(12), 0, 0, 0);
             heading.setMaxLines(2);
             heading.setEllipsize(android.text.TextUtils.TruncateAt.END);
             heads.addView(heading, weighted(0.64f));
             wiki = action("BG Wiki ↗", false);
             wiki.setContentDescription("Open this walkthrough in your browser");
             heads.addView(wiki);
-            page.addView(heads, row(42));
+            page.addView(heads, new LinearLayout.LayoutParams(-1, -2));
+            heads.setMinimumHeight(dp(36));
             LinearLayout body = strip(LinearLayout.HORIZONTAL);
             body.setGravity(Gravity.TOP);
             areas = list(true);
@@ -460,11 +473,11 @@ final class NavigatorPicker extends Dialog {
         if (entry.isEmpty()) groups.addAll(zonesOnly ? regions : browser.groups(category));
         areas.setVisibility(groups.isEmpty() ? View.GONE : View.VISIBLE);
         regionHeading.setVisibility(groups.isEmpty() ? View.GONE : View.VISIBLE);
-        regionHeading.setText(zonesOnly ? "REGIONS" : isJournal() ? "JOURNALS" : "RANGE");
+        regionHeading.setText(zonesOnly ? "Regions" : isJournal() ? "Journals" : "Range");
         for (Map.Entry<String, TextView> tab : tabs.entrySet()) {
             boolean active = tab.getKey().equals(category);
             tab.getValue().setTextColor(active ? AQUA : MUTED);
-            tab.getValue().setBackground(active ? fill(0xff1d454c) : null);
+            tab.getValue().setSelected(active);
         }
         back.setText(entry.isEmpty() ? "Back to map" : "Back to " + category);
         input.setHint(entry.isEmpty() ? "Type or say a name" : "Find a stop, NPC or zone");
@@ -532,7 +545,10 @@ final class NavigatorPicker extends Dialog {
 
     private ListView list(boolean left) {
         ListView list = new ListView(owner);
-        list.setDividerHeight(1);
+        list.setSelector(new ColorDrawable(0));
+        list.setDivider(new ColorDrawable(RULE));
+        list.setDividerHeight(dp(1));
+        list.setCacheColorHint(0);
         list.setAdapter(new BaseAdapter() {
             @Override public boolean areAllItemsEnabled() { return left; }
             @Override public boolean isEnabled(int i) {
@@ -547,9 +563,10 @@ final class NavigatorPicker extends Dialog {
                         ? input.length() == 0 && groups.get(i).equals(region)
                         : groups.get(i).equals(browser.scope(category)));
                 LinearLayout line = strip(LinearLayout.HORIZONTAL);
-                line.setBackground(chosen ? fill(0xff1d454c) : null);
-                line.setPadding(dp(12),dp(6),dp(12),dp(6));
-                line.setMinimumHeight(dp(left ? 48 : 58));
+                line.setBackground(feedback(false));
+                line.setActivated(chosen);
+                line.setPadding(dp(12),dp(4),dp(12),dp(4));
+                line.setMinimumHeight(dp(left ? 48 : 52));
                 if (left) {
                     String area = groups.get(i);
                     line.addView(text(area,15,chosen ? AQUA : TEXT,chosen), weighted(1));
@@ -569,11 +586,22 @@ final class NavigatorPicker extends Dialog {
     }
 
     private int dp(int n) { return Math.round(n * owner.getResources().getDisplayMetrics().density); }
-    private GradientDrawable fill(int colour) {
+    private GradientDrawable fill(int colour, int edge) {
         GradientDrawable bg = new GradientDrawable();
         bg.setColor(colour);
-        bg.setCornerRadius(dp(11));
+        if (edge != 0) bg.setStroke(dp(1), edge);
+        bg.setCornerRadius(dp(10));
         return bg;
+    }
+    private StateListDrawable feedback(boolean primary) {
+        StateListDrawable states = new StateListDrawable();
+        int down = primary ? 0xff66d9ef : PRESSED;
+        states.addState(new int[]{android.R.attr.state_pressed}, fill(down, AQUA));
+        states.addState(new int[]{android.R.attr.state_focused}, fill(down, AQUA));
+        states.addState(new int[]{android.R.attr.state_selected}, fill(FIELD, EDGE));
+        states.addState(new int[]{android.R.attr.state_activated}, fill(FIELD, EDGE));
+        states.addState(new int[0], fill(primary ? AQUA : 0, 0));
+        return states;
     }
     private LinearLayout strip(int orientation) {
         LinearLayout v = new LinearLayout(owner);
@@ -586,15 +614,16 @@ final class NavigatorPicker extends Dialog {
         v.setText(label);
         v.setTextColor(colour);
         v.setTextSize(size);
+        v.setIncludeFontPadding(false);
         if (bold) v.setTypeface(Typeface.create("sans-serif-medium",Typeface.NORMAL));
         return v;
     }
     private TextView action(String title,boolean primary) {
         TextView v = text(title,15,primary ? INK : AQUA,true);
         v.setGravity(Gravity.CENTER);
-        v.setPadding(dp(14),0,dp(14),0);
-        v.setMinimumHeight(dp(46));
-        if (primary) v.setBackground(fill(AQUA));
+        v.setBackground(feedback(primary));
+        v.setPadding(dp(12),0,dp(12),0);
+        v.setMinimumHeight(dp(48));
         return v;
     }
     private static LinearLayout.LayoutParams weighted(float weight) {return new LinearLayout.LayoutParams(0,-2,weight);}
