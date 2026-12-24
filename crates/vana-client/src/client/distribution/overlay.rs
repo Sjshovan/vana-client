@@ -1,5 +1,5 @@
-//! Fixed DAT releases on top of Vana's updated Square Enix install. Only the
-//! shared ROM index is inherited. The DLL and file tables stay profile-local.
+//! Fixed DAT releases share the base ROM objects and media. The DLL and file
+//! tables stay profile-local.
 use super::*;
 use crate::dat::library;
 
@@ -95,11 +95,14 @@ impl Pack {
     }
 
     fn apply(&self, root: &Path, base: &Path, file: &Path, p: &Progress) -> Result<()> {
-        self.verify(file, p)?;
-        p.report(Step::Extract, 0, self.files, "Reusing Square Enix files".into());
+        p.report(Step::Compare, 0, 0, "Connecting shared game files".into());
         let mut writer = Writer::open(root)?;
         writer.inherit_base(base)?;
-        copy_assets(root, &library::game_path(base), Path::new(""), p)?;
+        let name = base.file_name().and_then(|s| s.to_str()).context("Invalid base folder")?;
+        horizon::atomic(root, Path::new(library::MEDIA_BASE), &mut name.as_bytes())?;
+        ensure!(library::media_base(&library::game_path(root))?.as_deref() == Some(base), "Wrong media base");
+        copy_tables(root, &library::game_path(base), Path::new(""), p)?;
+        p.report(Step::Extract, 0, self.files, "Applying server DATs".into());
         let mut input = io::BufReader::new(fs::File::open(file)?);
         let mut seen = HashSet::new();
         // Both pinned packages use sized local records. The range ends
@@ -127,8 +130,11 @@ impl Pack {
         horizon::managed_install(root, self.host, self.source, self.sha, || {
             let file = horizon::checked(root, Path::new(".downloads/server-dats.zip"))?;
             fs::create_dir_all(file.parent().unwrap())?;
+            p.report(Step::Archive, 0, 0, "Checking saved server DATs".into());
             if self.verify(&file, p).is_err() {
+                p.check()?;
                 self.fetch(&file, p)?;
+                self.verify(&file, p)?;
             }
             self.apply(root, base, &file, p)?;
             p.report(Step::Cleanup, 0, 0, "Cleaning up".into());
@@ -140,7 +146,7 @@ impl Pack {
 
 // Use the existing game asset allow-list. Never import settings, executables,
 // user directories or another server's modifications. Skip pooled ROM trees.
-fn copy_assets(root: &Path, game: &Path, dir: &Path, p: &Progress) -> Result<()> {
+fn copy_tables(root: &Path, game: &Path, dir: &Path, p: &Progress) -> Result<()> {
     for item in fs::read_dir(horizon::checked(game, dir)?)? {
         p.check()?;
         let item = item?;
@@ -148,11 +154,8 @@ fn copy_assets(root: &Path, game: &Path, dir: &Path, p: &Progress) -> Result<()>
         let kind = item.file_type()?;
         let lower = item.file_name().to_string_lossy().to_ascii_lowercase();
         if kind.is_dir() {
-            if (dir.as_os_str().is_empty()
-                && (lower == "mov" || lower.starts_with("sound") || lower.starts_with("rom")))
-                || (dir.to_string_lossy().to_ascii_lowercase().starts_with("sound") && rel.components().count() < 8)
-            {
-                copy_assets(root, game, &rel, p)?;
+            if dir.as_os_str().is_empty() && lower.starts_with("rom") {
+                copy_tables(root, game, &rel, p)?;
             }
         } else if kind.is_file()
             && !library::numbered(&rel)
@@ -187,6 +190,13 @@ mod tests {
         let base = home.join("Bases/test");
         let game = library::game_path(&base);
         fs::create_dir_all(game.join("ROM3/3"))?;
+        fs::create_dir_all(game.join("sound/win/se/se000"))?;
+        fs::create_dir_all(game.join("sound2/win/music/data"))?;
+        fs::create_dir_all(game.join("mov"))?;
+        let media = ["sound/win/se/se000/se000001.spw", "sound2/win/music/data/music001.bgw", "mov/mov999.pmv"];
+        for path in media {
+            fs::write(game.join(path), b"base fixture")?;
+        }
         fs::write(game.join("ROM3/3/21.DAT"), b"original")?;
         fs::write(game.join("ROM3/3/111.DAT"), b"unchanged")?;
         fs::write(game.join("ROM3/FTABLE3.DAT"), b"table")?;
@@ -201,6 +211,7 @@ mod tests {
             let root = home.join("Library/profiles").join(host);
             fs::create_dir_all(&root)?;
             let pack = preset(host).unwrap();
+            pack.verify(&source.join(file), &Progress::default())?;
             pack.apply(&root, &base, &source.join(file), &Progress::default())?;
             let target = library::game_path(&root);
             let idx = Index::open(&target)?;
@@ -210,6 +221,10 @@ mod tests {
             ensure!(fs::read(target.join("ROM3/FTABLE3.DAT"))? == b"table");
             ensure!(fs::read(target.join("FFXiMain.dll"))? == b"client");
             ensure!(!target.join("private.txt").exists());
+            for path in media {
+                ensure!(!target.join(path).exists(), "Copied shared media {path}");
+            }
+            ensure!(fs::read_to_string(root.join(".vana-media-base"))? == "test");
         }
         ensure!(fs::read(original.lookup(changed).unwrap())? == b"original");
         fs::remove_dir_all(home)?;

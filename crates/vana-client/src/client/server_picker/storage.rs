@@ -62,6 +62,7 @@ fn measure(installs: Folders, containers: &[PathBuf], count: &AtomicUsize, cance
     let mut keys = Vec::new();
     let mut roots = HashMap::<PathBuf, Vec<usize>>::new();
     let mut objects = HashMap::<PathBuf, Vec<usize>>::new();
+    let mut media = HashMap::<PathBuf, Vec<usize>>::new();
     // Retained bases, incomplete profiles and unused objects also occupy disk space.
     for path in containers {
         if path.is_dir() && !path.is_symlink() {
@@ -86,6 +87,11 @@ fn measure(installs: Folders, containers: &[PathBuf], count: &AtomicUsize, cance
         if let Some(root) = managed {
             roots.entry(root.to_owned()).or_default().push(i);
             if library::is_profile(root) || library::is_base(root) {
+                match library::media_base(&game) {
+                    Ok(Some(base)) => media.entry(base).or_default().push(i),
+                    Ok(None) => (),
+                    Err(_) => report.partial = true,
+                }
                 let home = root.ancestors().nth(2).unwrap();
                 let pool = if library::is_base(root) { home.join("Library") } else { home.to_owned() };
                 if pool.is_dir() {
@@ -118,6 +124,20 @@ fn measure(installs: Folders, containers: &[PathBuf], count: &AtomicUsize, cance
         }
     }
 
+    // Split each shared media tree out of the base walk. Account for it once
+    // on disk and in every referencing profile, independent of scan order.
+    for (base, mut users) in media {
+        if let Some(owners) = roots.get(&base) {
+            users.extend(owners);
+        }
+        let game = library::game_path(&base);
+        for name in library::MEDIA_DIRS {
+            let path = game.join(name);
+            if path.is_dir() {
+                roots.insert(path, users.clone());
+            }
+        }
+    }
     for (root, owners) in &roots {
         let mut stack = vec![(root.clone(), false)];
         while let Some((path, downloading)) = stack.pop() {
@@ -300,6 +320,37 @@ fn launcher_migrates_only_completed_managed_bases_once() -> anyhow::Result<()> {
     let mut next = Picker::dashboard(&cfg);
     next.share_existing_bases(&temp);
     assert!(next.worker.is_none());
+    fs::remove_dir_all(temp)?;
+    Ok(())
+}
+
+#[test]
+fn shared_media_counts_once_for_the_base_and_two_overlay_profiles() -> anyhow::Result<()> {
+    let temp = std::env::temp_dir().join(format!("vana-media-sizes-{}", std::process::id()));
+    let home = temp.join("Game/Vana");
+    let base = home.join("Bases/test");
+    let game = library::game_path(&base);
+    for name in ["mov", "sound", "sound2"] {
+        fs::create_dir_all(game.join(name))?;
+        fs::write(game.join(name).join("fixture"), vec![3; 1 << 20])?;
+    }
+    library::Writer::open(&base)?.commit()?;
+    let mut folders = vec![];
+    for key in ["phoenix", "supernova"] {
+        let root = home.join("Library/profiles").join(key);
+        fs::create_dir_all(library::game_path(&root))?;
+        library::Writer::open(&root)?.commit()?;
+        fs::write(root.join(library::MEDIA_BASE), "test")?;
+        folders.push((key.to_owned(), root.join("SquareEnix")));
+    }
+    let cache = Cache::new(temp.join("sizes.json"));
+    let count = AtomicUsize::new(0);
+    let result = cache.read(folders, &home, &count, 0);
+    assert!(!result.partial);
+    assert_eq!(size(result.total()), "3.0 MiB");
+    assert_eq!(size(result.shared), "3.0 MiB");
+    assert_eq!(result.rows.len(), 3);
+    assert!(result.rows.values().all(|r| r.shared == result.shared));
     fs::remove_dir_all(temp)?;
     Ok(())
 }

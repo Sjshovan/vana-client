@@ -1,4 +1,5 @@
-//! Each base and profile owns its file tables and DLL. Only numbered ROM data can be shared.
+//! Each base and profile owns its file tables and DLL. Numbered ROM data uses the
+//! object pool. DAT-only profiles also read unmodified media from a managed base.
 //! Paths come from the selected install and SHA-256, never from a downloaded manifest.
 use anyhow::{Result, ensure};
 use std::{
@@ -11,6 +12,62 @@ const MANIFEST: &str = ".vana-rom-v1.json";
 // A missing index is only valid for a base which has never released loose files.
 const INDEXED_BASE: &str = ".vana-base-indexed";
 const GAME: &str = "SquareEnix/FINAL FANTASY XI";
+pub(crate) const MEDIA_BASE: &str = ".vana-media-base";
+
+/// Only a sibling managed base can supply media. A profile never supplies an
+/// absolute path, and an imported game never follows this marker.
+pub(crate) fn media_source(game: &Path) -> Result<Option<PathBuf>> {
+    let Some(root) = game.ancestors().nth(2).filter(|r| is_profile(r) && game.ends_with(GAME)) else {
+        return Ok(None);
+    };
+    let marker = root.join(MEDIA_BASE);
+    let meta = match marker.symlink_metadata() {
+        Ok(meta) => meta,
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(None),
+        Err(e) => return Err(e.into()),
+    };
+    ensure!(meta.is_file() && meta.len() <= 255, "Invalid media reference");
+    let key = fs::read_to_string(marker)?;
+    ensure!(
+        !key.is_empty()
+            && !key.starts_with('.')
+            && !key.ends_with('.')
+            && key.bytes().all(|c| c.is_ascii_alphanumeric() || b"._-".contains(&c)),
+        "Invalid media base name"
+    );
+    let base = root.ancestors().nth(3).ok_or_else(|| anyhow::anyhow!("Missing library"))?.join("Bases").join(key);
+    ensure!(is_base(&base) && pool(root)? == pool(&base)?, "Invalid media base");
+    Ok(Some(base))
+}
+
+pub(crate) fn media_base(game: &Path) -> Result<Option<PathBuf>> {
+    let Some(base) = media_source(game)? else { return Ok(None) };
+    let dir = game_path(&base);
+    ensure!(has_index(&base) && !dir.is_symlink() && dir.is_dir(), "Missing Square Enix base");
+    for name in MEDIA_DIRS {
+        let path = dir.join(name);
+        ensure!(!path.is_symlink(), "Linked media folder");
+        if name == "mov" || name == "sound" {
+            ensure!(path.is_dir(), "Missing Square Enix media");
+        }
+    }
+    Ok(Some(base))
+}
+
+pub(crate) const MEDIA_DIRS: [&str; 10] =
+    ["mov", "sound", "sound2", "sound3", "sound4", "sound5", "sound6", "sound7", "sound8", "sound9"];
+
+/// A partially installed or customised profile can contain just one of the
+/// movie and its soundtrack. Resolve each independently.
+pub(crate) fn movie_file(game: &Path, name: &str) -> PathBuf {
+    let local = game.join("mov").join(name);
+    if !local.is_file()
+        && let Ok(Some(base)) = media_base(game)
+    {
+        return game_path(&base).join("mov").join(name);
+    }
+    local
+}
 
 pub(crate) fn is_profile(root: &Path) -> bool {
     root.parent().is_some_and(|p| p.ends_with("Library/profiles"))

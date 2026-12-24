@@ -356,6 +356,9 @@ fn decode_block(src: &[u8], hist: &mut [i32; 2], out: &mut [i16], c: usize, ch: 
 pub fn sound_dirs(ffxi_dir: &Path) -> Vec<PathBuf> {
     let mut roots = crate::config::enabled_mod_dirs();
     roots.push(ffxi_dir.to_path_buf());
+    if let Ok(Some(base)) = crate::dat::library::media_base(ffxi_dir) {
+        roots.push(crate::dat::library::game_path(&base));
+    }
     sound_dirs_in(&roots)
 }
 
@@ -377,7 +380,7 @@ pub fn music_path(ffxi_dir: &Path, id: u32) -> Option<PathBuf> {
 /// `music_path` over roots already listed (`sound_dirs`).
 pub fn music_in(ffxi_dir: &Path, dirs: &[PathBuf], id: u32) -> Option<PathBuf> {
     if id == 0x400 {
-        return Some(ffxi_dir.join("mov").join("music999.bgw")).filter(|p| p.exists());
+        return Some(crate::dat::library::movie_file(ffxi_dir, "music999.bgw")).filter(|p| p.is_file());
     }
     dirs.iter().map(|d| d.join("music/data").join(format!("music{:03}.bgw", id & 0x3ff))).find(|p| p.exists())
 }
@@ -432,6 +435,44 @@ pub fn write_wav(path: &Path, samples: &[i16], channels: u16, rate: u32, looped:
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn media_falls_back_to_the_selected_base_but_local_overrides_win() -> anyhow::Result<()> {
+        use crate::dat::library;
+        use std::fs;
+        let temp = std::env::temp_dir().join(format!("vana-sound-base-{}", std::process::id()));
+        let home = temp.join("Game/Vana");
+        let root = home.join("Library/profiles/phoenix");
+        let game = library::game_path(&root);
+        let base = home.join("Bases/stock");
+        let stock = library::game_path(&base);
+        let effect = "sound/win/se/se000/se000001.spw";
+        for dir in [&game, &stock] {
+            fs::create_dir_all(dir.join("sound/win/se/se000"))?;
+            fs::create_dir_all(dir.join("mov"))?;
+        }
+        for path in [effect, "mov/mov999.pmv", "mov/music999.bgw"] {
+            fs::write(stock.join(path), b"fixture")?;
+        }
+        library::Writer::open(&base)?.commit()?;
+        let marker = root.join(library::MEDIA_BASE);
+        assert!(se_path(&game, 1).is_none());
+        for invalid in ["../stock", ".", "C:/stock", "/stock", ""] {
+            fs::write(&marker, invalid)?;
+            assert!(library::media_base(&game).is_err());
+        }
+        fs::write(&marker, "stock")?;
+        assert_eq!(se_path(&game, 1), Some(stock.join(effect)));
+        assert_eq!(music_path(&game, 0x400), Some(stock.join("mov/music999.bgw")));
+        assert_eq!(library::movie_file(&game, "mov999.pmv"), stock.join("mov/mov999.pmv"));
+        fs::write(game.join(effect), b"override")?;
+        fs::write(game.join("mov/mov999.pmv"), b"override")?;
+        assert_eq!(se_path(&game, 1), Some(game.join(effect)));
+        assert_eq!(library::movie_file(&game, "mov999.pmv"), game.join("mov/mov999.pmv"));
+        assert_eq!(music_path(&game, 0x400), Some(stock.join("mov/music999.bgw")));
+        fs::remove_dir_all(temp)?;
+        Ok(())
+    }
 
     /// A mod's sound folders come before the game's, each in sound, sound2 .. sound9 order.
     #[test]

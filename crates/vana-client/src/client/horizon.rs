@@ -48,7 +48,9 @@ pub fn managed(game: &Path) -> bool {
 pub fn incomplete(game: &Path) -> bool {
     let Some(root) = game.parent().and_then(Path::parent) else { return false };
     if library::is_profile(root)
-        && (!library::has_index(root) || (!root.join(MARK).is_file() && !root.join(OTHER).is_file()))
+        && (!library::has_index(root)
+            || (!root.join(MARK).is_file() && !root.join(OTHER).is_file())
+            || library::media_base(game).is_err())
     {
         return true;
     }
@@ -221,7 +223,7 @@ fn missing_startup_files(root: &Path) -> Result<bool> {
             return Ok(true);
         }
     }
-    Ok(library::is_profile(root) && !library::has_index(root))
+    Ok(library::is_profile(root) && (!library::has_index(root) || library::media_base(&game).is_err()))
 }
 
 /// Recover an indexed DAT from a flat installation or a different library

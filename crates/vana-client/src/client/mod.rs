@@ -9934,7 +9934,7 @@ impl App {
         // Config 0022 (FUN_10010d20 state 1): the opening movie before the title; in a test drive only with FFXI_OPENING.
         let opening =
             (!launcher && cfg.tool("0022") != 0 && (!drive.driven() || std::env::var_os("FFXI_OPENING").is_some()))
-                .then(|| opening::Opening::open(&cfg.ffxi_dir().join("mov")))
+                .then(|| opening::Opening::open(&cfg.ffxi_dir()))
                 .flatten();
         let installed = crate::dat::installed(&cfg.ffxi_dir());
         let monitor = cfg.monitor.clone();
@@ -16834,9 +16834,8 @@ impl App {
                     if matches!(action, server_picker::Action::PlayUpdated) {
                         self.android_reload_profile();
                     }
-                    self.opening = (self.cfg.tool("0022") != 0)
-                        .then(|| opening::Opening::open(&self.cfg.ffxi_dir().join("mov")))
-                        .flatten();
+                    self.opening =
+                        (self.cfg.tool("0022") != 0).then(|| opening::Opening::open(&self.cfg.ffxi_dir())).flatten();
                     self.scene_loads();
                 }
                 server_picker::Action::Manual => {

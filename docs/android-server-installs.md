@@ -69,12 +69,22 @@ On Android, allow notifications when you start an installation to see its progre
 | [CatsEyeXI](https://catseyexi.com/download) | **Install CatsEyeXI** reuses matching local files and downloads changes from the game and overlay lists. Vana can install a base first. Allow about 35 GB for a new setup. | **Check for updates** compares the lists and downloads the changes. Vana automatically tries a Square Enix base for large downloads. |
 | [Eden](https://edenxi.com/install) | **Install Eden** uses the 5.8 GB build 535 archive. Allow 21 GB for setup. | **Repair game files** reinstalls the pinned build. There is no automatic patch feed. |
 | [VanaDreams](https://vanadreams.org/download) | **Install VanaDreams** downloads the game directly from VanaDreams. Allow about 25 GB for the initial install. | **Check for updates** compares the installed packages with the current manifest. |
+| [Phoenix](https://phoenix-xi.com/getting-started) | **Install Phoenix** applies 159 server DATs to an updated Square Enix base. | **Repair game files** reapplies the pinned DAT release. |
+| [Supernova](https://supernovaffxi.wordpress.com/get-started-on-supernova/client-installation/) | **Install Supernova** applies the seven server DATs. It uses the base soundtrack. | **Repair game files** reapplies the pinned DAT release. |
 | Retail | Choose an existing Square Enix folder or **Download Square Enix files**. | Use Vana’s usual game and Viewer update flow. Retail sign-in was not tested for this preview. |
 | Custom or LAN | Import compatible files, download a separate Square Enix base, or use **Install from server URL** with the JSON format below. | Managed ZIP installs use their saved feed. The base downloader patches at setup. Check with the operator before updating a separate base or imported folder. |
 
 For a server on your computer, use the PC’s LAN address on the same Wi-Fi network. `localhost` and `127.0.0.1` reach the phone itself. A login address provides no information about where to download assets. Ask the operator which game build and patches to use. Base downloads use `Game/Vana/Bases/<endpoint>`.
 
 The picker separates profiles by host and the three ports. It remembers each profile’s game folder, saved accounts, trust choices and enabled DAT packs. Use **Account → Game files** to reassign an existing login or **Config → Game data** to change the default.
+
+### Phoenix and Supernova
+
+Choose **Servers**, select the server and tap **Install**. If there is no updated Square Enix base, Vana sets one up first. Allow about 35 GB for that first setup. The launcher checks the server pack against its expected size and SHA-256. If you close Vana, choose **Resume installation**. A complete, verified pack can be reused.
+
+**Link shared files** connects the profile to the base before **Apply server DATs** starts counting replacements. The profile keeps its own DLL and file tables. It reads unchanged sounds and movies directly from the base. Local overrides take priority. Files copied by an older build stay in place. Removing the base affects every profile that uses its media. Review the affected servers in the removal screen before confirming.
+
+These presets install fixed DAT releases. Check the server’s setup guide and client rules before signing in. File verification alone cannot confirm login compatibility.
 
 ### Eden
 
@@ -124,7 +134,7 @@ HorizonXI supplies torrent archives, while VanaDreams and custom ZIP profiles su
 
 Routine package checks use the installed build or package list. Use **Verify** if you suspect a missing file. During repair, Vana can restore a missing shared DAT from another installation if the bytes match its saved SHA-256. Existing ordinary folders can supply matching files and stay in place. A matching DAT from an ordinary folder is copied into the library on demand. The original is preserved. An imported folder without a managed update source never receives automatic server updates.
 
-Each profile has its own `FFXiMain.dll`, file tables, media and update state. Its `.vana-rom-v1.json` maps numbered ROM files to SHA-256 objects in `Game/Vana/Library/objects`. An update can change one profile’s reference while others keep the old data. Vana applies enabled DAT mods after resolving the profile’s files. This storage layout does not translate older command IDs or pin the lobby protocol.
+Each profile has its own `FFXiMain.dll`, file tables and update state. Its `.vana-rom-v1.json` maps numbered ROM files to SHA-256 objects in `Game/Vana/Library/objects`. An update can change one profile’s reference while others keep the old data. Phoenix and Supernova store the folder name of their shared base in `.vana-media-base`. Full game packages and CatsEyeXI keep their own media. Vana applies enabled DAT mods after resolving the profile’s files. This storage layout does not translate older command IDs or pin the lobby protocol.
 
 Keep `Game/Vana/Bases` and `Game/Vana/Library` together when moving or backing up your files. Both need the shared objects. Use Vana to update them. A successful update can release files that no installation still references. Two profiles pointed at the same ordinary folder still share every change to that folder.
 
@@ -136,7 +146,6 @@ Use **Custom server** for addresses outside the preset list. These examples expl
 
 | Server | What to check before importing |
 | --- | --- |
-| [Supernova](https://supernovaffxi.wordpress.com/get-started-on-supernova/client-installation/) | The guide starts with a PlayOnline installation and adds server files, including an NPC name DAT and music. Keep those replacements in the server copy. |
 | [DriftwoodXI](https://xi.driftwoodgaming.com/download) | Check the specific client build required by the launcher before updating anything. A newer retail build can be incompatible. |
 | [Valhalla](https://www.valhalla.group/home/doku.php?id=updating) | The update guide assumes an existing PlayOnline installation and a server that has moved to the new client version. |
 | [Gaia XI](https://gaiaxi.com/res/info/guides.xi?do=setup) and [FFEra](https://ffera.fandom.com/wiki/Installation) | Their guides describe Windows setup. Vana cannot run those launchers. Confirm the required build, connection protocol and patches with the operator. |

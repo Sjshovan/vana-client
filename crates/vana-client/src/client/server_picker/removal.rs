@@ -214,7 +214,12 @@ impl Picker {
             }
             if let Some(other) = Self::folder_for(cfg, p) {
                 let path = other.join("FINAL FANTASY XI");
-                if path.starts_with(&target) || path.canonicalize().is_ok_and(|o| o.starts_with(&actual)) {
+                if path.starts_with(&target)
+                    || path.canonicalize().is_ok_and(|o| o.starts_with(&actual))
+                    || (base
+                        && library::media_source(&path)?
+                            .is_some_and(|b| b == target || b.canonicalize().is_ok_and(|p| p == actual)))
+                {
                     affected.push(p.clone());
                 }
             }
@@ -297,6 +302,37 @@ mod tests {
         fs::remove_dir_all(storage)?;
         Ok(())
     }
+    #[test]
+    fn removing_media_base_warns_its_users_and_keeps_their_profiles() -> anyhow::Result<()> {
+        let storage = std::env::temp_dir().join(format!("vana-remove-media-{}", std::process::id()));
+        let home = storage.join("Game/Vana");
+        let base = home.join("Bases/test");
+        let root = home.join("Library/profiles").join(overlay::PHOENIX);
+        let game = library::game_path(&root);
+        fs::create_dir_all(&game)?;
+        fs::create_dir_all(library::game_path(&base).join("mov"))?;
+        fs::create_dir_all(library::game_path(&base).join("sound"))?;
+        library::Writer::open(&base)?.commit()?;
+        library::Writer::open(&root)?.commit()?;
+        fs::write(root.join(library::MEDIA_BASE), "test")?;
+        fs::write(
+            root.join(".vana-install.json"),
+            br#"{"format":"vana-zip-1","build":1,"source":"phoenix:era-dats"}"#,
+        )?;
+        assert!(!horizon::incomplete(&game));
+        let mut cfg = Config::default();
+        cfg.select_profile(&preset("Phoenix", overlay::PHOENIX), root.join("SquareEnix"));
+        let mut picker = Picker::dashboard(&cfg);
+        let plan = picker.review_folder(&cfg, &storage, Some(base))?;
+        assert_eq!(plan.affected.len(), 1);
+        assert_eq!(plan.affected[0].key(), overlay::PHOENIX);
+        picker.finish_removal(&mut cfg, plan.delete()?);
+        assert!(game.is_dir() && horizon::incomplete(&game));
+        assert!(cfg.server_files_needed.contains(overlay::PHOENIX));
+        fs::remove_dir_all(storage)?;
+        Ok(())
+    }
+
     #[test]
     fn spare_base_warns_for_direct_links_and_rejects_paths_outside_storage() -> anyhow::Result<()> {
         let storage = std::env::temp_dir().join(format!("vana-spare-base-{}", std::process::id()));

@@ -14,8 +14,8 @@ const CAT: &[&str] =
     &["Read CatsEyeXI file lists", "Check and reuse local files", "Download server changes", "Verify installation"];
 const FULL: &[&str] = &[CAT[0], BASE[0], BASE[1], BASE[2], BASE[3], CAT[1], CAT[2], CAT[3]];
 const ZIP: &[&str] = &["Download packages", "Install game files", "Verify installation", "Clean up"];
-const DAT: &[&str] = &["Download server DATs", "Apply server files", ZIP[2], ZIP[3]];
-const DAT_WITH_BASE: &[&str] = &[BASE[0], BASE[1], BASE[2], BASE[3], DAT[0], DAT[1], DAT[2], DAT[3]];
+const DAT: &[&str] = &["Download server DATs", "Link shared files", "Apply server DATs", ZIP[2], ZIP[3]];
+const DAT_WITH_BASE: &[&str] = &[BASE[0], BASE[1], BASE[2], BASE[3], DAT[0], DAT[1], DAT[2], DAT[3], DAT[4]];
 const EDEN: &[&str] =
     &["Get Eden535.zip", "Verify game archive", "Install game files", "Verify installation", "Clean up"];
 const MINT: C = C::from_rgb(126, 232, 195);
@@ -172,6 +172,7 @@ impl Monitor {
             Step::Extract if eden => (EDEN, 2),
             Step::Validate if eden => (EDEN, 3),
             Step::Cleanup if eden => (EDEN, 4),
+            Step::Compare if dat => (DAT, 1),
             Step::Manifest | Step::Compare | Step::Changes | Step::Verify => {
                 let i = match t.step {
                     Step::Manifest => 0,
@@ -192,7 +193,8 @@ impl Monitor {
             Step::ShareBase => (SHARE, 0),
             Step::Idle | Step::Checking => return None,
         };
-        let (steps, index) = if dat && steps == ZIP {
+        let (steps, index) = if dat && (steps == ZIP || steps == DAT) {
+            let index = index + usize::from(steps == ZIP && index > 0);
             if self.base.is_some() { (DAT_WITH_BASE, index + BASE.len()) } else { (DAT, index) }
         } else {
             (steps, index)
@@ -475,6 +477,30 @@ fn duration(seconds: f64) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn dat_install_shows_linking_before_counting_the_server_files() {
+        for (host, files) in [(overlay::PHOENIX, 159), (overlay::SUPERNOVA, 7)] {
+            let mut picker = Picker::new(&Config::default());
+            picker.chosen = preset("Server", host);
+            picker.enter(Page::Busy);
+            for with_base in [false, true] {
+                picker.base = with_base.then(Default::default);
+                let monitor = picker.monitor();
+                let offset = if with_base { BASE.len() } else { 0 };
+                for (i, step) in
+                    [Step::Archive, Step::Compare, Step::Extract, Step::Validate, Step::Cleanup].into_iter().enumerate()
+                {
+                    let total = if step == Step::Extract { files } else { 0 };
+                    picker.progress.report(step, total / 2, total, String::new());
+                    let status = monitor.status().unwrap();
+                    assert_eq!(status.index, offset + i);
+                    assert_eq!(status.steps[status.index], DAT[i]);
+                    assert_eq!(status.total, total);
+                }
+            }
+        }
+    }
 
     #[test]
     fn background_install_tracks_throughput_and_notification_without_frames() {
