@@ -126,7 +126,7 @@ impl Overlay {
         } else {
             FontFamily::Proportional
         };
-        if self.draft.is_some() || self.mini_draft.is_some() || self.about {
+        if self.about || (!self.editor_collapsed && (self.draft.is_some() || self.mini_draft.is_some())) {
             ui.rect_filled(Rect::from_min_size(Pos2::ZERO, self.screen * u), 0., C::from_black_alpha(58));
         }
 
@@ -390,13 +390,20 @@ impl Overlay {
         let muted = color("muted").lerp_to_gamma(text, 0.35);
         let stroke = |c| Stroke::new(u, c);
         let panel = self.panel();
-        let at = |x: f32, y: f32| (panel.center() + vec2(x, y - 140.)) * u;
+        let at = |x: f32, y: f32| (panel.center_top() + vec2(x, HEADER_HEIGHT + y)) * u;
         let chrome = |bounds: Rect| tools_panel(&ui, bounds, u, color);
-        if let Some(d) = &self.draft {
+        if self.draft.is_some() || self.mini_draft.is_some() {
             chrome(Rect::from_min_max(panel.min * u, panel.max * u));
+            if !self.editor_collapsed {
+                ui.line_segment([at(-166., 0.), at(166., 0.)], stroke(rim));
+            }
+        }
+        if !self.editor_collapsed
+            && let Some(d) = &self.draft
+        {
             let note = |y, s: &str| regular(at(-167., y), Align2::LEFT_CENTER, s, 12.5, muted);
             if self.page != Page::Reset {
-                ui.line_segment([at(-167., 225.), at(167., 225.)], stroke(rim.gamma_multiply(0.48)));
+                ui.line_segment([at(-167., 181.), at(167., 181.)], stroke(rim.gamma_multiply(0.48)));
             }
             match self.page {
                 Page::Layout => {
@@ -407,38 +414,38 @@ impl Overlay {
                     } else {
                         "Drag to move. Sliders affect only this control."
                     };
-                    note(210., msg);
+                    note(166., msg);
                 }
                 Page::Buttons => {
                     if let Some(button) = self.button {
                         let action = d.bindings[button as usize];
                         label(
-                            at(-28., 99.),
+                            at(-28., 55.),
                             &format!("{}   /   {}", LABELS[button as usize], ACTIONS[action as usize]),
                             13.,
                             gold,
                         );
                     } else {
-                        note(143., "Tap a button on the pad to change its action.");
+                        note(99., "Tap a button on the pad to change its action.");
                     }
                 }
                 Page::Macros => {
-                    note(196., "Default triggers     L2   Ctrl macros      R2   Alt macros");
-                    note(214., "Use the D-pad to select and Cross to run a macro.");
+                    note(152., "Default triggers     L2   Ctrl macros      R2   Alt macros");
+                    note(170., "Use the D-pad to select and Cross to run a macro.");
                 }
                 Page::Reset => {
-                    note(90., "Restore default positions, sizes, opacity and actions?");
-                    note(112., "Changes take effect when you save.");
+                    note(46., "Restore default positions, sizes, opacity and actions?");
+                    note(68., "Changes take effect when you save.");
                 }
             }
             if !d.bindings.contains(&3) {
-                label(at(46., 29.), "No Confirm", 12., FACES[0]);
+                label(at(23., -24.), "No Confirm", 12., FACES[0]);
             }
         }
-        if let Some(d) = self.mini_draft {
-            chrome(Rect::from_min_max(panel.min * u, panel.max * u));
+        if !self.editor_collapsed
+            && let Some(d) = self.mini_draft
+        {
             let pt = |x, y: f32| (panel.center() + vec2(x, y - 200.)) * u;
-            ui.line_segment([pt(-166., 64.), pt(166., 64.)], stroke(rim));
             regular(pt(-167., 87.), Align2::LEFT_CENTER, "Shape", 14., text);
             regular(pt(-167., 239.), Align2::LEFT_CENTER, "Show on map", 14., text);
             regular(
@@ -573,6 +580,13 @@ impl Overlay {
                 _ => false,
             };
             match b.action {
+                TogglePanel => {
+                    let button = r.shrink(2. * u);
+                    surface(&ui, button, 8. * u, DOWN, color("panel_bottom"), stroke(accent));
+                    let dy = if self.editor_collapsed { 3. } else { -3. };
+                    let chevron = [vec2(-6., -dy), vec2(0., dy), vec2(6., -dy)];
+                    ui.add(Shape::line(chevron.map(|p| mid + p * u).to_vec(), Stroke::new(2. * u, gold)));
+                }
                 MovePanel => {
                     let left = r.left_center();
                     for x in [10., 15.] {

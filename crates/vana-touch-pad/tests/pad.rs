@@ -127,6 +127,83 @@ fn classic_buttons_preview_save_and_cancel_keep_the_same_inputs() {
 }
 
 #[test]
+fn gamepad_header_toggles_without_losing_the_tab_or_intercepting_control_edits() {
+    let mut pad = screen();
+    tap(&mut pad, 20., 328.);
+    tap(&mut pad, 96., 307.);
+    tap(&mut pad, 400., 74.); // Buttons
+    let ctx = egui::Context::default();
+    let shown = |pad: &Overlay, label: &str| {
+        let mut frame = ctx.run_ui(egui::RawInput::default(), |ui| pad.paint(ui.ctx(), |_| egui::Color32::WHITE));
+        frame.textures_delta.clear();
+        frame.shapes.iter().any(|s| matches!(&s.shape, egui::Shape::Text(t) if t.galley.text() == label))
+    };
+    assert!(shown(&pad, "Buttons"));
+    pad.touch(2, Down, [555., 30.]);
+    pad.touch(2, Cancel, [555., 30.]);
+    assert!(shown(&pad, "Confirm"));
+    tap(&mut pad, 555., 30.);
+    assert!(shown(&pad, "Gamepad"));
+    assert!(!shown(&pad, "Buttons") && !shown(&pad, "Save"));
+    tap(&mut pad, 518., 248.); // Hidden Save must no longer be live.
+    assert!(!pad.take_changed());
+    tap(&mut pad, 555., 30.);
+    assert!(shown(&pad, "Confirm"));
+    tap(&mut pad, 555., 30.);
+    // Move the stick under the former panel, then grab it there and move it again.
+    for (start, end) in [([210., 310.], [400., 180.]), ([400., 180.], [368., 140.])] {
+        assert!(pad.touch(1, Down, start));
+        pad.touch(1, Move, end);
+        pad.touch(1, Up, end);
+    }
+    assert_eq!(pad.poll().sticks, [[0.; 2]; 2]);
+    tap(&mut pad, 555., 30.);
+    tap(&mut pad, 518., 258.);
+    assert!(pad.take_changed());
+    let mut restored = Overlay::new(pad.settings().clone());
+    restored.viewport([800, 400], true);
+    assert!(restored.touch(1, Down, [400., 140.]));
+    assert!(restored.poll().sticks[0][0] > 0.9);
+}
+
+#[test]
+fn mini_map_can_move_through_the_hidden_sliders_and_reopen_from_the_bottom_edge() {
+    let mut pad = screen();
+    let before = pad.settings().mini_map;
+    tap(&mut pad, 20., 328.);
+    tap(&mut pad, 328., 307.);
+    tap(&mut pad, 290., 87.); // Square
+    tap(&mut pad, 351., 40.); // Collapse
+    assert!(pad.wants_mini_map());
+    let drag = |pad: &mut Overlay, start, end| {
+        assert!(pad.touch(2, Down, start));
+        pad.touch(2, Move, end);
+        pad.touch(2, Up, end);
+    };
+    drag(&mut pad, [584., 84.], [196., 164.]);
+    drag(&mut pad, [196., 164.], [245., 230.]); // Former opacity slider
+    drag(&mut pad, [39., 40.], [39., 395.]); // Grip on the same side, even after crossing the map
+    assert_eq!(pad.settings().mini_map, before);
+    assert!(!pad.take_changed());
+    tap(&mut pad, 351., 376.);
+    tap(&mut pad, 281., 365.); // Save stays within the viewport
+    let map = pad.settings().mini_map;
+    assert!(pad.take_changed());
+    assert!(!map.round);
+    assert_eq!(map.opacity, before.opacity);
+    assert!((map.x * 800. - 245.).abs() < 0.01 && (map.y * 400. - 230.).abs() < 0.01);
+    // On reopening, the panel is opposite the saved map. Cancel discards edits made while collapsed.
+    tap(&mut pad, 20., 328.);
+    tap(&mut pad, 328., 307.);
+    tap(&mut pad, 759., 40.);
+    drag(&mut pad, [245., 230.], [500., 120.]);
+    tap(&mut pad, 759., 40.);
+    tap(&mut pad, 519., 351.);
+    assert!(!pad.wants_mini_map() && !pad.take_changed());
+    assert_eq!(pad.settings().mini_map, map);
+}
+
+#[test]
 fn mini_map_header_moves_the_editor_independently_of_the_map() {
     use egui::{Color32, Context, Shape};
     let mut pad = screen();

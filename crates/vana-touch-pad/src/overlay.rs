@@ -53,6 +53,7 @@ const ACTIONS: [&str; 16] = [
     "Hide UI",
 ];
 const DIRS: [Vec2; 4] = [Vec2::RIGHT, Vec2::LEFT, Vec2::UP, Vec2::DOWN];
+const HEADER_HEIGHT: f32 = 50.;
 
 #[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize)]
 struct Place {
@@ -217,6 +218,7 @@ enum Action {
     Tab(Page),
     All(bool),
     MovePanel,
+    TogglePanel,
     Slide(Slider),
     Mode(bool),
     Classic(bool),
@@ -258,7 +260,8 @@ pub struct Overlay {
     button: Option<u8>,
     page: Page,
     all: bool,
-    panel_at: Option<Pos2>,
+    panel_top: Option<Pos2>,
+    editor_collapsed: bool,
     unit: f32,
     screen: Vec2,
     world: bool,
@@ -310,7 +313,8 @@ impl Overlay {
             button: None,
             page: Page::Layout,
             all: true,
-            panel_at: None,
+            panel_top: None,
+            editor_collapsed: false,
             unit: 1.,
             screen: Vec2::ZERO,
             world: false,
@@ -486,58 +490,68 @@ impl Overlay {
     }
 
     fn panel(&self) -> Rect {
-        let (size, home) = if let Some(d) = self.mini_draft {
+        let (height, home) = if let Some(d) = self.mini_draft {
             // Keep the editor opposite the map until the player positions it by hand.
             let x = if d.x < 0.5 { self.screen.x - 196. } else { 196. };
-            (vec2(364., 372.), pos2(x, self.screen.y * 0.5))
+            (372., pos2(x, (self.screen.y - 372.) * 0.5))
         } else {
-            (vec2(364., 264.), pos2(self.screen.x * 0.5, 140.))
+            (276., pos2(self.screen.x * 0.5, 4.))
         };
-        let at = self.panel_at.unwrap_or(home);
-        let half = size * 0.5;
-        Rect::from_center_size(at.clamp(half.to_pos2(), (self.screen - half).to_pos2()), size)
+        let size = vec2(364., if self.editor_collapsed { HEADER_HEIGHT } else { height });
+        let at = self.panel_top.unwrap_or(home) - vec2(size.x * 0.5, 0.);
+        Rect::from_min_size(at.clamp(Pos2::ZERO, (self.screen - size).to_pos2()), size)
+    }
+
+    fn editor_header(&self, bars: &mut Vec<Bar>) {
+        use Action::*;
+        let origin = self.panel().center_top() + vec2(0., HEADER_HEIGHT * 0.5 + 1.);
+        let mut add = |left, right, action, label| {
+            let area = Rect::from_min_max(origin + vec2(left, -18.), origin + vec2(right, 18.));
+            bars.push(Bar { area, action, label });
+        };
+        let title = if self.mini_draft.is_some() { "Mini Map" } else { "Gamepad" };
+        add(-167., if self.editor_collapsed { 134. } else { 48. }, MovePanel, title);
+        if !self.editor_collapsed {
+            if let Some(d) = self.mini_draft {
+                add(51., 135., Mini(MiniAction::Power), if d.enabled { "Disable" } else { "Enable" });
+            } else {
+                add(51., 135., AskReset, "Reset");
+            }
+        }
+        add(137., 173., TogglePanel, if self.editor_collapsed { "Expand" } else { "Collapse" });
     }
 
     fn editor_bars(&self, bars: &mut Vec<Bar>) {
         use Action::*;
-        let origin = self.panel().center();
+        let origin = self.panel().center_top() + vec2(0., HEADER_HEIGHT);
         let mut add = |x: f32, y: f32, w: f32, h: f32, action, label| {
-            bars.push(Bar { area: Rect::from_center_size(origin + vec2(x, y - 140.), vec2(w, h)), action, label });
+            bars.push(Bar { area: Rect::from_center_size(origin + vec2(x, y), vec2(w, h)), action, label });
         };
-        add(-38., 29., 258., 36., MovePanel, "Gamepad");
-        add(135., 29., 68., 32., AskReset, "Reset");
         if self.page == Page::Reset {
-            add(-85., 165., 162., 40., Tab(Page::Layout), "Keep edits");
-            add(85., 165., 162., 40., Reset, "Restore defaults");
+            add(-85., 121., 162., 40., Tab(Page::Layout), "Keep edits");
+            add(85., 121., 162., 40., Reset, "Restore defaults");
             return;
         }
         for (i, (page, title)) in
             [(Page::Layout, "Layout"), (Page::Buttons, "Buttons"), (Page::Macros, "Macros")].into_iter().enumerate()
         {
-            add((i as f32 - 1.) * 112., 62., 111., 32., Tab(page), title);
+            add((i as f32 - 1.) * 112., 20., 111., 32., Tab(page), title);
         }
         match self.page {
             Page::Layout => {
-                add(-85., 101., 164., 34., All(true), "All controls");
-                add(
-                    85.,
-                    101.,
-                    164.,
-                    34.,
-                    All(false),
-                    self.button.map_or(GROUPS[self.selected], |b| LABELS[b as usize]),
-                );
-                add(9., 141., 190., 36., Slide(Slider::Size), "Size");
-                add(9., 179., 190., 36., Slide(Slider::Opacity), "Opacity");
+                add(-85., 57., 164., 34., All(true), "All controls");
+                add(85., 57., 164., 34., All(false), self.button.map_or(GROUPS[self.selected], |b| LABELS[b as usize]));
+                add(9., 97., 190., 36., Slide(Slider::Size), "Size");
+                add(9., 135., 190., 36., Slide(Slider::Opacity), "Opacity");
             }
             Page::Buttons => {
                 if self.button.is_some() {
-                    add(136., 99., 68., 32., Restore, "Default");
+                    add(136., 55., 68., 32., Restore, "Default");
                     let order = [3, 0, 1, 2, 6, 7, 5, 4, 8, 11, 9, 12, 10, 13, 15, 14];
                     for (i, b) in order.into_iter().enumerate() {
                         add(
                             -126. + (i % 4) as f32 * 84.,
-                            130. + (i / 4) as f32 * 28.,
+                            86. + (i / 4) as f32 * 28.,
                             81.,
                             26.,
                             Bind(b),
@@ -547,15 +561,15 @@ impl Overlay {
                 }
             }
             Page::Macros => {
-                add(-85., 132., 164., 82., Mode(false), "Toggle");
-                add(85., 132., 164., 82., Mode(true), "Hold");
+                add(-85., 88., 164., 82., Mode(false), "Toggle");
+                add(85., 88., 164., 82., Mode(true), "Hold");
             }
             Page::Reset => unreachable!(),
         }
-        add(-128., 248., 78., 34., Classic(true), "Classic");
-        add(-46., 248., 78., 34., Classic(false), "Modern");
-        add(43., 248., 78., 34., Cancel, "Cancel");
-        add(128., 248., 78., 34., Save, "Save");
+        add(-128., 204., 78., 34., Classic(true), "Classic");
+        add(-46., 204., 78., 34., Classic(false), "Modern");
+        add(43., 204., 78., 34., Cancel, "Cancel");
+        add(128., 204., 78., 34., Save, "Save");
     }
 
     fn slider_value(&self, kind: Slider) -> u8 {
@@ -637,8 +651,15 @@ impl Overlay {
             });
             return bars;
         }
-        if let Some(d) = self.mini_draft {
-            self.mini_bars(&mut bars, d);
+        if self.draft.is_some() || self.mini_draft.is_some() {
+            self.editor_header(&mut bars);
+            if !self.editor_collapsed {
+                if self.mini_draft.is_some() {
+                    self.mini_bars(&mut bars);
+                } else {
+                    self.editor_bars(&mut bars);
+                }
+            }
         } else if self.tools_draft.is_some() {
             self.tools_bars(&mut bars);
         } else if self.about {
@@ -647,8 +668,6 @@ impl Overlay {
                 action: About,
                 label: "Close",
             });
-        } else if self.draft.is_some() {
-            self.editor_bars(&mut bars);
         } else {
             self.drawer_bars(&mut bars);
         }
@@ -670,6 +689,14 @@ impl Overlay {
             *target = Touch::Blocked;
         }
         match action {
+            TogglePanel => {
+                // Anchor the visible header even after dragging against a screen edge.
+                self.panel_top = Some(self.panel().center_top());
+                self.editor_collapsed = !self.editor_collapsed;
+                if self.page == Page::Reset {
+                    self.page = Page::Layout;
+                }
+            }
             DrawerSettings => self.tools_draft = Some(drawer::ToolsDraft::from(&self.settings)),
             AllMaps(on) => {
                 if let Some(d) = &mut self.tools_draft {
@@ -701,7 +728,8 @@ impl Overlay {
                 self.selected = 1;
                 self.button = Some(3);
                 self.page = Page::Layout;
-                self.panel_at = None;
+                self.panel_top = None;
+                self.editor_collapsed = false;
                 self.all = true;
             }
             Cancel => {
@@ -792,7 +820,7 @@ impl Overlay {
                         }
                     } else {
                         match action {
-                            Action::MovePanel => Touch::Panel(point - self.panel().center()),
+                            Action::MovePanel => Touch::Panel(point - self.panel().center_top()),
                             Action::Slide(kind) => {
                                 self.slide(kind, point.x);
                                 Touch::Slide(kind)
@@ -872,7 +900,7 @@ impl Overlay {
         if phase == Phase::Move {
             match target {
                 Touch::MoveMap(offset) => self.move_map(point - offset),
-                Touch::Panel(offset) => self.panel_at = Some(point - offset),
+                Touch::Panel(offset) => self.panel_top = Some(point - offset),
                 Touch::Slide(kind) => self.slide(kind, point.x),
                 Touch::Play(i, b) => {
                     self.fingers.update(id, self.control(i, b, point));

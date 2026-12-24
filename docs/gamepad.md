@@ -21,6 +21,10 @@ tuck the drawer away. Two squares stay visible at the edge. Tap or drag there to
 its own switch. Hiding the drawer leaves active guidance running. **About** lists the contributors
 and explains which tools ship as native controls and which use Lua.
 
+In either **Gamepad → Edit** or **Mini Map → Edit**, tap the up arrow on the right to collapse the
+editor to its header. Drag the grip or title to move the header. You can still reposition the controls
+or map in the space underneath. Tap the down arrow to reopen the editor and **Save** or **Cancel**.
+
 Tap the **gear** next to **About** to change settings in either Classic or Modern.
 
 - **All Maps** starts off. Choose **On** and **Save** to view installed area maps without the
