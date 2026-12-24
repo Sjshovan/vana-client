@@ -734,6 +734,7 @@ pub fn topbar_shot(
             [width, height],
             &mut fields,
             pol,
+            None,
             &mut combo,
             &mut remember,
             (!pol).then_some(&mut trust),

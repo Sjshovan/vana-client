@@ -64,7 +64,7 @@ fn guide(host: &str) -> Option<(&'static str, &'static str)> {
             "https://catseyexi.com/download",
         )),
         distribution::EDEN => Some((
-            "Offline file checks only. Eden requires its official bootloader to play.",
+            "Offline file checks only. To register, choose Create New Account in Eden's official bootloader.",
             "https://edenxi.com/install",
         )),
         HORIZON => Some(("HorizonXI includes the full game.", "https://horizonxi.com/play-now")),
@@ -958,17 +958,30 @@ impl Picker {
                         self.nav.text(ui, u, label, s, 5);
                     }
                 }
-                let valid = form.profile();
+                let valid = form.profile().map(|p| {
+                    let key = p.key();
+                    self.private.iter().find(|e| e.key() == key || cfg.connection(e).key() == key).cloned().unwrap_or(p)
+                });
+                let blocked = valid.as_ref().ok().and_then(|p| cfg.login_adapter_for(p).err());
                 // Reserve the same line as the host changes between incomplete and
                 // valid. Otherwise actions jump up and down with every dot typed.
                 ui.label(match &valid {
                     Err(e) => RichText::new(e).color(dashboard::GOLD),
-                    Ok(_) => RichText::new("Choose how to connect.").color(dashboard::MUTE),
+                    Ok(_) => match blocked {
+                        Some(reason) => RichText::new(reason).color(dashboard::GOLD),
+                        None => RichText::new("Choose how to connect.").color(dashboard::MUTE),
+                    },
                 });
                 let (try_now, files) = ui
                     .add_enabled_ui(valid.is_ok(), |ui| {
                         (
-                            self.nav.button(ui, u, "Try this server", "Use installed files and continue to login"),
+                            blocked.is_none()
+                                && self.nav.button(
+                                    ui,
+                                    u,
+                                    "Try this server",
+                                    "Use installed files and continue to login",
+                                ),
                             self.nav.button(ui, u, "Choose game files", "Download, import or select another folder"),
                         )
                     })
@@ -976,12 +989,7 @@ impl Picker {
                 if (try_now || files)
                     && let Ok(p) = valid
                 {
-                    self.chosen = self
-                        .private
-                        .iter()
-                        .find(|e| e.key() == p.key() || cfg.connection(e).key() == p.key())
-                        .cloned()
-                        .unwrap_or(p);
+                    self.chosen = p;
                     self.source.clear();
                     if try_now && let Some(dir) = self.try_folder(cfg) {
                         return self.select(&dir);
@@ -1022,6 +1030,7 @@ impl Picker {
                     }) {
                         Err("That connection already belongs to another server.".to_owned())
                     } else {
+                        cfg.resolve_login(p, &addr.host).map_err(str::to_owned)?;
                         Ok(addr)
                     }
                 });
@@ -1060,6 +1069,10 @@ impl Picker {
                 }
                 ui.add_space(5. * u);
                 let offline = p.key() == distribution::EDEN;
+                let adapter = cfg.login_adapter_for(p);
+                if !offline && let Err(message) = adapter {
+                    ui.colored_label(dashboard::GOLD, message);
+                }
                 let ready = !offline && dir.as_deref().is_some_and(|dir| checked_folder(dir, p).is_ok());
                 if !ready && self.download_button(ui, u, cfg, dir.as_deref(), true) {
                     return Action::Stay;
@@ -1067,6 +1080,7 @@ impl Picker {
                 let p = &self.chosen;
                 if let Some(ref dir) = dir
                     && ready
+                    && adapter.is_ok()
                     && self.nav.button(ui, u, "Use this server", "")
                 {
                     return self.select(dir);
@@ -1091,7 +1105,8 @@ impl Picker {
                 }
                 if let Some((msg, url)) = guide(&p.host) {
                     ui.label(msg);
-                    if self.nav.button(ui, u, "Setup guide", url) {
+                    let label = if offline { "Account setup guide" } else { "Setup guide" };
+                    if self.nav.button(ui, u, label, url) {
                         #[cfg(target_os = "android")]
                         crate::android_fs::open_url(url);
                     }
@@ -1441,6 +1456,34 @@ mod tests {
     }
 
     #[test]
+    fn unsupported_login_method_never_offers_play_or_starts_an_update() -> anyhow::Result<()> {
+        let mut cfg: Config =
+            serde_json::from_str(r#"{"server_login_adapters":{"play.horizonxi.com":"future-provider"}}"#)?;
+        let dir = std::env::temp_dir().join(format!("vana-adapter-test-{}", std::process::id()));
+        let game = dir.join("FINAL FANTASY XI");
+        std::fs::create_dir_all(&game)?;
+        for f in ["VTABLE.DAT", "FTABLE.DAT", "FFXiMain.dll"] {
+            std::fs::write(game.join(f), b"game")?;
+        }
+        cfg.installed = true;
+        cfg.select_profile(&horizon_profile(), dir.clone());
+        let mut picker = Picker::dashboard(&cfg);
+        let home = screen_text(&mut picker, &cfg);
+        let action = picker.primary(&cfg);
+        picker.chosen = horizon_profile();
+        picker.enter(Page::Details);
+        let labels = screen_text(&mut picker, &cfg);
+        std::fs::remove_dir_all(dir)?;
+        assert!(!home.iter().any(|t| t == "Play now"), "{home:?}");
+        assert!(matches!(action, Action::Stay));
+        assert!(picker.worker.is_none());
+        assert!(labels.iter().any(|t| t.contains("Unsupported login method")), "{labels:?}");
+        assert!(!labels.iter().any(|t| t == "Use this server"), "{labels:?}");
+        assert!(labels.iter().any(|t| t == "Manage game files"), "{labels:?}");
+        Ok(())
+    }
+
+    #[test]
     fn eden_setup_explains_the_bootloader_and_only_offers_offline_checks() {
         let cfg = Config::default();
         let mut picker = Picker::new(&cfg);
@@ -1448,6 +1491,8 @@ mod tests {
         picker.enter(Page::Details);
         let labels = screen_text(&mut picker, &cfg);
         assert!(labels.iter().any(|l| l.contains("bootloader")), "{labels:?}");
+        assert!(labels.iter().any(|l| l.contains("Create New Account")), "{labels:?}");
+        assert!(labels.iter().any(|l| l == "Account setup guide"));
         assert!(labels.iter().any(|l| l == "Check game files"));
         assert!(!labels.iter().any(|l| l == "Use this server" || l == "Set up game files"));
         picker.enter(Page::Files);
@@ -1468,6 +1513,11 @@ mod tests {
         assert!(!labels.iter().any(|l| l.starts_with("Use ")));
         assert!(matches!(picker.back(), Action::Stay));
         assert_eq!(picker.page, Page::Folders);
+        picker.enter(Page::Custom);
+        picker.form.host = distribution::EDEN.into();
+        let labels = screen_text(&mut picker, &cfg);
+        assert!(labels.iter().any(|l| l.contains("official bootloader")), "{labels:?}");
+        assert!(!labels.iter().any(|l| l == "Try this server"));
     }
 
     #[test]

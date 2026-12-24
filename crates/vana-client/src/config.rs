@@ -405,7 +405,7 @@ pub struct RestModel {
 
 mod servers;
 pub use servers::ServerProfile;
-pub(crate) use servers::{CATSEYE, OLD_CATSEYE};
+pub(crate) use servers::{CATSEYE, EDEN, LoginAdapter, OLD_CATSEYE};
 
 #[derive(Clone, Serialize, Deserialize)]
 #[serde(default)]
@@ -426,6 +426,9 @@ pub struct Config {
     /// User-selected login endpoints. Install ownership stays with the original profile.
     #[serde(default, skip_serializing_if = "std::collections::BTreeMap::is_empty")]
     pub server_connections: std::collections::BTreeMap<String, ServerProfile>,
+    /// Local choices keyed by the installation's profile. Never supplied by a download manifest.
+    #[serde(default, skip_serializing_if = "std::collections::BTreeMap::is_empty")]
+    pub server_login_adapters: std::collections::BTreeMap<String, String>,
     /// Enabled data packs for inactive profiles. Lua switches continue to use their own scopes.
     #[serde(skip_serializing_if = "std::collections::BTreeMap::is_empty")]
     pub profile_dats: std::collections::BTreeMap<String, Vec<String>>,
@@ -920,6 +923,7 @@ impl Default for Config {
             logins: Vec::new(),
             server_profiles: Default::default(),
             server_connections: Default::default(),
+            server_login_adapters: Default::default(),
             profile_dats: Default::default(),
             server_game_dirs: Default::default(),
             login_game_dir: None,

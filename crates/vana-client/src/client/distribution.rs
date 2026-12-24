@@ -19,7 +19,7 @@ static CLIENT: LazyLock<transport::Client> = LazyLock::new(transport::Client::ne
 
 use super::horizon::Step;
 pub(super) const CAT: &str = crate::config::CATSEYE;
-pub(super) const EDEN: &str = "play.edenxi.com";
+pub(super) const EDEN: &str = crate::config::EDEN;
 const ORIGIN: &str = "https://launcher.catseyexi.com";
 const PARALLEL: usize = 4;
 const MAX_CHANGES: usize = 4096;

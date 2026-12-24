@@ -16,7 +16,7 @@ pub(super) fn base_for(p: &ServerProfile) -> PathBuf {
 
 impl FileState {
     pub(super) fn for_profile(cfg: &Config, p: &ServerProfile) -> Self {
-        if p.key() == distribution::EDEN {
+        if cfg.login_adapter_for(p).is_err() {
             return Self::Offline;
         }
         if let Some(dir) = Picker::folder_for(cfg, p) {

@@ -3,6 +3,15 @@ use super::*;
 
 pub(crate) const CATSEYE: &str = "server.catseyexi.com";
 pub(crate) const OLD_CATSEYE: &str = "connect.catseyexi.com";
+pub(crate) const EDEN: &str = "play.edenxi.com";
+
+/// The two built-in sign-in methods have different credential types.
+/// A profile can never redirect PlayOnline credentials to a private endpoint.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum LoginAdapter {
+    Native,
+    PlayOnline,
+}
 
 #[cfg(test)]
 use std::path::Path;
@@ -69,6 +78,39 @@ fn endpoint(host: &str, auth: u16, data: u16, view: u16) -> String {
 }
 
 impl Config {
+    pub(crate) fn resolve_login(&self, profile: &ServerProfile, host: &str) -> Result<LoginAdapter, &'static str> {
+        let retail = |s: &str| same_server(s, "PlayOnline");
+        let eden = |s: &str| same_server(s.trim().trim_end_matches('.'), EDEN);
+        if eden(&profile.host) || eden(host) {
+            return Err("Eden requires its official bootloader.");
+        }
+        let method = self.server_login_adapters.get(&profile.key()).map(String::as_str).unwrap_or("default");
+        match (method, retail(&profile.host), retail(host)) {
+            ("offline", _, _) => Err("Login is disabled for this server."),
+            ("default" | "native", false, false) => Ok(LoginAdapter::Native),
+            ("default" | "playonline", true, true) => Ok(LoginAdapter::PlayOnline),
+            _ => Err("Unsupported login method for this server."),
+        }
+    }
+
+    /// Launcher preview. Keep the selection with its profile when the login address is edited.
+    #[cfg(any(target_os = "android", test))]
+    pub(crate) fn login_adapter_for(&self, profile: &ServerProfile) -> Result<LoginAdapter, &'static str> {
+        self.resolve_login(profile, &self.connection(profile).host)
+    }
+
+    /// Recheck the active endpoint at sign-in, including saved accounts and non-launcher requests.
+    pub(crate) fn login_adapter(&self) -> Result<LoginAdapter, &'static str> {
+        self.resolve_login(&ServerProfile::from_config(self), &self.server)
+    }
+
+    pub(crate) fn require_native_login(&self) -> Result<(), &'static str> {
+        match self.login_adapter()? {
+            LoginAdapter::Native => Ok(()),
+            LoginAdapter::PlayOnline => Err("Use PlayOnline to manage a retail account."),
+        }
+    }
+
     /// Repair only the shipped preset. Never redirect a user's custom endpoint or its credentials.
     pub(super) fn repair_catseye_preset(&mut self) {
         if !self.server_profiles.get(OLD_CATSEYE).is_some_and(|p| p.name == "CatsEyeXI" && p.key() == OLD_CATSEYE)
@@ -85,6 +127,9 @@ impl Config {
         }
         if let Some(dats) = self.profile_dats.remove(OLD_CATSEYE) {
             self.profile_dats.entry(CATSEYE.into()).or_insert(dats);
+        }
+        if let Some(adapter) = self.server_login_adapters.remove(OLD_CATSEYE) {
+            self.server_login_adapters.entry(CATSEYE.into()).or_insert(adapter);
         }
         if endpoint(&self.server, self.auth_port, self.data_port, self.view_port) == OLD_CATSEYE {
             self.use_login(&SavedLogin { server: CATSEYE.into(), ..Default::default() });
@@ -178,15 +223,59 @@ mod tests {
     use super::*;
 
     #[test]
+    fn server_login_methods_are_local_and_scoped_to_the_profile() {
+        let mut cfg: Config = serde_json::from_str("{}").unwrap();
+        for host in ["play.horizonxi.com", CATSEYE, "vanadreams.online", "localhost"] {
+            let p = ServerProfile::new(host, host, 54231, 54230, 54001).unwrap();
+            cfg.select_profile(&p, "game".into());
+            assert_eq!(cfg.login_adapter(), Ok(LoginAdapter::Native));
+            assert_eq!(cfg.login_adapter_for(&p), cfg.login_adapter());
+        }
+        let live = ServerProfile::new("Live", "game.example", 54231, 54230, 54001).unwrap();
+        let test = ServerProfile::new("Test", "game.example", 55231, 55230, 55001).unwrap();
+        let address = ServerProfile::new("Local", "localhost", 55231, 55230, 55001).unwrap();
+        cfg.server_login_adapters.insert(test.key(), "offline".into());
+        cfg.select_connection(&test, "test".into(), Some(address));
+        let mut cfg: Config = serde_json::from_slice(&serde_json::to_vec(&cfg).unwrap()).unwrap();
+        assert!(cfg.login_adapter().is_err());
+        assert_eq!(cfg.login_adapter_for(&test), cfg.login_adapter());
+        cfg.select_profile(&live, "live".into());
+        assert_eq!(cfg.login_adapter(), Ok(LoginAdapter::Native));
+        cfg.server_login_adapters.insert(live.key(), "playonline".into());
+        assert!(cfg.login_adapter().is_err());
+        cfg.select_retail();
+        assert_eq!(cfg.login_adapter(), Ok(LoginAdapter::PlayOnline));
+        assert!(cfg.require_native_login().is_err());
+        cfg.server_login_adapters.insert("playonline".into(), "native".into());
+        assert!(cfg.login_adapter().is_err());
+    }
+
+    #[test]
+    fn offline_provider_stays_offline_for_overrides_and_nonstandard_ports() {
+        let mut cfg = Config::default();
+        let restricted = ServerProfile::new("Offline", EDEN, 55231, 55230, 55001).unwrap();
+        let local = ServerProfile::new("Local", "localhost", 54231, 54230, 54001).unwrap();
+        cfg.server_login_adapters.insert(restricted.key(), "native".into());
+        cfg.select_profile(&restricted, "offline".into());
+        assert!(cfg.require_native_login().is_err());
+        cfg.select_connection(&local, "local".into(), Some(restricted));
+        assert!(cfg.login_adapter_for(&local).is_err());
+        assert!(cfg.require_native_login().is_err());
+    }
+
+    #[test]
     fn catseye_repair_keeps_install_and_separates_login_identities() {
         let mut c = Config::default();
         let old = ServerProfile::new("CatsEyeXI", "connect.catseyexi.com", 54231, 54230, 54001).unwrap();
         let dir = PathBuf::from("original-folder");
         c.select_profile(&old, dir.clone());
+        c.server_login_adapters.insert(old.key(), "offline".into());
         c.trust_token = "old-only".into();
         c.saved_password = "old-only".into();
         c.repair_catseye_preset();
         assert_eq!(c.server, "server.catseyexi.com");
+        assert!(!c.server_login_adapters.contains_key(OLD_CATSEYE));
+        assert_eq!(c.login_adapter(), Err("Login is disabled for this server."));
         assert_eq!(c.server_game_dir(&c.server), Some(dir.as_path()));
         assert!(c.trust_token.is_empty() && c.saved_password.is_empty());
         let official = ServerProfile::from_config(&c);

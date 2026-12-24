@@ -24,6 +24,26 @@ Only use files you have permission to use. Confirm that the server allows this c
 - **Verify** checks the selected installation. When a supported managed copy has missing mapped files, **Repair game files** uses that server’s adapter. **Done** returns to the list without switching servers.
 - **Settings → Automatic updates** is on by default. **Play now** checks the active managed server for updates. Turn this off for manual checks under **Game files**. This setting does not affect the APK, retail updater or mod catalogues.
 
+## Login methods
+
+Vana chooses the login method separately from the file installer. Existing settings work as before. HorizonXI, CatsEyeXI, VanaDreams and custom private servers default to Vana's native sign-in. Retail uses PlayOnline. Eden supports offline file checks only.
+
+For an explicit choice, add a `server_login_adapters` object to the local `config.json`. This example keeps the regular server online and disables login for a test server on the same host.
+
+```json
+{
+  "server_login_adapters": {
+    "game.example": "native",
+    "game.example:55231-55230-55001": "offline",
+    "playonline": "playonline"
+  }
+}
+```
+
+Use the lowercase profile host. Append `:login-data-view` for nonstandard ports. **Edit connection** keeps the selection with the original profile. Remove an entry or use `default` to restore automatic selection.
+
+An unknown method or a mismatch between retail and private sign-in blocks login and account actions. You can still manage game files. A download manifest cannot register a login method. New methods require an implementation in the client.
+
 ## Files and updates
 
 The setup screen shows completed steps, the current step and what comes next. The graph measures recent throughput in MB/s or files/s. Its history continues across package changes and app switches. The time estimate covers the current step.
@@ -53,6 +73,8 @@ For a server on your computer, use the PC’s LAN address on the same Wi-Fi netw
 The picker separates profiles by host and the three ports. It remembers each profile’s game folder, saved accounts, trust choices and enabled DAT packs. Use **Account → Game files** to reassign an existing login or **Config → Game data** to change the default.
 
 ### Eden file check
+
+For registration, **Servers → Eden → Account setup guide** opens [Eden’s instructions](https://edenxi.com/install). Choose **Create New Account** in the official Eden bootloader. Vana’s **Create account** button uses its native private-server login method, which is unavailable for Eden.
 
 Choose **Servers → Eden → Check game files**. With the original `Eden535.zip` in Android's Downloads folder, choose **Check Eden535.zip**. Vana checks the SHA-256 of the enclosed `data.pak` before reading the command table in `FFXiMain.dll`. This reads the archive in place and leaves the selected installation unchanged. For an unpacked installation, choose **Choose existing folder**. The Eden preset has no Play action.
 

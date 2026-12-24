@@ -1188,6 +1188,7 @@ fn login_window(
     size: [u32; 2],
     fields: &mut [LoginField],
     playonline: bool,
+    login_blocked: Option<&str>,
     combo: &mut Option<(usize, usize)>,
     remember: &mut bool,
     mut trust: Option<&mut bool>,
@@ -1266,7 +1267,7 @@ fn login_window(
     });
     // Log in and Create account need every field but the one-time code; PlayOnline accounts are made on Square Enix's
     // site.
-    let filled = fields[..n - 1].iter().all(|x| !x.text.trim().is_empty());
+    let filled = login_blocked.is_none() && fields[..n - 1].iter().all(|x| !x.text.trim().is_empty());
     let enabled = [filled, filled && !playonline, true];
     // Two-factor (also needing them) under the labels, on the box's row.
     const TF: &str = "Account";
@@ -1550,6 +1551,8 @@ fn login_window(
     // While the netwait run is up the help line is empty (retail's op 0 shows none).
     let help = if let Some(h) = help_over {
         h
+    } else if let Some(reason) = login_blocked {
+        reason
     } else if busy {
         ""
     } else if !status.is_empty() {
@@ -10174,14 +10177,12 @@ impl App {
                     self.cfg.server = s;
                 }
                 self.cfg.username = account;
-                if is_playonline(&self.cfg.server) {
-                    if let Some(id) = pol_id {
-                        self.cfg.pol_id = id;
-                    }
-                    self.login_playonline(pol_password, password, otp);
-                } else {
-                    self.login(password, otp, false);
+                if is_playonline(&self.cfg.server)
+                    && let Some(id) = pol_id
+                {
+                    self.cfg.pol_id = id;
                 }
+                self.login(Some(pol_password), password, otp, false);
             }
             Act::Play(who) => {
                 let Phase::Characters { lobby, chars, selected, .. } = &mut self.phase else { return };
@@ -10618,6 +10619,22 @@ impl App {
         Ok((self.index.clone().unwrap(), self.keys_table.clone().unwrap()))
     }
 
+    /// All sign-in entry points resolve the active profile before starting a network task.
+    fn login(&mut self, pol_password: Option<String>, password: String, otp: String, create: bool) {
+        use crate::config::LoginAdapter;
+        match self.cfg.login_adapter() {
+            Ok(LoginAdapter::Native) => self.login_private(password, otp, create),
+            Ok(LoginAdapter::PlayOnline) => {
+                if let Some(pp) = pol_password.filter(|_| !create) {
+                    self.login_playonline(pp, password, otp);
+                } else {
+                    self.status = "Use the PlayOnline sign-in form.".into();
+                }
+            }
+            Err(message) => self.status = message.into(),
+        }
+    }
+
     /// Signing in through PlayOnline (net/pol), then FFXiMain's -net 3 lobby path.
     fn login_playonline(&mut self, pol_password: String, password: String, otp: String) {
         self.cfg.pol_id = self.cfg.pol_id.trim().to_ascii_uppercase();
@@ -10689,7 +10706,7 @@ impl App {
         });
     }
 
-    fn login(&mut self, password: String, otp: String, create: bool) {
+    fn login_private(&mut self, password: String, otp: String, create: bool) {
         // A stray space makes a different account (" lenon" vs "lenon"), so never send one.
         self.cfg.server = self.cfg.server.trim().to_string();
         self.cfg.username = self.cfg.username.trim().to_string();
@@ -10776,6 +10793,13 @@ impl App {
     /// An account window request with the form's account and password (client/twofa.rs); `new_password` for
     /// ChangePassword.
     fn twofa_send(&mut self, command: Command, password: String, otp: String, new_password: String) {
+        if let Err(message) = self.cfg.require_native_login() {
+            if let Some(dialog) = &mut self.twofa {
+                dialog.reply(Err(anyhow::Error::msg(message)));
+            }
+            self.status = message.into();
+            return;
+        }
         let cfg = self.cfg.clone();
         let user = cfg.username.trim().to_string();
         self.spawn(move || {
@@ -16786,6 +16810,7 @@ impl App {
                 if let Some(lu) = self.game_ui.as_mut() {
                     self.ui_drawn = true;
                     let playonline = is_playonline(&self.cfg.server);
+                    let login_blocked = self.cfg.login_adapter().err();
                     // Server Type picks the form; Server and Account are combo boxes over the logins that worked
                     // (config `logins`).
                     let servers: Vec<String> = self.cfg.servers().into_iter().filter(|s| !is_playonline(s)).collect();
@@ -16948,6 +16973,7 @@ impl App {
                         size,
                         &mut fields,
                         playonline,
+                        login_blocked,
                         combo,
                         &mut self.cfg.remember_password,
                         (!playonline).then_some(&mut self.cfg.trust_computer),
@@ -17493,12 +17519,12 @@ impl App {
                         Some(LoginChoice::Picked(_) | LoginChoice::Forget(..)) => {}
                         Some(_) if is_playonline(&self.cfg.server) => {
                             let (pp, p, o) = (pol_password.clone(), password.clone(), otp.clone());
-                            action = Some(Box::new(move |app: &mut App| app.login_playonline(pp, p, o)));
+                            action = Some(Box::new(move |app: &mut App| app.login(Some(pp), p, o, false)));
                         }
                         Some(c) => {
                             let create = c == LoginChoice::Create;
                             let (p, o) = (password.clone(), if create { String::new() } else { otp.clone() });
-                            action = Some(Box::new(move |app: &mut App| app.login(p, o, create)));
+                            action = Some(Box::new(move |app: &mut App| app.login(None, p, o, create)));
                         }
                         None => {}
                     }
@@ -19027,7 +19053,7 @@ impl App {
                 {
                     self.drive.started = true;
                     self.cfg.username = user;
-                    self.login(pass, String::new(), false);
+                    self.login(None, pass, String::new(), false);
                 } else if self.drive.screenshot.is_some() && !self.drive.shot_taken && self.game_ui.is_some() {
                     // No credentials: photograph the login screen.
                     let ready = *self.drive.zone_ready_at.get_or_insert_with(Instant::now);
@@ -23762,6 +23788,42 @@ pub(crate) fn egui_pass(ctx: &egui::Context, raw: egui::RawInput, ui: impl FnMut
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn login_adapter_checks_lua_sign_in_before_validating_credentials() {
+        let mut cfg = crate::config::Config::default();
+        cfg.server_login_adapters.insert("localhost".into(), "unknown".into());
+        let drive = super::Drive { login: Some(("test".into(), String::new())), ..Default::default() };
+        let mut app = super::App::new(cfg, drive);
+        let attempt = || super::lua::lobby::Act::SignIn {
+            server: Some("localhost".into()),
+            account: "test".into(),
+            password: String::new(),
+            otp: String::new(),
+            pol_id: None,
+            pol_password: String::new(),
+        };
+        app.lobby_act(attempt(), false);
+        assert!(app.status.contains("Unsupported login method"), "{}", app.status);
+        assert!(!app.busy);
+        app.cfg.server_login_adapters.clear();
+        app.lobby_act(attempt(), false);
+        assert_eq!(app.status, "Enter your password.");
+        assert!(!app.busy);
+        app.cfg.select_retail();
+        app.cfg.pol_id.clear();
+        app.login(Some(String::new()), String::new(), String::new(), false);
+        assert!(app.status.contains("PlayOnline ID"), "{}", app.status);
+        assert!(!app.busy);
+        app.cfg.server = crate::config::EDEN.into();
+        app.login(None, String::new(), String::new(), true);
+        assert!(app.status.contains("official bootloader"), "{}", app.status);
+        assert!(!app.busy);
+        app.status.clear();
+        app.twofa_send(super::Command::ChangePassword, String::new(), String::new(), String::new());
+        assert!(app.status.contains("official bootloader"), "{}", app.status);
+        assert!(!app.busy);
+    }
+
     /// A zone-in into the zone already loaded may keep the scene only while no event area is involved: one shown,
     /// asked for or loading sends the zone-in through the load, as retail's does every time.
     #[test]
