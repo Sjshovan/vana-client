@@ -721,8 +721,8 @@ pub(super) enum Step {
     Verify,
     Archive,
     Extract,
-    Overlay,
     Validate,
+    Cleanup,
 }
 
 #[derive(Clone, Copy, Debug, Default)]
@@ -732,6 +732,7 @@ pub(super) struct Transfer {
     pub total: u64,
     pub package: usize,
     pub packages: usize,
+    offset: u64,
 }
 
 #[derive(Default)]
@@ -754,12 +755,29 @@ impl Progress {
         if t.step == step && done < t.done && total == t.total {
             return;
         }
+        if t.step != step {
+            *t = Transfer::default();
+        }
         *t = Transfer { step, done, total, ..*t };
         self.note(text);
     }
 
+    fn package(&self, index: usize, count: usize) {
+        let mut t = self.transfer.lock().unwrap();
+        t.package = index;
+        t.packages = count;
+        t.offset = t.done;
+    }
+
     fn bytes(&self, a: &Archive, n: u64) {
-        self.report(Step::Archive, n, a.size, format!("{}   {} / {} MB", a.version, n / 1_000_000, a.size / 1_000_000));
+        let t = *self.transfer.lock().unwrap();
+        let done = t.offset + n.min(a.size);
+        self.report(
+            Step::Archive,
+            done,
+            t.total,
+            format!("{}   {} / {} MB", a.version, done / 1_000_000, t.total / 1_000_000),
+        );
     }
 }
 
@@ -790,13 +808,20 @@ pub(super) fn managed_install(
     Ok(root.join("SquareEnix"))
 }
 
-fn unpack(root: &Path, path: &Path, a: &Archive, progress: &Progress) -> Result<()> {
-    let mut zip = zip::ZipArchive::new(std::io::BufReader::new(fs::File::open(path)?))?;
+struct Package {
+    path: PathBuf,
+    entries: Vec<(usize, PathBuf, u64)>,
+    deletes: Vec<PathBuf>,
+}
+
+fn inspect(path: PathBuf, a: &Archive, progress: &Progress) -> Result<Package> {
+    let mut zip = zip::ZipArchive::new(std::io::BufReader::new(fs::File::open(&path)?))?;
     let mut seen = HashSet::new();
     let mut entries = vec![];
     let mut total = 0u64;
     ensure!(zip.len() <= 250_000, "Too many entries");
     for i in 0..zip.len() {
+        progress.check()?;
         // The central directory has all the metadata needed for validation.
         // Opening a decoder here would seek through the whole archive twice.
         let file = zip.by_index_data(i)?;
@@ -819,27 +844,45 @@ fn unpack(root: &Path, path: &Path, a: &Archive, progress: &Progress) -> Result<
         }
     }
     progress.check()?;
-    let mut writer = Writer::open(root)?;
-    restore(root, &mut writer)?;
-    let report = |n: usize| {
-        progress.report(
-            Step::Extract,
-            n as u64,
-            entries.len() as u64,
-            format!("{}   {n} / {} files", a.version, entries.len()),
-        );
-    };
-    report(0);
-    let mut done = 0;
+    Ok(Package { path, entries, deletes })
+}
+
+/// Later builds replace earlier files. Keep deletions ordered, but don't
+/// decompress a version that no longer survives in the final installation.
+fn plan_files(packages: &mut [Package]) -> (u64, u64) {
+    let mut replaced = HashSet::new();
+    let (mut files, mut bytes) = (0u64, 0u64);
+    for p in packages.iter_mut().rev() {
+        replaced.extend(p.deletes.iter().cloned());
+        p.entries.retain(|(_, path, size)| {
+            if !replaced.insert(path.clone()) {
+                return false;
+            }
+            files += 1;
+            bytes += size;
+            true
+        });
+    }
+    (files, bytes)
+}
+
+fn extract(
+    root: &Path,
+    package: Package,
+    writer: &mut Writer,
+    progress: &Progress,
+    mut report: impl FnMut(),
+) -> Result<()> {
+    let Package { path, entries, deletes } = package;
+    let mut zip = zip::ZipArchive::new(io::BufReader::new(fs::File::open(path)?))?;
     // Overlap decompression with storage without sharing a ZIP cursor, staging
     // file or index between writers. Large entries stream directly as before.
     for group in entries.chunk_by(|a, b| (a.2 <= library::BUFFERED_DAT) == (b.2 <= library::BUFFERED_DAT)) {
         if group.len() < 32 || group[0].2 > library::BUFFERED_DAT {
             for (index, rel, _) in group {
                 progress.check()?;
-                install_file(root, rel, &mut zip.by_index(*index)?, &mut writer)?;
-                done += 1;
-                report(done);
+                install_file(root, rel, &mut zip.by_index(*index)?, writer)?;
+                report();
             }
             continue;
         }
@@ -860,14 +903,14 @@ fn unpack(root: &Path, path: &Path, a: &Archive, progress: &Progress) -> Result<
             });
             for (rel, bytes) in receive {
                 progress.check()?;
-                install_file(root, rel, &mut bytes.as_slice(), &mut writer)?;
-                done += 1;
-                report(done);
+                install_file(root, rel, &mut bytes.as_slice(), writer)?;
+                report();
             }
             reader.join().map_err(|_| anyhow::anyhow!("Archive reader stopped"))?
         })?;
     }
     for rel in deletes {
+        progress.check()?;
         if let Ok(name) = rel.strip_prefix(GAME) {
             writer.forget(name);
         }
@@ -876,21 +919,49 @@ fn unpack(root: &Path, path: &Path, a: &Archive, progress: &Progress) -> Result<
             fs::remove_file(file)?;
         }
     }
-    progress.report(Step::Overlay, 0, 0, "Applying server overlays".into());
+    Ok(())
+}
+
+fn install_packages(root: &Path, packages: Vec<Package>, total: u64, progress: &Progress) -> Result<()> {
+    let mut writer = Writer::open(root)?;
+    restore(root, &mut writer)?;
+    let count = packages.len();
+    let mut done = 0;
+    progress.report(Step::Extract, done, total, "Installing game files".into());
+    for (index, package) in packages.into_iter().enumerate() {
+        progress.package(index, count);
+        extract(root, package, &mut writer, progress, || {
+            done += 1;
+            progress.report(Step::Extract, done, total, format!("{done} / {total} files"));
+        })?;
+    }
+    progress.check()?;
+    progress.note("Applying server overlays".into());
     apply_overlays(root, &mut writer)?;
     writer.commit()?;
+    progress.check()?;
+    progress.report(Step::Validate, 0, 0, "Checking file tables and game resources".into());
     for key in ["VTABLE.DAT", "FTABLE.DAT", "FFXiMain.dll"] {
         ensure!(checked(root, &Path::new(GAME).join(key))?.metadata()?.len() > 0, "Missing {key}");
     }
     Ok(())
 }
 
-fn https_zip(a: &Archive, dir: &Path, progress: &Progress) -> Result<PathBuf> {
+#[cfg(test)]
+fn unpack(root: &Path, path: &Path, a: &Archive, progress: &Progress) -> Result<()> {
+    let mut packages = vec![inspect(path.into(), a, progress)?];
+    let (count, _) = plan_files(&mut packages);
+    install_packages(root, packages, count, progress)
+}
+
+fn copy_zip(
+    mut stream: impl Read,
+    mut file: impl Write,
+    a: &Archive,
+    progress: &Progress,
+    downloading: bool,
+) -> Result<bool> {
     use ring::digest;
-    let path = checked(dir, Path::new("profile.zip"))?;
-    let mut response = agent().get(&a.url).call()?;
-    let mut stream = response.body_mut().as_reader();
-    let mut file = fs::File::create(&path)?;
     let mut total = 0;
     let mut hash = digest::Context::new(&digest::SHA256);
     let mut buf = vec![0; 256 * 1024];
@@ -904,18 +975,44 @@ fn https_zip(a: &Archive, dir: &Path, progress: &Progress) -> Result<PathBuf> {
         ensure!(total <= a.size, "ZIP exceeds advertised size");
         hash.update(&buf[..n]);
         file.write_all(&buf[..n])?;
-        progress.bytes(a, total);
+        if downloading {
+            progress.bytes(a, total);
+        }
     }
-    let hex: String = hash.finish().as_ref().iter().map(|b| format!("{b:02x}")).collect();
-    ensure!(total == a.size && hex.eq_ignore_ascii_case(&a.sha256), "ZIP length or SHA-256 mismatch");
-    Ok(path)
+    Ok(total == a.size && hex::encode(hash.finish()).eq_ignore_ascii_case(&a.sha256))
 }
 
+fn https_zip(a: &Archive, path: &Path, progress: &Progress) -> Result<()> {
+    let mut response = agent().get(&a.url).call()?;
+    ensure!(
+        copy_zip(response.body_mut().as_reader(), fs::File::create(path)?, a, progress, true)?,
+        "ZIP length or SHA-256 mismatch"
+    );
+    Ok(())
+}
+
+const META: &str = ".vana.torrent";
+
 #[cfg(target_os = "android")]
-fn torrent(a: &Archive, dir: &Path, progress: &Progress) -> Result<PathBuf> {
+fn torrent(a: &Archive, path: &Path, progress: &Progress) -> Result<()> {
     use librqbit::{AddTorrent, AddTorrentOptions, DhtSessionConfig, Session, SessionOptions};
-    let file = a.url.split('&').find_map(|s| s.strip_prefix("dn=")).context("Missing ZIP name")?;
-    let path = checked(dir, Path::new(file))?;
+    let dir = path.parent().context("Missing ZIP directory")?;
+    let metadata = checked(dir, Path::new(META))?;
+    // A magnet normally needs peers to supply the piece hashes. Reuse only
+    // metadata matching the current feed, then let rqbit check every piece.
+    let cached =
+        metadata.metadata().ok().filter(|m| m.len() <= 16 * 1024 * 1024).and_then(|_| fs::read(&metadata).ok()).filter(
+            |bytes| {
+                librqbit::torrent_from_bytes(bytes).is_ok_and(|meta| {
+                    let hash = meta.info_hash.as_string();
+                    a.url
+                        .trim_start_matches("magnet:?")
+                        .split('&')
+                        .filter_map(|s| s.strip_prefix("xt=urn:btih:"))
+                        .any(|id| id.eq_ignore_ascii_case(&hash))
+                })
+            },
+        );
     crate::android_fs::init_tracker_tls().context("Could not prepare Android certificate checks for trackers")?;
     tokio::runtime::Builder::new_multi_thread().worker_threads(2).enable_all().build()?.block_on(async {
         let opts = SessionOptions {
@@ -927,12 +1024,14 @@ fn torrent(a: &Archive, dir: &Path, progress: &Progress) -> Result<PathBuf> {
         let session = Session::new_with_opts(dir.to_owned(), opts).await?;
         let download = async {
             let task = session.add_torrent(
-                AddTorrent::from_url(a.url.as_str()),
+                cached.map_or_else(|| AddTorrent::from_url(a.url.as_str()), AddTorrent::from_bytes),
                 Some(AddTorrentOptions { overwrite: true, ..Default::default() }),
             );
             let added =
                 tokio::time::timeout(Duration::from_secs(180), task).await.context("No metadata from peers")??;
             let handle = added.into_handle().context("Torrent did not start")?;
+            let bytes = handle.with_metadata(|m| m.torrent_bytes.clone())?;
+            atomic(dir, Path::new(META), &mut bytes.as_ref())?;
             let mut last = (0, std::time::Instant::now());
             loop {
                 let stats = handle.stats();
@@ -961,45 +1060,125 @@ fn torrent(a: &Archive, dir: &Path, progress: &Progress) -> Result<PathBuf> {
         session.stop().await;
         result
     })?;
-    ensure!(path.metadata()?.len() == a.size, "Unexpected archive size");
-    Ok(path)
+    Ok(())
+}
+
+impl Archive {
+    fn path(&self, root: &Path) -> Result<PathBuf> {
+        let name = if self.sha256.is_empty() {
+            self.url
+                .trim_start_matches("magnet:?")
+                .split('&')
+                .find_map(|s| s.strip_prefix("dn="))
+                .context("Missing ZIP name")?
+        } else {
+            "profile.zip"
+        };
+        checked(root, &Path::new(".downloads").join(self.build.to_string()).join(name))
+    }
+}
+
+fn require_space(free: u64, needed: u64) -> Result<()> {
+    ensure!(free >= needed, "Not enough space. Free at least {} MB and retry.", (needed - free).div_ceil(1_000_000));
+    Ok(())
+}
+
+fn run_install(
+    mut plan: Plan,
+    progress: &Progress,
+    available: impl Fn(&Path) -> Result<u64>,
+    download: impl Fn(&Archive, &Path, &Progress) -> Result<()>,
+    verify: impl FnOnce(&Path, bool) -> Result<()>,
+) -> Result<(Plan, u64)> {
+    let root = &plan.root;
+    ensure!(state(root, &plan.current.source)? == plan.current, "Installation changed. Check again.");
+    let first = plan.items.first().context("No packages to install")?;
+    let last = plan.items.last().unwrap();
+    ensure!(plan.current.pending.is_none_or(|b| b == first.build), "Different pending update");
+    fs::create_dir_all(root)?;
+    progress.check()?;
+    let total: u64 = plan.items.iter().map(|a| a.size).sum();
+    progress.report(Step::Archive, 0, total, "Checking available space".into());
+    let mut missing = 0;
+    for a in &plan.items {
+        let path = a.path(root)?;
+        let saved = if path.is_file() { path.metadata()?.len() } else { 0 };
+        missing += a.size.saturating_sub(saved);
+    }
+    require_space(available(root)?, missing)?;
+
+    // One pending marker covers the entire chain. An existing installation
+    // stays playable until all archives have arrived and passed inspection.
+    let mut next = plan.current.clone();
+    next.server.clone_from(&plan.server);
+    next.pending = Some(first.build);
+    if next.build == 0 {
+        save(root, &next)?;
+    }
+    for (index, a) in plan.items.iter().enumerate() {
+        progress.check()?;
+        let path = a.path(root)?;
+        fs::create_dir_all(path.parent().unwrap())?;
+        progress.package(index, plan.items.len());
+        progress.note(if path.is_file() {
+            format!("Checking saved files for {}", a.version)
+        } else {
+            format!("Connecting for {}", a.version)
+        });
+        let saved = !a.sha256.is_empty()
+            && path.is_file()
+            && path.metadata()?.len() == a.size
+            && copy_zip(fs::File::open(&path)?, io::sink(), a, progress, false)?;
+        if !saved {
+            download(a, &path, progress).with_context(|| format!("Package {} of {}", index + 1, plan.items.len()))?;
+        }
+        ensure!(path.metadata()?.len() == a.size, "Unexpected archive size");
+        progress.bytes(a, a.size);
+    }
+
+    progress.check()?;
+    progress.report(Step::Extract, 0, 0, "Reading the package list".into());
+    let mut packages = Vec::with_capacity(plan.items.len());
+    for a in &plan.items {
+        packages.push(inspect(a.path(root)?, a, progress)?);
+    }
+    let (files, unpacked) = plan_files(&mut packages);
+    require_space(available(root)?, unpacked)?;
+    progress.check()?;
+    save(root, &next)?;
+    install_packages(root, packages, files, progress)?;
+    verify(root, next.source.is_empty())?;
+    next.pending = None;
+    next.build = last.build;
+    next.version.clone_from(&last.version);
+    save(root, &next)?;
+    crate::dat::dll_files_changed();
+    plan.current = next;
+
+    progress.report(Step::Cleanup, 0, 0, "Removing installation packages".into());
+    let mut removed = 0;
+    for a in &plan.items {
+        // Only delete this plan's own files. A cleanup error cannot undo a verified install.
+        let Ok(path) = a.path(root) else { continue };
+        let dir = path.parent().unwrap();
+        if path.metadata().is_ok_and(|m| m.len() == a.size) && fs::remove_file(&path).is_ok() {
+            removed += a.size;
+            if a.sha256.is_empty() {
+                let _ = fs::remove_file(dir.join(META));
+            }
+            let _ = fs::remove_dir(dir);
+        }
+    }
+    let _ = fs::remove_dir(root.join(".downloads"));
+    plan.items.clear();
+    Ok((plan, removed))
 }
 
 #[cfg(target_os = "android")]
-pub(super) fn install(mut plan: Plan, progress: &Progress) -> Result<Plan> {
-    let root = &plan.root;
-    ensure!(state(root, &plan.current.source)? == plan.current, "Installation changed. Check again.");
-    fs::create_dir_all(root)?;
-    for (index, a) in plan.items.iter().enumerate() {
-        progress.check()?;
-        ensure!(plan.current.pending.is_none_or(|b| b == a.build), "Different pending update");
-        let mut next = plan.current.clone();
-        next.server.clone_from(&plan.server);
-        next.pending = Some(a.build);
-        if next.build == 0 {
-            save(root, &next)?
-        }
-        let dir = checked(root, &Path::new(".downloads").join(a.build.to_string()))?;
-        fs::create_dir_all(&dir)?;
-        *progress.transfer.lock().unwrap() =
-            Transfer { package: index, packages: plan.items.len(), ..Default::default() };
-        progress.report(Step::Archive, 0, a.size, format!("Connecting for {}", a.version));
-        let file = if next.source.is_empty() { torrent(a, &dir, progress)? } else { https_zip(a, &dir, progress)? };
-        progress.report(Step::Extract, 0, 0, "Checking archive".into());
-        save(root, &next)?;
-        unpack(root, &file, a, progress)?;
-        progress.report(Step::Validate, 0, 0, "Checking the updated game files".into());
-        validate_game(root, next.source.is_empty())?;
-        next.pending = None;
-        next.build = a.build;
-        next.version = a.version.clone();
-        save(root, &next)?;
-        crate::dat::dll_files_changed();
-        plan.current = next;
-        let _ = fs::remove_file(file);
-        let _ = fs::remove_dir(dir);
-    }
-    plan.items.clear();
+pub(super) fn install(plan: Plan, progress: &Progress) -> Result<Plan> {
+    let download = if plan.current.source.is_empty() { torrent } else { https_zip };
+    let (plan, removed) = run_install(plan, progress, crate::android_fs::usable_space, download, validate_game)?;
+    crate::android_fs::installation_finished(removed);
     Ok(plan)
 }
 
@@ -1063,7 +1242,8 @@ mod view {
                 ui.ctx().request_repaint_after(Duration::from_millis(150));
                 ui.label(self.progress.message.lock().unwrap().as_str());
                 ui.label("Leave Vana open until this finishes.");
-                if ui.button("Stop").clicked() {
+                let step = self.progress.transfer.lock().unwrap().step;
+                if !matches!(step, Step::Validate | Step::Cleanup) && ui.button("Stop").clicked() {
                     self.progress.cancel.store(true, Ordering::Relaxed);
                 }
                 return Choice::Stay;
@@ -1186,6 +1366,147 @@ mod tests {
         assert!(profile("../elsewhere", 1).is_err());
     }
     use super::*;
+
+    #[test]
+    fn archive_install_downloads_first_checks_once_and_only_then_cleans_up() -> Result<()> {
+        let root = std::env::temp_dir().join(format!("vana-install-batch-{}", std::process::id()));
+        let source = "https://example.org/profile.json";
+        let mut items = vec![];
+        let mut payloads = vec![];
+        for build in 1..=2 {
+            let mut zip = zip::ZipWriter::new(io::Cursor::new(Vec::new()));
+            for name in ["VTABLE.DAT", "FTABLE.DAT", "FFXiMain.dll"] {
+                zip.start_file(format!("{GAME}/{name}"), zip::write::SimpleFileOptions::default())?;
+                zip.write_all(&[build])?;
+            }
+            if build == 1 {
+                zip.start_file(format!("{GAME}/ROM/0/1.DAT"), zip::write::SimpleFileOptions::default())?;
+                zip.write_all(b"base")?;
+            }
+            let bytes = zip.finish()?.into_inner();
+            items.push(Archive {
+                build: build.into(),
+                version: build.to_string(),
+                size: bytes.len() as u64,
+                url: format!("https://example.org/{build}.zip"),
+                sha256: hex::encode(ring::digest::digest(&ring::digest::SHA256, &bytes)),
+                delete: vec![],
+            });
+            payloads.push(bytes);
+        }
+        let make_plan = || -> Result<Plan> {
+            Ok(Plan {
+                root: root.clone(),
+                current: state(&root, source)?,
+                items: items.clone(),
+                server: "example.org".into(),
+                name: "Example".into(),
+                catalogue: String::new(),
+            })
+        };
+        let total = items[0].size + items[1].size;
+        let progress = Progress::default();
+        let err = run_install(
+            make_plan()?,
+            &progress,
+            |_| Ok(0),
+            |_, _, _| panic!("download before space check"),
+            |_, _| panic!("unexpected verification"),
+        )
+        .err()
+        .unwrap();
+        assert!(err.to_string().contains("space"));
+        assert!(!root.join(OTHER).exists());
+        let zip = |n| root.join(format!(".downloads/{n}/profile.zip"));
+        let download = |a: &Archive, path: &Path, p: &Progress| -> Result<()> {
+            assert!(!root.join(GAME).exists());
+            let t = *p.transfer.lock().unwrap();
+            assert_eq!((t.step, t.total), (Step::Archive, total));
+            assert_eq!(t.done, if a.build == 1 { 0 } else { items[0].size });
+            fs::write(path, &payloads[a.build as usize - 1])?;
+            Ok(())
+        };
+        let verify = |dir: &Path, horizon: bool| -> Result<()> {
+            assert!(!horizon);
+            assert!(zip(1).is_file() && zip(2).is_file());
+            assert_eq!(fs::read(dir.join(GAME).join("FFXiMain.dll"))?, [2]);
+            assert_eq!(fs::read(dir.join(GAME).join("ROM/0/1.DAT"))?, b"base");
+            assert_eq!(state(dir, source)?.pending, Some(1));
+            Ok(())
+        };
+        let space = |_: &Path| Ok(u64::MAX);
+        let stopped = Progress::default();
+        let result = run_install(
+            make_plan()?,
+            &stopped,
+            space,
+            |a, path, p| {
+                download(a, path, p)?;
+                p.cancel.store(true, Ordering::Relaxed);
+                Ok(())
+            },
+            |_, _| panic!("verified a stopped install"),
+        );
+        assert!(result.err().unwrap().to_string().contains("Stopped"));
+        assert!(zip(1).is_file() && !zip(2).exists() && !root.join(GAME).exists());
+        let retry = Progress::default();
+        let result = run_install(
+            make_plan()?,
+            &retry,
+            |dir| Ok(if dir.join(".downloads/2/profile.zip").exists() { 0 } else { items[1].size }),
+            |a, path, p| {
+                assert_eq!(a.build, 2);
+                download(a, path, p)
+            },
+            |_, _| panic!("verified without enough space"),
+        );
+        assert!(result.err().unwrap().to_string().contains("space"));
+        assert!(zip(2).is_file() && !root.join(GAME).exists());
+        fs::write(zip(2), vec![0; payloads[1].len()])?;
+        let failed = run_install(
+            make_plan()?,
+            &Progress::default(),
+            space,
+            |a, path, p| {
+                assert_eq!(a.build, 2);
+                download(a, path, p)
+            },
+            |dir, h| {
+                verify(dir, h)?;
+                bail!("verification failed")
+            },
+        );
+        assert_eq!(failed.err().unwrap().to_string(), "verification failed");
+        assert_eq!(state(&root, source)?.build, 0);
+        let keep = root.join(".downloads/1/unrelated.zip");
+        fs::write(&keep, b"untouched")?;
+        let progress = Progress::default();
+        let (result, removed) =
+            run_install(make_plan()?, &progress, space, |_, _, _| panic!("downloaded a verified ZIP again"), verify)?;
+        assert_eq!(removed, total);
+        assert_eq!(result.current.build, 2);
+        assert!(result.current.pending.is_none() && result.items.is_empty());
+        assert_eq!(state(&root, source)?, result.current);
+        assert_eq!(progress.transfer.lock().unwrap().step, Step::Cleanup);
+        assert!(!zip(1).exists() && !zip(2).exists() && keep.is_file());
+        fs::remove_dir_all(root)?;
+        Ok(())
+    }
+
+    #[test]
+    fn planning_keeps_only_final_writes_and_orders_deletes_before_later_replacements() {
+        let file = |s: &str| (0, PathBuf::from(s), 10);
+        let mut packages = [
+            Package { path: "base".into(), entries: vec![file("a"), file("b"), file("c")], deletes: vec![] },
+            Package { path: "patch".into(), entries: vec![file("b")], deletes: vec!["a".into(), "b".into()] },
+            Package { path: "latest".into(), entries: vec![file("a")], deletes: vec![] },
+        ];
+        assert_eq!(plan_files(&mut packages), (2, 20));
+        assert_eq!(packages[0].entries, [file("c")]);
+        assert!(packages[1].entries.is_empty());
+        assert_eq!(packages[1].deletes.len(), 2);
+        assert_eq!(packages[2].entries, [file("a")]);
+    }
 
     #[test]
     fn migrate_existing_game_offline_and_keep_the_original() -> Result<()> {
@@ -1427,14 +1748,21 @@ mod tests {
         let cache = PathBuf::from(std::env::var("VANA_ARCHIVES")?);
         ensure!(!root.exists(), "Requires a new scratch directory");
         let p = plan(root.clone(), "")?;
-        fs::create_dir(&root)?;
-        for a in p.items {
-            let file = cache.join(a.url.split('&').find_map(|s| s.strip_prefix("dn=")).unwrap());
-            ensure!(file.metadata()?.len() == a.size, "Archive length");
-            unpack(&root, &file, &a, &Progress::default())?;
-            validate_game(&root, true)?;
-            println!("Build {} applied", a.build);
-        }
+        let count = p.items.len();
+        let (installed, removed) = run_install(
+            p,
+            &Progress::default(),
+            |_| Ok(u64::MAX),
+            |_, path, _| {
+                let archive = cache.join(path.file_name().unwrap());
+                fs::hard_link(&archive, path)?;
+                Ok(())
+            },
+            validate_game,
+        )?;
+        assert_eq!(state(&root, "")?, installed.current);
+        assert!(!root.join(".downloads").exists());
+        println!("{count} packages, build {}, {removed} bytes of archives unlinked", installed.current.build);
         Ok(())
     }
 }

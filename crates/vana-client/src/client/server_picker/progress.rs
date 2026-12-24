@@ -13,7 +13,7 @@ const BASE: &[&str] =
 const CAT: &[&str] =
     &["Read CatsEyeXI file lists", "Check and reuse local files", "Download server changes", "Verify installation"];
 const FULL: &[&str] = &[BASE[0], BASE[1], BASE[2], BASE[3], CAT[0], CAT[1], CAT[2], CAT[3]];
-const ZIP: &[&str] = &["Download archive", "Install game files", "Apply server overlays", "Verify installation"];
+const ZIP: &[&str] = &["Download packages", "Install game files", "Verify installation", "Clean up"];
 const MINT: C = C::from_rgb(126, 232, 195);
 
 pub(super) struct Status {
@@ -101,7 +101,7 @@ impl Monitor {
             _ => "FFXI",
         };
         let title = format!("{name} · {}", step.label());
-        let mut text = format!("Step {}/{}", step.ordinal() + 1, step.packages * step.steps.len());
+        let mut text = format!("Step {}/{}", step.index + 1, step.steps.len());
         let mut percent = -1;
         if step.total > 0 {
             percent = (100. * step.fraction()).floor() as i32;
@@ -156,8 +156,8 @@ impl Monitor {
             }
             Step::Archive => (ZIP, 0),
             Step::Extract => (ZIP, 1),
-            Step::Overlay => (ZIP, 2),
-            Step::Validate => (ZIP, 3),
+            Step::Validate => (ZIP, 2),
+            Step::Cleanup => (ZIP, 3),
             Step::Idle => return None,
         };
         Some(Status {
@@ -169,7 +169,7 @@ impl Monitor {
             done: t.done,
             total: t.total,
             bytes: t.step == Step::Archive,
-            can_stop: !matches!(t.step, Step::Verify | Step::Validate | Step::Overlay),
+            can_stop: !matches!(t.step, Step::Verify | Step::Validate | Step::Cleanup),
         })
     }
 }
@@ -177,9 +177,6 @@ impl Monitor {
 impl Status {
     pub(super) fn label(&self) -> &'static str {
         self.steps[self.index]
-    }
-    fn ordinal(&self) -> usize {
-        self.package * self.steps.len() + self.index
     }
     fn fraction(&self) -> f32 {
         if self.total == 0 { 0. } else { (self.done as f32 / self.total as f32).min(1.) }
@@ -286,21 +283,20 @@ impl Status {
     }
 
     pub(super) fn header(&self, p: &egui::Painter, r: Rect, u: f32) {
-        let n = self.packages * self.steps.len();
+        let n = self.steps.len();
         p.text(
             r.right_top(),
             Align2::RIGHT_CENTER,
-            format!("Step {} of {n}", self.ordinal() + 1),
+            format!("Step {} of {n}", self.index + 1),
             FontId::proportional(15. * u),
             dashboard::GOLD,
         );
-        let parts = if n > 24 { 1 } else { n };
-        let f = (self.ordinal() as f32 + self.fraction()) / n as f32;
-        for i in 0..parts {
-            let w = (r.width() + 4. * u) / parts as f32;
+        let f = self.index as f32 + self.fraction();
+        for i in 0..n {
+            let w = (r.width() + 4. * u) / n as f32;
             let segment = Rect::from_min_size(r.left_bottom() + vec2(i as f32 * w, 0.), vec2(w - 4. * u, 4. * u));
             p.rect_filled(segment, 2. * u, C::from_rgb(39, 63, 85));
-            let fill = (f * parts as f32 - i as f32).clamp(0., 1.);
+            let fill = (f - i as f32).clamp(0., 1.);
             if fill > 0. {
                 p.rect_filled(
                     Rect::from_min_size(segment.min, vec2(segment.width() * fill, segment.height())),
@@ -320,7 +316,7 @@ pub(super) struct Meter {
 
 impl Meter {
     fn sample(&mut self, step: &Status, now: f64) -> Option<f64> {
-        let key = (step.ordinal(), step.total, step.bytes);
+        let key = (step.index, step.total, step.bytes);
         if self.key != Some(key) || self.samples.back().is_some_and(|&(time, _)| now < time) {
             self.samples.clear();
             self.key = Some(key);
@@ -336,7 +332,7 @@ impl Meter {
     }
 
     fn current(&self, step: &Status) -> bool {
-        self.key == Some((step.ordinal(), step.total, step.bytes)) && step.total > 0
+        self.key == Some((step.index, step.total, step.bytes)) && step.total > 0
     }
 
     fn speed(&self, step: &Status) -> Option<f64> {
@@ -448,14 +444,18 @@ mod tests {
         let mut picker = Picker::new(&Config::default());
         picker.chosen = horizon_profile();
         picker.enter(Page::Busy);
-        picker.progress.transfer.lock().unwrap().packages = 7;
         let monitor = picker.monitor();
         for second in 0..=20 {
             picker.progress.report(Step::Extract, second * 40, 1200, String::new());
+            {
+                let mut t = picker.progress.transfer.lock().unwrap();
+                t.package = (second / 4) as usize;
+                t.packages = 7;
+            }
             let (title, text, percent) = monitor.tick(second as f64).unwrap();
             if second == 15 {
                 assert!(title.contains("HorizonXI") && title.contains("Install game files"));
-                assert!(text.contains("2/28") && text.contains("600 / 1200") && text.contains("~15 sec"));
+                assert!(text.contains("2/4") && text.contains("600 / 1200") && text.contains("~15 sec"), "{text}");
                 assert_eq!(percent, 50);
             }
         }
@@ -471,8 +471,13 @@ mod tests {
         assert_eq!(meter.speeds(&step).len(), 24);
         assert_eq!(meter.speed(&step), Some(0.));
         assert_eq!(meter.speeds(&step).last(), Some(&0.));
-        picker.progress.report(Step::Overlay, 0, 0, String::new());
+        picker.progress.report(Step::Validate, 0, 0, String::new());
         let (_, text, percent) = monitor.tick(33.).unwrap();
+        assert!(text.contains("3/4"));
+        picker.progress.report(Step::Cleanup, 0, 0, String::new());
+        let (title, line, _) = monitor.tick(34.).unwrap();
+        assert!(title.contains("Clean up") && line.contains("4/4"));
+        assert!(!picker.install_status().unwrap().can_stop);
         assert_eq!(percent, -1);
         assert!(!text.contains("1200"));
         assert!(picker.meter.lock().unwrap().speeds(&step).is_empty());
@@ -503,6 +508,6 @@ mod tests {
         s.done = 120;
         assert_eq!(meter.sample(&s, 15.), Some(10.));
         s.package = 1;
-        assert_eq!(meter.sample(&s, 16.), None);
+        assert!(meter.sample(&s, 16.).is_some());
     }
 }

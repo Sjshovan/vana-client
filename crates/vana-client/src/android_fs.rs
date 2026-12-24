@@ -145,6 +145,24 @@ pub fn app_version_name() -> Option<String> {
     .ok()
 }
 
+/// Query the volume hosting the selected profile, which may be external storage.
+pub fn usable_space(path: &std::path::Path) -> anyhow::Result<u64> {
+    with_activity(|env, _| {
+        let path = env.new_string(path.to_string_lossy())?;
+        let dir = env.new_object("java/io/File", "(Ljava/lang/String;)V", &[(&path).into()])?;
+        Ok(env.call_method(dir, "getUsableSpace", "()J", &[])?.j()?.try_into()?)
+    })
+}
+
+pub fn installation_finished(removed: u64) {
+    if let Err(e) = with_activity(|env, activity| {
+        env.call_method(activity, "installationFinished", "(J)V", &[(removed as i64).into()])?;
+        Ok(())
+    }) {
+        log::warn!("installation summary: {e:#}");
+    }
+}
+
 /// Cache path for a downloaded update APK (`updateApkPath` in Java).
 pub fn update_apk_path() -> anyhow::Result<std::path::PathBuf> {
     with_activity(|env, activity| {

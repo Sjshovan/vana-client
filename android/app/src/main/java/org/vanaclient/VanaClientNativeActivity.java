@@ -56,6 +56,15 @@ public class VanaClientNativeActivity extends NativeActivity {
         runOnUiThread(() -> InstallService.progress(title, detail, percent));
     }
 
+    public void installationFinished(long removed) {
+        runOnUiThread(() -> {
+            String size = android.text.format.Formatter.formatShortFileSize(this, removed);
+            String summary = removed > 0 ? "Installation complete · " + size + " of downloads removed"
+                    : "Installation complete · Could not remove downloads";
+            android.widget.Toast.makeText(this, summary, android.widget.Toast.LENGTH_LONG).show();
+        });
+    }
+
     /** Called from the native event loop on world entry, renewal and logout. */
     public void updateGameSession(boolean active) {
         runOnUiThread(() -> {

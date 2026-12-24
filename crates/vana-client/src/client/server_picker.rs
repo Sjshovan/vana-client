@@ -1241,8 +1241,9 @@ impl Picker {
                 if let Some(summary) = plan.update() {
                     ui.label(summary);
                     if self.chosen.host == HORIZON {
-                        ui.label("Allow 30 GB for a new install. Uses BitTorrent with uploads disabled.");
+                        ui.label("Allow 30 GB for a fresh install. BitTorrent peers can see your IP. Uploads are off.");
                     }
+                    ui.label("All packages download first. Vana removes them after verification.");
                     if self.nav.button(ui, u, "Download and install", "") {
                         #[cfg(target_os = "android")]
                         {

@@ -26,7 +26,16 @@ Only use files you have permission to use. Confirm that the server allows this c
 
 ## Files and updates
 
-The setup screen shows completed steps, the current step and what comes next. The graph measures recent throughput in MB/s or files/s. Its history continues while you switch apps and resets when the step or package changes. The time estimate covers the current step. Later downloads depend on which files match the server's file list.
+The setup screen shows completed steps, the current step and what comes next. The graph measures recent throughput in MB/s or files/s. Its history continues across package changes and app switches. The time estimate covers the current step.
+
+HorizonXI and custom ZIP profiles use the same four steps for a fresh install or an update.
+
+1. **Download packages** checks space for the remaining downloads and collects all required archives. The counter covers their combined size.
+2. **Install game files** checks space for the unpacked files, skips superseded copies, applies the packages in version order and applies the server overlays once. The counter covers the whole file list.
+3. **Verify installation** checks the final file tables, command layout and required resources before marking the new build ready.
+4. **Clean up** removes the installation packages and reports how much was removed. Other servers and shared game files stay in place.
+
+Allow enough room for both the downloads and the installed game. If you run out of space or stop before verification, choose the same server and folder to retry. Vana checks saved ZIPs and BitTorrent pieces again. It can repeat extraction. A partial HTTPS ZIP restarts from the beginning of that file.
 
 On Android, allow notifications when you start an installation to see its progress outside Vana. Tap the ongoing **Game files** notification to return. You can still install with notifications off. To enable them later, open Android Settings → Apps → Vana → Notifications.
 
