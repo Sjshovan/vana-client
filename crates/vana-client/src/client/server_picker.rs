@@ -1103,10 +1103,17 @@ impl Picker {
                 }
                 if official || !retail && source.as_ref().is_some_and(|s| s.starts_with("https://")) {
                     let src = if official { String::new() } else { source.clone().unwrap() };
+                    let label = if source.as_ref() != Some(&src) {
+                        "Install HorizonXI"
+                    } else if dir.as_deref().is_some_and(horizon::pending) {
+                        "Resume installation"
+                    } else {
+                        "Check for updates"
+                    };
                     if self.nav.button(
                         ui,
                         u,
-                        if source.as_ref() == Some(&src) { "Check for updates" } else { "Install HorizonXI" },
+                        label,
                         if official { "BitTorrent  /  Peers can see your IP" } else { &src },
                     ) {
                         let root = dir
@@ -1459,6 +1466,28 @@ mod tests {
         assert!(blank.iter().any(|t| t.contains("Enter a host")), "{blank:?}");
         assert_eq!(p.form.profile().unwrap().name, "192.168.1.20");
         assert!(valid.iter().any(|t| t == "Try this server"), "{valid:?}");
+        Ok(())
+    }
+
+    #[test]
+    fn horizon_files_resume_an_interrupted_archive_alongside_catseye() -> anyhow::Result<()> {
+        let root = std::env::temp_dir().join(format!("vana-horizon-resume-{}", std::process::id()));
+        std::fs::create_dir_all(&root)?;
+        let mut cfg = Config { server: distribution::CAT.into(), ..Default::default() };
+        let mut picker = Picker::new(&cfg);
+        picker.chosen = horizon_profile();
+        cfg.server_game_dirs.insert(picker.chosen.key(), root.join("SquareEnix"));
+        let marker = root.join(".horizon-vana.json");
+        std::fs::write(&marker, br#"{"format":"horizon-vana-1","build":0,"pending":21,"source":""}"#)?;
+        picker.enter(Page::Files);
+        let partial = screen_text(&mut picker, &cfg);
+        std::fs::write(marker, br#"{"format":"horizon-vana-1","build":21,"source":""}"#)?;
+        let finished = screen_text(&mut picker, &cfg);
+        std::fs::remove_dir_all(root)?;
+        assert!(partial.iter().any(|t| t == "Resume installation"), "{partial:?}");
+        assert!(!partial.iter().any(|t| t == "Check for updates"));
+        assert!(finished.iter().any(|t| t == "Check for updates"), "{finished:?}");
+        assert_eq!(cfg.server, distribution::CAT);
         Ok(())
     }
 
