@@ -2330,6 +2330,56 @@ mod tests {
     }
 
     #[test]
+    fn separate_finger_taps_do_not_scroll_the_server_list() {
+        let mut cfg = Config::default();
+        for i in 1..=4 {
+            let p = preset(&format!("Local {i}"), &format!("host{i}.example"));
+            cfg.server_profiles.insert(p.key(), p);
+        }
+        let mut picker = Picker::new(&cfg);
+        let ctx = egui::Context::default();
+        let mut frame = |tap: Option<(f32, bool)>| {
+            let mut events = Vec::new();
+            if let Some((y, pressed)) = tap {
+                let pos = egui::pos2(380., y);
+                super::super::android_pointer_events(
+                    &mut events,
+                    pos,
+                    Some((egui::PointerButton::Primary, pressed)),
+                    true,
+                );
+            }
+            let mut out = ctx.run_ui(
+                RawInput {
+                    screen_rect: Some(Rect::from_min_size(egui::Pos2::ZERO, vec2(800., 400.))),
+                    events,
+                    ..Default::default()
+                },
+                |ui| {
+                    picker.show(ui.ctx(), &cfg);
+                },
+            );
+            out.textures_delta.clear();
+            out.shapes.iter().find_map(|s| match &s.shape {
+                egui::Shape::Text(t) if t.galley.text() == "Private servers" => Some(t.pos.y),
+                _ => None,
+            })
+        };
+        for _ in 0..4 {
+            frame(None);
+        }
+        let heading = frame(None).unwrap();
+        // Tap the divider, lift, then tap a different position without dragging.
+        frame(Some((188., true)));
+        frame(Some((188., false)));
+        frame(None);
+        assert_eq!(frame(Some((96., true))), Some(heading));
+        assert_eq!(frame(None), Some(heading));
+        frame(Some((96., false)));
+        assert_eq!(picker.title(), "Retail");
+    }
+
+    #[test]
     fn server_profiles_swipe_to_a_saved_server_without_opening_a_row() {
         let mut cfg = Config::default();
         for i in 1..=3 {
@@ -2341,15 +2391,13 @@ mod tests {
         // Android supplies pointer movement and left-button events for a finger.
         let mut frame = |y, button: Option<bool>| {
             let pos = egui::pos2(370., y);
-            let mut events = vec![Event::PointerMoved(pos)];
-            if let Some(pressed) = button {
-                events.push(Event::PointerButton {
-                    pos,
-                    pressed,
-                    button: egui::PointerButton::Primary,
-                    modifiers: Default::default(),
-                });
-            }
+            let mut events = Vec::new();
+            super::super::android_pointer_events(
+                &mut events,
+                pos,
+                button.map(|p| (egui::PointerButton::Primary, p)),
+                true,
+            );
             let mut out = ctx.run_ui(
                 RawInput {
                     screen_rect: Some(Rect::from_min_size(egui::Pos2::ZERO, vec2(800., 400.))),

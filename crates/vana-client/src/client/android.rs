@@ -290,7 +290,12 @@ impl App {
 
     /// A pointer move (and a button) for egui on Android. `window_event` does not call egui-winit for touch or mouse
     /// (that would duplicate each press); a move is sent before a button so a tap is not dropped.
-    pub(super) fn android_egui_pointer(&mut self, physical: (f64, f64), button: Option<(MouseButton, bool)>) {
+    pub(super) fn android_egui_pointer(
+        &mut self,
+        physical: (f64, f64),
+        button: Option<(MouseButton, bool)>,
+        touch: bool,
+    ) {
         let ppp = self
             .gfx
             .as_ref()
@@ -300,15 +305,15 @@ impl App {
             })
             .max(0.01);
         let pos = egui::pos2((physical.0 / ppp) as f32, (physical.1 / ppp) as f32);
-        self.synth_events.push(egui::Event::PointerMoved(pos));
-        if let Some((button, pressed)) = button {
+        let button = button.map(|(button, pressed)| {
             let button = match button {
                 MouseButton::Right => egui::PointerButton::Secondary,
                 MouseButton::Middle => egui::PointerButton::Middle,
                 _ => egui::PointerButton::Primary,
             };
-            self.synth_events.push(egui::Event::PointerButton { pos, button, pressed, modifiers: Default::default() });
-        }
+            (button, pressed)
+        });
+        super::android_pointer_events(&mut self.synth_events, pos, button, touch && self.server_picker.is_some());
     }
 
     /// Over our windows: egui's hover alone stays set after a tap and would take every later one.
@@ -320,7 +325,7 @@ impl App {
     pub(super) fn android_mouse_input(&mut self, button: MouseButton, state: ElementState) {
         let pressed = state == ElementState::Pressed;
         if let Some(at) = self.last_cursor {
-            self.android_egui_pointer(at, Some((button, pressed)));
+            self.android_egui_pointer(at, Some((button, pressed)), false);
         }
         let over_ui = self.android_over_ui();
         self.mouse_button(button, pressed, over_ui);
@@ -340,11 +345,11 @@ impl App {
                 let pressed = touch.phase == TouchPhase::Started;
                 self.last_cursor = Some(at);
                 self.pointer_moved(at);
-                self.android_egui_pointer(at, Some((MouseButton::Left, pressed)));
+                self.android_egui_pointer(at, Some((MouseButton::Left, pressed)), true);
                 self.mouse_button(MouseButton::Left, pressed, over_ui);
             }
             TouchPhase::Moved => {
-                self.android_egui_pointer(at, None);
+                self.android_egui_pointer(at, None, true);
                 // Touch is the pointer on Android: no confined/locked grab or warp-back (that pinned the sprite
                 // and left clicks on egui while draw_game_ui still followed ptr_warp or grab_at).
                 self.last_cursor = Some(at);

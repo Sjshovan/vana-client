@@ -1021,6 +1021,23 @@ fn android_keyboard_tap(ime: &mut egui::output::IMEOutput, tap: Option<egui::Pos
     tap.is_some_and(|pos| ime.rect.contains(pos))
 }
 
+#[cfg(any(target_os = "android", test))]
+fn android_pointer_events(
+    events: &mut Vec<egui::Event>,
+    pos: egui::Pos2,
+    button: Option<(egui::PointerButton, bool)>,
+    launcher_touch: bool,
+) {
+    events.push(egui::Event::PointerMoved(pos));
+    if let Some((button, pressed)) = button {
+        events.push(egui::Event::PointerButton { pos, button, pressed, modifiers: Default::default() });
+        if launcher_touch && !pressed {
+            // Keep the release for clicks, then forget the finger so the next tap starts with zero drag.
+            events.push(egui::Event::PointerGone);
+        }
+    }
+}
+
 #[cfg(target_os = "android")]
 pub(crate) struct LobbyIme {
     rect: [f32; 4],
@@ -23340,7 +23357,7 @@ impl ApplicationHandler for App {
                 }
                 self.last_cursor = Some((position.x, position.y));
                 #[cfg(target_os = "android")]
-                self.android_egui_pointer((position.x, position.y), None);
+                self.android_egui_pointer((position.x, position.y), None, false);
             }
             WindowEvent::MouseWheel { delta, .. } if !consumed => {
                 if let Phase::World(world) = &mut self.phase {
