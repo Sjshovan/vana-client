@@ -13,14 +13,18 @@ pub(super) fn step(i: usize, key: Key) -> usize {
     }
 }
 pub(super) fn art(ctx: &egui::Context) -> Option<TextureHandle> {
-    let mut dec = png::Decoder::new(std::io::Cursor::new(&include_bytes!("../../../assets/dashboard.png")[..]));
+    texture(ctx, "Vana landscapes", include_bytes!("../../../assets/dashboard.png"))
+}
+
+fn texture(ctx: &egui::Context, name: &str, png: &[u8]) -> Option<TextureHandle> {
+    let mut dec = png::Decoder::new(std::io::Cursor::new(png));
     dec.set_transformations(png::Transformations::normalize_to_color8() | png::Transformations::ALPHA);
     let mut reader = dec.read_info().ok()?;
     let mut buf = vec![0; reader.output_buffer_size()?];
     let info = reader.next_frame(&mut buf).ok()?;
     let image =
         ColorImage::from_rgba_unmultiplied([info.width as usize, info.height as usize], &buf[..info.buffer_size()]);
-    Some(ctx.load_texture("Vana landscapes", image, egui::TextureOptions::LINEAR))
+    Some(ctx.load_texture(name, image, egui::TextureOptions::LINEAR))
 }
 pub(super) const GOLD: C = C::from_rgb(255, 206, 135);
 pub(super) const MUTE: C = C::from_rgb(190, 211, 227);
@@ -97,6 +101,9 @@ impl Picker {
         Action::Stay
     }
     pub(super) fn home(&mut self, ctx: &egui::Context, cfg: &Config) -> Action {
+        if self.logo.is_none() {
+            self.logo = texture(ctx, "Vana Client", include_bytes!("../../../assets/icon-256.png"));
+        }
         // Avoid reading markers in Android shared storage on every frame. Play checks again.
         let ready = match self.ready_cache {
             Some((when, ready)) if when.elapsed().as_secs() < 2 => ready,
@@ -149,20 +156,11 @@ impl Picker {
                     }
                     self.nav.row == id || res.is_pointer_button_down_on()
                 };
-                let gem = point(13., 33.);
-                for (a, b, color) in [(-10., 0., SKY), (0., 10., C::from_rgb(70, 139, 233))] {
-                    p.add(egui::Shape::convex_polygon(
-                        vec![
-                            gem + vec2(0., -15.) * u,
-                            gem + vec2(b, 0.) * u,
-                            gem + vec2(0., 15.) * u,
-                            gem + vec2(a, 0.) * u,
-                        ],
-                        color,
-                        Stroke::NONE,
-                    ));
+                if let Some(logo) = &self.logo {
+                    let uv = Rect::from_min_max(pos2(0., 0.), pos2(1., 1.));
+                    p.image(logo.id(), area(0., 10., 44., 44.), uv, C::WHITE);
                 }
-                label(34., 32., left, "Vana Client", 25., C::WHITE);
+                label(if self.logo.is_some() { 54. } else { 0. }, 32., left, "Vana Client", 25., C::WHITE);
                 label(
                     w - 6.,
                     33.,
@@ -233,5 +231,57 @@ impl Picker {
             }
         }
         Action::Stay
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn launcher_logo_sits_next_to_the_title_and_keeps_support_visible() {
+        for size in [vec2(800., 400.), vec2(2340., 1080.)] {
+            let ctx = egui::Context::default();
+            let cfg = Config::default();
+            let mut picker = Picker::dashboard(&cfg);
+            let mut draw = || {
+                let input = egui::RawInput {
+                    screen_rect: Some(Rect::from_min_size(egui::Pos2::ZERO, size)),
+                    ..Default::default()
+                };
+                let mut frame = ctx.run_ui(input, |ui| {
+                    picker.home(ui.ctx(), &cfg);
+                });
+                frame.textures_delta.clear();
+                frame.shapes
+            };
+            draw();
+            let shapes = draw();
+            let label = |s: &str| {
+                shapes
+                    .iter()
+                    .find_map(|shape| match &shape.shape {
+                        egui::Shape::Text(t) if t.galley.text() == s => Some(t.visual_bounding_rect()),
+                        _ => None,
+                    })
+                    .expect("launcher label")
+            };
+            let title = label("Vana Client");
+            let support = label("Support on Ko-fi");
+            let logo = shapes
+                .iter()
+                .find_map(|shape| match &shape.shape {
+                    egui::Shape::Mesh(mesh)
+                        if mesh.calc_bounds().right() <= title.left()
+                            && mesh.calc_bounds().y_range().contains(title.center().y) =>
+                    {
+                        Some(mesh.calc_bounds())
+                    }
+                    _ => None,
+                })
+                .expect("app logo to the left of Vana Client");
+            assert!((logo.width() - logo.height()).abs() < 0.5);
+            assert!(logo.left() >= 0. && support.top() > title.bottom() && support.right() <= size.x);
+        }
     }
 }
