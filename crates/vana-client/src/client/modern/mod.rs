@@ -86,12 +86,16 @@ pub use config::{
     lobby_settings as lobby_config_settings,
 };
 use egui::{Color32, Context, FontFamily, FontId, Id, LayerId, Order, Pos2, Rect, Sense, Shape, Ui, Vec2, pos2, vec2};
+#[cfg(target_os = "android")]
+pub(super) use gmwin::editing_text as gm_editing_text;
 pub use gmwin::{events as gm_events, takes_keys as gm_takes_keys};
 pub use journal::key as journal_key;
 pub use lists::key as magic_key;
 #[cfg(target_os = "android")]
 pub(super) use lobby::LoginErrorAck;
 pub use macros::key as macro_key;
+#[cfg(target_os = "android")]
+pub(super) use modmgr::editing_text as mods_editing_text;
 pub use modmgr::{ModMgr, events as mods_events, open as open_mods, takes_keys as mods_takes_keys};
 pub use padwin::{events as pad_events, takes_keys as pad_takes_keys};
 pub use retail::Source as RetroSource;
@@ -146,6 +150,10 @@ pub struct Modern {
     lobby_text: std::cell::Cell<f32>,
     /// The windows' background opacity (config `modern_opacity`).
     opacity: std::cell::Cell<f32>,
+    #[cfg(target_os = "android")]
+    ime_bottom: std::cell::Cell<u32>,
+    #[cfg(target_os = "android")]
+    ime_reflow: std::cell::Cell<bool>,
     /// The panel a drag has really moved (show): a press alone moves nothing.
     dragging: std::cell::RefCell<Option<String>>,
     /// How menu rows look (rows.rs), and window borders (borders.rs).
@@ -233,6 +241,8 @@ pub struct Modern {
     pub ime_caret: std::cell::Cell<Option<egui::Rect>>,
     #[cfg(target_os = "android")]
     pub(crate) lobby_ime: std::cell::Cell<Option<super::LobbyImeHint>>,
+    #[cfg(target_os = "android")]
+    pub(super) world_ime: std::cell::Cell<Option<super::LobbyImeHint>>,
     chat_menu: std::cell::RefCell<Option<chatsel::Menu>>,
     chat_act: std::cell::RefCell<Option<chatsel::Act>>,
     /// The open right-click menu on an item, a party row or an actor (ctxmenu.rs).
@@ -277,6 +287,10 @@ impl Modern {
             dragging: Default::default(),
             lobby_text: Default::default(),
             opacity: std::cell::Cell::new(0.85),
+            #[cfg(target_os = "android")]
+            ime_bottom: Default::default(),
+            #[cfg(target_os = "android")]
+            ime_reflow: Default::default(),
             row_style: std::cell::Cell::new(look.rows),
             border_style: std::cell::Cell::new(look.frame),
             retro: Default::default(),
@@ -325,6 +339,8 @@ impl Modern {
             ime_caret: Default::default(),
             #[cfg(target_os = "android")]
             lobby_ime: Default::default(),
+            #[cfg(target_os = "android")]
+            world_ime: Default::default(),
             chat_menu: Default::default(),
             chat_act: Default::default(),
             ctx_menu: Default::default(),
@@ -418,11 +434,17 @@ impl Modern {
                 // Scroll bars always shown where a list is longer than its room (egui's float hidden until hovered),
                 // in the pack's colours.
                 s.spacing.scroll = egui::style::ScrollStyle {
-                    bar_width: 8.0,
-                    handle_min_length: 24.0,
+                    bar_width: if cfg!(target_os = "android") { 13.0 } else { 8.0 },
+                    handle_min_length: if cfg!(target_os = "android") { 36.0 } else { 24.0 },
                     foreground_color: false,
                     ..egui::style::ScrollStyle::solid()
                 };
+                // Menus must be stationary as soon as the finger lifts. In egui 0.37 the
+                // default half-second coast and rubber-band spring can move a row under the next tap.
+                if cfg!(target_os = "android") {
+                    s.spacing.scroll.kinetic.decay_time = 0.0;
+                    s.spacing.scroll.kinetic.rubber_band = false;
+                }
                 s.visuals.widgets.inactive.bg_fill = bronze;
                 s.visuals.widgets.hovered.bg_fill = gold;
                 s.visuals.widgets.active.bg_fill = gold;
@@ -437,9 +459,47 @@ impl Modern {
     pub fn follow_config_theme(&mut self, ctx: &Context, want: &str, gu: Option<&GameUi>) {
         self.now.set(ctx.input(|i| i.time));
         self.follow_theme(ctx, want);
+        if self.theme.mobile_readability() {
+            self.styled = false;
+        }
+        self.sync_pointer_mode(ctx);
         self.style_egui(ctx);
         if let Some(gu) = gu {
             self.follow_retail(ctx, gu);
+        }
+    }
+
+    /// Touch mode is also updated in the lobby; navigation keys (including pad-generated keys)
+    /// re-enable cursor-follow without requiring a mouse press.
+    fn sync_pointer_mode(&self, ctx: &Context) {
+        let (finger, other) = ctx.input(|i| {
+            let finger = i.any_touches() || i.events.iter().any(|e| matches!(e, egui::Event::Touch { .. }));
+            let navigation = i.events.iter().any(|e| {
+                matches!(
+                    e,
+                    egui::Event::Key {
+                        key: egui::Key::ArrowUp
+                            | egui::Key::ArrowDown
+                            | egui::Key::ArrowLeft
+                            | egui::Key::ArrowRight
+                            | egui::Key::PageUp
+                            | egui::Key::PageDown
+                            | egui::Key::Home
+                            | egui::Key::End
+                            | egui::Key::Tab
+                            | egui::Key::Enter
+                            | egui::Key::Escape,
+                        pressed: true,
+                        ..
+                    }
+                )
+            });
+            (finger, i.pointer.any_pressed() || navigation)
+        });
+        if finger {
+            self.theme.set_finger(true);
+        } else if other {
+            self.theme.set_finger(false);
         }
     }
 
@@ -461,6 +521,12 @@ impl Modern {
         c.gamma_multiply(self.opacity.get())
     }
 
+    #[cfg(target_os = "android")]
+    pub(super) fn keyboard_inset(&self, bottom: u32) {
+        let old = self.ime_bottom.replace(bottom);
+        self.ime_reflow.set(bottom > 0 && bottom.abs_diff(old) >= 4);
+    }
+
     /// One frame: egui's zoom for the window height, the panels. True when the config (the layout, the chat font) is
     /// to be saved.
     pub fn ui(
@@ -475,7 +541,12 @@ impl Modern {
         self.follow_retail(ctx, gu);
         self.now.set(ctx.input(|i| i.time));
         self.new_frame();
-        let zoom = self.theme.zoom(window[1] as f32, cfg.modern_scale);
+        #[cfg(target_os = "android")]
+        {
+            cfg.modern_chat_font = cfg.modern_chat_font.max(18.0);
+        }
+        let zoom = self.theme.zoom_for_view(ctx, window, cfg.modern_scale);
+        self.sync_pointer_mode(ctx);
         if (zoom - self.zoom).abs() > 0.001 {
             ctx.set_zoom_factor(zoom);
             self.zoom = zoom;
@@ -1998,7 +2069,8 @@ impl Modern {
     /// Whether keyboard list `key`'s cursor moved to `at` since last frame: the row then scrolls into view (only then,
     /// so the wheel stays free).
     pub(super) fn moved(&self, key: &'static str, at: usize) -> bool {
-        self.cursors.borrow_mut().insert(key, at) != Some(at)
+        let changed = self.cursors.borrow_mut().insert(key, at) != Some(at);
+        changed && !self.theme.touch()
     }
 
     /// A tooltip (ours) while the pointer rests on `r` and `ui`'s layer is the one under it: `title` in gold over `body`

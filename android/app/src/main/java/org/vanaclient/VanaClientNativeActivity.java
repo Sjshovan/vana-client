@@ -33,6 +33,29 @@ public class VanaClientNativeActivity extends NativeActivity {
 
     private static native void nativeAfterUiActivity();
     private static native void nativePause();
+    private static native void nativeImeInset(int bottom);
+
+    private void installImeInsets() {
+        final View decor = getWindow().getDecorView();
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
+            decor.setOnApplyWindowInsetsListener((view, insets) -> {
+                nativeImeInset(insets.isVisible(WindowInsets.Type.ime())
+                        ? insets.getInsets(WindowInsets.Type.ime()).bottom : 0);
+                return view.onApplyWindowInsets(insets);
+            });
+            decor.requestApplyInsets();
+        } else {
+            // Older Android: best effort visible frame (the full-screen window is not resized).
+            decor.getViewTreeObserver().addOnGlobalLayoutListener(() -> {
+                android.graphics.Rect visible = new android.graphics.Rect();
+                decor.getWindowVisibleDisplayFrame(visible);
+                int[] location = new int[2];
+                decor.getLocationOnScreen(location);
+                int bottom = Math.max(0, location[1] + decor.getHeight() - visible.bottom);
+                nativeImeInset(bottom > decor.getHeight() / 5 ? bottom : 0);
+            });
+        }
+    }
     private static final int INSTALL_NOTIFICATIONS = 704;
 
     /** The install worker owns this notification, including while the activity is paused. */
@@ -164,6 +187,7 @@ public class VanaClientNativeActivity extends NativeActivity {
     @Override
     protected void onCreate(Bundle savedInstanceState) {
         super.onCreate(savedInstanceState);
+        installImeInsets();
         applyImmersiveUi();
     }
 
@@ -172,6 +196,7 @@ public class VanaClientNativeActivity extends NativeActivity {
         super.onWindowFocusChanged(hasFocus);
         if (hasFocus) {
             applyImmersiveUi();
+            getWindow().getDecorView().requestApplyInsets();
         }
     }
 
@@ -179,6 +204,7 @@ public class VanaClientNativeActivity extends NativeActivity {
     protected void onResume() {
         super.onResume();
         applyImmersiveUi();
+        getWindow().getDecorView().requestApplyInsets();
         GameSessionService.setVisible(this, true);
         nativeAfterUiActivity();
     }

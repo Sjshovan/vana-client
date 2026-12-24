@@ -5,7 +5,7 @@ use super::Phase;
 use super::swkbd;
 use super::{App, EventLoop, LoadState, resize_surface, updater, uses_playonline};
 use std::sync::Mutex;
-use std::sync::atomic::{AtomicBool, AtomicPtr, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicPtr, AtomicU32, Ordering};
 use std::time::{Duration, Instant};
 use winit::application::ApplicationHandler;
 use winit::event::{ElementState, KeyEvent, MouseButton, Touch, TouchPhase, WindowEvent};
@@ -71,6 +71,28 @@ static ACTIVITY: AtomicPtr<std::ffi::c_void> = AtomicPtr::new(std::ptr::null_mut
 static EVENT_LOOP_RUNNING: AtomicBool = AtomicBool::new(false);
 /// Back from another activity (Settings, the browser, the folder picker): the surface is likely stale.
 static RESUMED: AtomicBool = AtomicBool::new(false);
+static IME_BOTTOM: AtomicU32 = AtomicU32::new(0);
+
+pub(super) fn ime_bottom() -> u32 {
+    IME_BOTTOM.load(Ordering::Relaxed)
+}
+
+#[allow(non_snake_case)]
+#[unsafe(no_mangle)]
+pub extern "system" fn Java_org_vanaclient_VanaClientNativeActivity_nativeImeInset(
+    _env: jni::JNIEnv<'_>,
+    _class: jni::objects::JClass<'_>,
+    bottom: jni::sys::jint,
+) {
+    let next = bottom.max(0) as u32;
+    if IME_BOTTOM.swap(next, Ordering::Relaxed) != next
+        && let Ok(app) = APP.lock()
+        && let Some(app) = app.as_ref()
+    {
+        app.create_waker().wake();
+    }
+}
+
 static PAUSED: AtomicBool = AtomicBool::new(false);
 /// The native window the surface was made on (null until the first refresh, which startup's resume runs).
 static NATIVE_WINDOW: AtomicPtr<std::ffi::c_void> = AtomicPtr::new(std::ptr::null_mut());
