@@ -683,11 +683,26 @@ impl Picker {
         }));
     }
 
-    fn install_catseye(&mut self, cfg: &Config) {
+    fn catseye_update_root(&self, cfg: &Config) -> PathBuf {
+        // Keep updates with the managed installation chosen in Game files.
+        // Unmanaged imports can supply files but must never become write targets.
+        if let Some(dir) = cfg.server_game_dirs.get(&self.chosen.key())
+            && dir.ends_with("SquareEnix")
+            && horizon::installed_source(dir).as_deref() == Some("catseye:main")
+            && horizon::check_owner(dir, distribution::CAT).is_ok()
+            && let Some(root) = dir.parent()
+        {
+            return root.to_owned();
+        }
         let storage = folder_pick::storage_root();
         let legacy = storage.join("Game/Vana/Servers").join(config::OLD_CATSEYE);
         let current = profile_root(&self.chosen);
-        let root = if !current.exists() && legacy.exists() { legacy } else { current };
+        if !current.exists() && legacy.exists() { legacy } else { current }
+    }
+
+    fn install_catseye(&mut self, cfg: &Config) {
+        let storage = folder_pick::storage_root();
+        let root = self.catseye_update_root(cfg);
         let main = cfg.main_ffxi_dir();
         let base = self.base_dir();
         let target = root.join("SquareEnix/FINAL FANTASY XI");
@@ -864,7 +879,14 @@ impl Picker {
                 }
             }
             Page::Install => {
-                let label = if self.resume_update {
+                let existing = self.catseye_update_root(cfg).join("SquareEnix");
+                let managed = horizon::installed_source(&existing).as_deref() == Some("catseye:main");
+                let label = if managed {
+                    ui.label(
+                        "Compare saved files with the CatsEyeXI file list. Only missing or changed files download.",
+                    );
+                    if horizon::pending(&existing) { "Resume CatsEyeXI setup" } else { "Check for updates" }
+                } else if self.resume_update {
                     ui.label(
                         "The base game is installed. Vana will check saved updates and fetch the remaining files.",
                     );
@@ -874,7 +896,12 @@ impl Picker {
                     "Install or update CatsEyeXI"
                 };
                 ui.label("Your other servers keep their own files.");
-                if self.nav.button(ui, u, label, "Use a separate game folder") {
+                if self.nav.button(
+                    ui,
+                    u,
+                    label,
+                    if managed { "Keep existing files" } else { "Use a separate game folder" },
+                ) {
                     self.install_catseye(cfg);
                     return Action::Stay;
                 }
@@ -1533,6 +1560,32 @@ mod tests {
         let picker = Picker::new(&Config::default());
         let cat = picker.private.iter().find(|p| p.name == "CatsEyeXI").unwrap();
         assert_eq!(cat.host, "server.catseyexi.com");
+    }
+
+    #[test]
+    fn catseye_updates_follow_the_selected_managed_installation() -> anyhow::Result<()> {
+        let temp = std::env::temp_dir().join(format!("vana-previous-{}", std::process::id()));
+        let profile = temp.join("Library/profiles/connect.catseyexi.com");
+        let dir = profile.join("SquareEnix");
+        std::fs::create_dir_all(&dir)?;
+        std::fs::write(
+            profile.join(".vana-install.json"),
+            br#"{"format":"vana-zip-1","server":"connect.catseyexi.com","source":"catseye:main","build":1}"#,
+        )?;
+        let mut cfg = Config::default();
+        let mut picker = Picker::new(&cfg);
+        picker.chosen = preset("CatsEyeXI", distribution::CAT);
+        let standard = picker.catseye_update_root(&cfg);
+        cfg.server_game_dirs.insert(picker.chosen.key(), dir);
+        let selected = picker.catseye_update_root(&cfg);
+        picker.enter(Page::Install);
+        let labels = screen_text(&mut picker, &cfg);
+        std::fs::remove_dir_all(&temp)?;
+        assert_eq!(selected, profile);
+        assert!(labels.iter().any(|s| s == "Check for updates"), "{labels:?}");
+        assert!(!labels.iter().any(|s| s.contains("separate game folder")));
+        assert_eq!(picker.catseye_update_root(&cfg), standard);
+        Ok(())
     }
 
     #[test]

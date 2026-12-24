@@ -66,6 +66,8 @@ Vana reads the [server version](https://vanadreams.org/api/public/vanadreams/sta
 
 The default login host is `server.catseyexi.com`. Vana can reuse a managed CatsEyeXI installation under the old `connect.catseyexi.com` folder. Leave that folder in place. A dropped transfer retries the affected request up to twice. If setup stops, retry from **Game files** to check saved work and continue.
 
+If CatsEyeXI already lives in another library on this phone, use **Choose existing folder** and select that profile's `SquareEnix` folder. Keep the parent library and its `objects` directory together. Once you select the verified folder, **Check for updates** targets that managed installation. The check reads local files to find missing or changed assets. **Use this server** skips the update check.
+
 Vana checks the main game, Ashita DAT overlays and CatsEye UI in that order. When two lists supply the same file, the later list wins. Vana uses that list’s revision for the HTTPS download. The launcher’s short file tags help detect changes but cannot authenticate files.
 
 Vana identifies itself as `vana-client`. Each running app starts at most ten CatsEye requests per second, including checks and retries. One update uses up to four transfers, fewer if the server sets a lower limit. These are Vana’s own limits. If the server requests a pause, wait and use **Check for updates** again. The running app shares the pause across downloads.

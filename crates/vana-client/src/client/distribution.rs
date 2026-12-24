@@ -254,12 +254,14 @@ fn receive(
 ) -> Result<()> {
     let path = horizon::checked(root, Path::new(rel))?;
     fs::create_dir_all(path.parent().unwrap())?;
-    let part = path.with_extension("vana-part");
+    // CatsEye ships siblings such as se557.rme, .rmp and .rmw. Preserve
+    // the extension so concurrent writers never publish each other's data.
+    let part = path.with_added_extension("vana-part");
     ensure!(!part.is_symlink(), "Linked partial file");
     let (actual, hash) = stream(input, fs::File::create(&part)?, 1 << 30, progress)?;
     ensure!(actual == tag, "Incomplete or outdated file {rel}");
     if !writer.lock().unwrap().adopt(Path::new(rel), &part, &hash)? {
-        fs::rename(part, path)?;
+        fs::rename(part, path).with_context(|| format!("Installing {rel}"))?;
     }
     Ok(())
 }
@@ -549,6 +551,35 @@ mod tests {
         assert!(Index::open(&dest)?.lookup(name).is_none());
         assert_eq!(fs::read(writer.lookup(name).unwrap())?, b"abc");
         fs::remove_dir_all(scratch)?;
+        Ok(())
+    }
+
+    #[test]
+    fn overlapping_catseye_sound_files_keep_their_own_bytes() -> Result<()> {
+        // Start the second stream after the first has opened its staging file.
+        struct Interleave<F>(Option<F>);
+        impl<F: FnOnce()> Read for Interleave<F> {
+            fn read(&mut self, _: &mut [u8]) -> io::Result<usize> {
+                self.0.take().unwrap()();
+                Ok(0)
+            }
+        }
+        let root = std::env::temp_dir().join(format!("vana-sounds-{}", std::process::id()));
+        fs::create_dir(&root)?;
+        let writer = Mutex::new(Writer::open(&root)?);
+        let p = Progress::default();
+        let rmp = "sound/win/se/se557/se557.rmp";
+        let rmw = "sound/win/se/se557/se557.rmw";
+        let nested = Interleave(Some(|| {
+            receive(&root, rmw, &mut &b"def"[..], "589c22", &p, &writer).unwrap();
+        }));
+        let result = receive(&root, rmp, &mut nested.chain(&b"abc"[..]), "a9993e", &p, &writer);
+        let first = fs::read(root.join(rmp));
+        let second = fs::read(root.join(rmw));
+        fs::remove_dir_all(root)?;
+        result?;
+        assert_eq!(first?, b"abc");
+        assert_eq!(second?, b"def");
         Ok(())
     }
 
