@@ -467,11 +467,22 @@ impl Overlay {
                 || self.expanded
                 || !self.floats(group)
                 || !self.shown(group, None)
-                || self.floating_origin(group).is_some()
                 || (self.wants_mini_map() && self.settings.mini_map.bounds(self.screen).contains(point))
             {
                 return Pointer;
             }
+            // A menu can leave room for both thumbs on only one side. Never
+            // take a menu press or substitute a fixed or disabled stick.
+            let group = if self.floating_origin(group).is_some() {
+                let other = if group == 2 { 3 } else { 2 };
+                if !self.floats(other) || !self.shown(other, None) || self.floating_origin(other).is_some() {
+                    self.contacts.insert(id, Touch::Blocked);
+                    return Captured;
+                }
+                other
+            } else {
+                group
+            };
             self.contacts
                 .insert(id, Touch::Floating { group, origin: point, dragged: false, start: std::time::Instant::now() });
             self.fingers.start(id, Control::Neutral);

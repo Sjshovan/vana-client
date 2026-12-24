@@ -787,6 +787,30 @@ fn floating_sticks_share_the_field_with_clicks_menus_and_buttons() {
 }
 
 #[test]
+fn two_thumbs_on_the_free_side_of_a_menu_use_both_floating_sticks() {
+    use vana_touch_pad::FieldTouch::*;
+    let mut pad = screen();
+    float_stick(&mut pad, 210.);
+    float_stick(&mut pad, 590.);
+    for (x, side) in [(225., 0), (565., 1)] {
+        let second = if side == 0 { 385. } else { 415. };
+        assert_eq!(pad.field_touch(9, Down, [x, 169.], true), Captured);
+        assert_eq!(pad.field_touch(9, Move, [x, 125.], true), Captured);
+        assert_eq!(pad.field_touch(7, Down, [second, 169.], false), Pointer);
+        assert_eq!(pad.field_touch(7, Up, [second, 169.], false), Pointer);
+        assert_eq!(pad.field_touch(7, Down, [second, 169.], true), Captured);
+        assert_eq!(pad.field_touch(7, Move, [second + 50., 169.], false), Captured);
+        let sample = pad.poll();
+        assert_eq!(sample.sticks[side], [0., 1.]);
+        assert_eq!(sample.sticks[1 - side], [1., 0.]);
+        assert_eq!(pad.field_touch(9, Up, [x, 125.], false), Captured);
+        assert_eq!(pad.poll().sticks[1 - side], [1., 0.]);
+        assert_eq!(pad.field_touch(7, Cancel, [second, 169.], true), Captured);
+        assert_eq!(pad.poll().sticks, [[0.; 2]; 2]);
+    }
+}
+
+#[test]
 fn menu_and_stick_keep_their_own_fingers_when_they_cross() {
     use vana_touch_pad::FieldTouch::*;
     let mut pad = screen();

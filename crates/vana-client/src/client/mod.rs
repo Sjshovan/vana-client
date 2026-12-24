@@ -9533,6 +9533,8 @@ pub struct App {
     #[cfg(target_os = "android")]
     touch_pad: vana_touch_pad::Overlay,
     #[cfg(target_os = "android")]
+    finger_pointer: Option<u64>,
+    #[cfg(target_os = "android")]
     tools_map: tools_map::ToolsMap,
     #[cfg(target_os = "android")]
     pad_theme: Option<modern::Theme>,
@@ -9969,6 +9971,8 @@ impl App {
             pad_theme: None,
             #[cfg(target_os = "android")]
             tools_map: Default::default(),
+            #[cfg(target_os = "android")]
+            finger_pointer: None,
             #[cfg(target_os = "android")]
             touch_pad: vana_touch_pad::Overlay::new(vana_touch_pad::Settings::load(
                 &crate::config::data_dir().join("touch-pad.json"),
@@ -23308,7 +23312,13 @@ impl ApplicationHandler for App {
         }
         #[cfg(target_os = "android")]
         match &event {
-            WindowEvent::Focused(false) | WindowEvent::Resized(_) => self.touch_pad.release(),
+            WindowEvent::Focused(false) | WindowEvent::Resized(_) => {
+                self.touch_pad.release();
+                if self.finger_pointer.take().is_some() {
+                    self.left_down = false;
+                    self.press_at = None;
+                }
+            }
             WindowEvent::Touch(t)
                 if self.cfg.lotekkie_tools
                     && self.server_picker.is_none()
@@ -23526,6 +23536,10 @@ impl ApplicationHandler for App {
             #[cfg(target_os = "android")]
             WindowEvent::Touch(touch) => self.android_touch(touch),
             WindowEvent::CursorMoved { position, .. } => {
+                #[cfg(target_os = "android")]
+                {
+                    self.cursor_in = true;
+                }
                 self.pointer_moved((position.x, position.y));
                 // FUN_100016c0: window-message motion shows the cursor only past 2 px (not while a look drag holds it).
                 if self.look_grab.is_none()

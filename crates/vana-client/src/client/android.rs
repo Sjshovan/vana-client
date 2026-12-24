@@ -369,6 +369,7 @@ impl App {
 
     /// A mouse button (a real mouse, Scrcpy): every press and release reaches the world, which skips those over UI.
     pub(super) fn android_mouse_input(&mut self, button: MouseButton, state: ElementState) {
+        self.cursor_in = true;
         let pressed = state == ElementState::Pressed;
         if let Some(at) = self.last_cursor {
             self.android_egui_pointer(at, Some((button, pressed)), false);
@@ -404,7 +405,8 @@ impl App {
         {
             // A second thumb may start a stick while a menu press is held. A
             // short tap must never synthesise a release for that menu finger.
-            let open = (touch.phase == TouchPhase::Started || (touch.phase == TouchPhase::Ended && !self.left_down))
+            let open = (touch.phase == TouchPhase::Started
+                || (touch.phase == TouchPhase::Ended && !self.left_down && self.finger_pointer.is_none()))
                 && floating_field(w)
                 && self.open_ground(w, at);
             match self.touch_pad.field_touch(touch.id, finger(touch.phase), [at.0 as f32, at.1 as f32], open) {
@@ -418,11 +420,24 @@ impl App {
                 vana_touch_pad::FieldTouch::Pointer => {}
             }
         }
+        // There is one emulated pointer. A different finger must never move it,
+        // release its press, or take over after a resize cancelled a stick.
+        match touch.phase {
+            TouchPhase::Started if self.finger_pointer.is_none() && !self.left_down => {
+                self.finger_pointer = Some(touch.id)
+            }
+            _ if self.finger_pointer != Some(touch.id) => return,
+            TouchPhase::Ended | TouchPhase::Cancelled => self.finger_pointer = None,
+            _ => {}
+        }
         self.pointer_touch(at, touch.phase, self.android_over_ui());
     }
 
     fn pointer_touch(&mut self, at: (f64, f64), phase: TouchPhase, over_ui: bool) {
-        self.cursor_in = true;
+        // Keep the hit test and button events, but only draw a mouse sprite for
+        // hardware pointer events while using floating controls in the world.
+        self.cursor_in =
+            !(self.cfg.lotekkie_tools && self.touch_pad.has_floating() && matches!(self.phase, Phase::World(_)));
         if self.look_grab.is_none() && self.first_run.is_none() {
             self.mouse.visible = true;
         }
