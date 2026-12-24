@@ -88,7 +88,7 @@ pub enum Action {
     Use(ServerProfile, PathBuf, Option<ServerProfile>),
 }
 
-#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+#[derive(Clone, Copy, PartialEq, Eq, Debug, Hash)]
 enum Page {
     Remove,
     ConfirmDelete,
@@ -98,6 +98,7 @@ enum Page {
     Verify,
     Files,
     Install,
+    ConfirmScan { play: bool },
     Storage,
     Home,
     Details,
@@ -193,6 +194,7 @@ fn inspect(dir: &Path, progress: &horizon::Progress) -> anyhow::Result<Inspectio
 }
 
 enum Finished {
+    ConfirmScan { play: bool },
     Removed(Vec<ServerProfile>),
     Play(bool),
     Ready(PathBuf),
@@ -503,6 +505,7 @@ impl Picker {
             Page::Files if self.chosen.key() == distribution::EDEN => "Check Eden files",
             Page::Files => "Installation",
             Page::Install => "Install CatsEyeXI",
+            Page::ConfirmScan { .. } => "Check game files",
             Page::Storage => "Set up Vana",
             Page::Home if self.setup => "Choose a server",
             Page::Home => "Servers",
@@ -779,14 +782,18 @@ impl Picker {
                 firstrun::run(&base, &base_progress)?;
                 Ok(base.join("FINAL FANTASY XI"))
             };
-            let (folder, changed) = distribution::catseye(
+            let result = distribution::catseye(
                 &root,
                 sources,
                 &progress,
                 request != Request::Repair,
                 can_bootstrap.then_some(install_base),
                 installed,
-            )?;
+            );
+            if result.as_ref().is_err_and(|e| e.is::<distribution::VerificationRequired>()) {
+                return Ok(Finished::ConfirmScan { play: request == Request::Play });
+            }
+            let (folder, changed) = result?;
             if request == Request::Play { Ok(Finished::Play(changed)) } else { Ok(Finished::Ready(folder)) }
         }));
     }
@@ -832,21 +839,13 @@ impl Picker {
         (complete || cfg.server_game_dirs.contains_key(&p.key())).then_some((dir, complete))
     }
 
-    fn update_sizes(&mut self, ctx: &egui::Context, cfg: &Config, installed: Option<&PathBuf>) {
+    fn update_sizes(&mut self, ctx: &egui::Context, cfg: &Config) {
         self.storage.update(ctx, || {
-            let mut folders: Vec<_> = self
-                .private
+            self.private
                 .iter()
                 .chain(std::iter::once(&self.retail))
                 .filter_map(|p| Self::installation(cfg, p).map(|(dir, _)| (p.key(), dir)))
-                .collect();
-            // A completed install will be linked by Action::Use on the next frame.
-            if let Some(dir) = installed {
-                let key = self.chosen.key();
-                folders.retain(|(k, _)| *k != key);
-                folders.push((key, dir.clone()));
-            }
-            folders
+                .collect()
         });
     }
 
@@ -922,13 +921,36 @@ impl Picker {
                     return Action::Manual;
                 }
             }
+            Page::ConfirmScan { play } => {
+                let root = self.catseye_update_root(cfg);
+                let pending = horizon::pending(&root.join("SquareEnix"));
+                ui.label(if pending {
+                    "The last update stopped before it finished."
+                } else {
+                    "Vana could not match this installation to a saved file list."
+                });
+                ui.label("A full check reads all installed files once. Only missing or changed files download.");
+                let label = if pending { "Verify and resume" } else { "Verify and update" };
+                if self.nav.button(ui, u, label, "Full file check") {
+                    self.install_catseye(cfg, Some(root), Request::Repair);
+                    return Action::Stay;
+                }
+                if play
+                    && !pending
+                    && self.ready(cfg)
+                    && self.nav.button(ui, u, "Play installed version", "Skip this update")
+                {
+                    return Action::Play;
+                }
+                if self.nav.button(ui, u, "Cancel", "") {
+                    return self.back();
+                }
+            }
             Page::Install => {
                 let existing = self.catseye_update_root(cfg).join("SquareEnix");
                 let managed = horizon::installed_source(&existing).as_deref() == Some("catseye:main");
                 let label = if managed {
-                    ui.label(
-                        "Compare saved files with the CatsEyeXI file list. Only missing or changed files download.",
-                    );
+                    ui.label("Compare file lists and download only changes.");
                     if horizon::pending(&existing) { "Resume CatsEyeXI setup" } else { "Check for updates" }
                 } else if self.resume_update {
                     ui.label(
@@ -1389,7 +1411,9 @@ impl Picker {
                 ui.label(report.commands.as_ref().err().map(String::as_str).unwrap_or("Basic commands recognized"));
                 ui.label(if report.emotes { "English emote file found" } else { "English emote file not found" });
                 if self.chosen.key() == distribution::EDEN || !matches!(self.history.last(), Some((Page::Folders, _))) {
-                    if report.present != report.total && Provider::registered(&self.chosen, &report.dir).is_some() {
+                    if (report.present != report.total || self.chosen.key() == distribution::CAT)
+                        && Provider::registered(&self.chosen, &report.dir).is_some()
+                    {
                         let dir = report.dir.clone();
                         if self.download_button(ui, u, cfg, Some(&dir), true) {
                             return Action::Stay;
@@ -1438,14 +1462,8 @@ impl Picker {
                         .unwrap()
                         .join()
                         .unwrap_or_else(|_| Err(anyhow::anyhow!("Installation stopped.")));
-                    if self.storage.changed() && !matches!(result, Ok(Finished::Removed(_))) {
-                        let installed = match &result {
-                            Ok(Finished::Ready(dir)) => Some(dir),
-                            _ => None,
-                        };
-                        self.update_sizes(ui.ctx(), cfg, installed);
-                    }
                     match result {
+                        Ok(Finished::ConfirmScan { play }) => self.go(Page::ConfirmScan { play }),
                         Ok(Finished::Removed(profiles)) => return Action::Removed(profiles),
                         Ok(Finished::Profile(p, plan)) => {
                             self.chosen = p;
@@ -1618,6 +1636,32 @@ mod tests {
         let picker = Picker::new(&Config::default());
         let cat = picker.private.iter().find(|p| p.name == "CatsEyeXI").unwrap();
         assert_eq!(cat.host, "server.catseyexi.com");
+    }
+
+    #[test]
+    fn resuming_catseye_requires_a_deliberate_file_check() -> anyhow::Result<()> {
+        let root = std::env::temp_dir().join(format!("vana-resume-check-{}", std::process::id()));
+        let dir = root.join("SquareEnix");
+        std::fs::create_dir_all(&dir)?;
+        std::fs::write(
+            root.join(".vana-install.json"),
+            br#"{"format":"vana-zip-1","source":"catseye:main","build":1,"pending":1}"#,
+        )?;
+        let mut cfg = Config::default();
+        let mut picker = Picker::dashboard(&cfg);
+        picker.chosen = preset("CatsEyeXI", distribution::CAT);
+        cfg.server_game_dirs.insert(picker.chosen.key(), dir.clone());
+        picker.go(Page::Files);
+        picker.start_download(&cfg, Provider::CatsEye, Some(root.clone()), Request::Review);
+        let labels = screen_text(&mut picker, &cfg);
+        assert!(picker.worker.is_none());
+        assert!(labels.iter().any(|s| s == "Verify and resume"), "{labels:?}");
+        assert!(!labels.iter().any(|s| s == "Play installed version"));
+        picker.back();
+        assert_eq!(picker.page, Page::Files);
+        assert!(horizon::pending(&dir));
+        std::fs::remove_dir_all(root)?;
+        Ok(())
     }
 
     #[test]
@@ -2072,6 +2116,9 @@ mod tests {
             let mut picker = Picker::dashboard(cfg);
             picker.storage.cache = Arc::new(storage::Cache::new(root.join("sizes.json")));
             picker.enter(Page::Library);
+            if !root.join("sizes.json").exists() {
+                picker.storage.refresh();
+            }
             let until = std::time::Instant::now() + std::time::Duration::from_secs(3);
             loop {
                 let labels = screen_text(&mut picker, cfg);
@@ -2103,6 +2150,7 @@ mod tests {
         cfg.server_game_dirs.insert(horizon_profile().key(), root.clone());
         let mut picker = Picker::dashboard(&cfg);
         picker.enter(Page::Library);
+        picker.storage.refresh();
         let until = std::time::Instant::now() + std::time::Duration::from_secs(3);
         let labels = loop {
             let labels = screen_text(&mut picker, &cfg);

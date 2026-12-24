@@ -92,11 +92,17 @@ impl Picker {
 
     pub(super) fn start_download(&mut self, cfg: &Config, provider: Provider, dest: Option<PathBuf>, request: Request) {
         match provider {
+            Provider::CatsEye
+                if request != Request::Repair
+                    && dest.as_ref().is_some_and(|root| horizon::pending(&root.join("SquareEnix"))) =>
+            {
+                self.go(Page::ConfirmScan { play: false });
+            }
             Provider::CatsEye if request == Request::Review => self.go(Page::Install),
             Provider::CatsEye => self.install_catseye(cfg, dest, request),
             Provider::Archive(source) => {
                 let root = dest.unwrap_or_else(|| profile_root(&self.chosen));
-                let sources = if library::has_index(&root) {
+                let sources = if request == Request::Repair && library::has_index(&root) {
                     Self::reuse_sources(
                         cfg,
                         &root.join("SquareEnix/FINAL FANTASY XI"),

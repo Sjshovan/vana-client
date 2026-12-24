@@ -465,6 +465,16 @@ fn with_base(
     }
 }
 
+#[derive(Debug)]
+pub(super) struct VerificationRequired;
+
+impl std::fmt::Display for VerificationRequired {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str("Verify the installed files before updating CatsEyeXI.")
+    }
+}
+impl std::error::Error for VerificationRequired {}
+
 pub(super) fn catseye(
     root: &Path,
     sources: Vec<PathBuf>,
@@ -477,7 +487,11 @@ pub(super) fn catseye(
     let revision = plan.layers.iter().map(|l| format!("{}-{}", l.group, l.updated)).collect::<Vec<_>>().join("/");
     // A normal Play needs only the provider's revision list. An explicit
     // repair still checks the content even if the revision hasn't changed.
-    if incremental && installed && horizon::current_revision(root, CAT, "catseye:main", &revision)? {
+    if incremental
+        && installed
+        && horizon::current_revision(root, CAT, "catseye:main", &revision)?
+        && root.join(FILE_LIST).is_file()
+    {
         return Ok((root.join("SquareEnix"), false));
     }
     let map = lists(&plan, progress)?;
@@ -485,7 +499,7 @@ pub(super) fn catseye(
 }
 
 /// Check an existing install without marking it pending or changing its files.
-/// Only an explicit repair or an older install without a receipt needs all hashes.
+/// A missing baseline requires consent before checking the whole installation.
 fn needs_changes(
     root: &Path,
     previous: &str,
@@ -503,6 +517,8 @@ fn needs_changes(
                 asset.verified = saved.tags.get(name) == Some(&asset.tag);
             }
         }
+    } else if incremental {
+        return Err(VerificationRequired.into());
     }
     let work: Vec<_> = files
         .iter_mut()
@@ -554,14 +570,24 @@ fn apply_catseye(
 ) -> Result<(PathBuf, bool)> {
     progress.check()?;
     let dest = root.join(FFXI);
-    if let Some(previous) = horizon::installed_revision(root, CAT, "catseye:main")?
-        && !horizon::missing_resources(root)?
-        && !needs_changes(root, &previous, &mut map, incremental, progress)?
-    {
-        progress.check()?;
-        horizon::acknowledge_revision(root, CAT, "catseye:main", &previous, revision)?;
-        InstalledFiles::save(root, revision, map);
-        return Ok((root.join("SquareEnix"), false));
+    let previous = horizon::installed_revision(root, CAT, "catseye:main")?;
+    if incremental && (horizon::pending(&root.join("SquareEnix")) || installed && previous.is_none()) {
+        return Err(VerificationRequired.into());
+    }
+    if let Some(previous) = previous {
+        // Only the same published revision can seed an older install without a scan.
+        if incremental && !horizon::current_revision(root, CAT, "catseye:main", &previous)? {
+            return Err(VerificationRequired.into());
+        }
+        if incremental && previous == revision
+            || (incremental || !horizon::missing_resources(root)?)
+                && !needs_changes(root, &previous, &mut map, incremental, progress)?
+        {
+            progress.check()?;
+            horizon::acknowledge_revision(root, CAT, "catseye:main", &previous, revision)?;
+            InstalledFiles::save(root, revision, map);
+            return Ok((root.join("SquareEnix"), false));
+        }
     }
     // Try all local sources first. A large remaining difference can still
     // need a base after a previous installation has been removed.
@@ -713,6 +739,40 @@ mod tests {
         Ok(())
     }
     #[test]
+    fn missing_baseline_never_starts_an_automatic_full_comparison() -> Result<()> {
+        let root = std::env::temp_dir().join(format!("vana-verify-request-{}", std::process::id()));
+        let game = root.join(FFXI);
+        fs::create_dir_all(&game)?;
+        for name in ["VTABLE.DAT", "FTABLE.DAT", "FFXiMain.dll"] {
+            fs::write(game.join(name), b"abc")?;
+        }
+        let apply = |revision: &str, incremental: bool, p: &Progress| {
+            let mut files = Assets::new();
+            add_manifest(&mut files, &Layer::new("game", 200)?, "FINAL FANTASY XI/FFXiMain.dll=a9993e")?;
+            apply_catseye(&root, vec![], p, incremental, None::<fn() -> Result<PathBuf>>, true, revision, files, 1)
+        };
+        fs::write(
+            root.join(".vana-install.json"),
+            br#"{"format":"vana-zip-1","source":"catseye:main","version":"old","build":1}"#,
+        )?;
+        let p = Progress::default();
+        assert!(apply("new", true, &p).is_err());
+        assert_ne!(p.transfer.lock().unwrap().step, Step::Compare);
+        assert!(horizon::current_revision(&root, CAT, "catseye:main", "old")?);
+        // Fetching the matching manifest can establish a baseline without reading game data.
+        apply("old", true, &p)?;
+        assert_ne!(p.transfer.lock().unwrap().step, Step::Compare);
+        assert!(InstalledFiles::load(&root, "old").is_some());
+        apply("new", true, &p)?;
+        assert_ne!(p.transfer.lock().unwrap().step, Step::Compare);
+        let explicit = Progress::default();
+        apply("new", false, &explicit)?;
+        assert_eq!(explicit.transfer.lock().unwrap().step, Step::Compare);
+        fs::remove_dir_all(root)?;
+        Ok(())
+    }
+
+    #[test]
     fn timestamp_change_with_same_files_leaves_install_playable() -> Result<()> {
         let root = std::env::temp_dir().join(format!("vana-stamp-{}", std::process::id()));
         let game = root.join(FFXI);
@@ -724,6 +784,9 @@ mod tests {
             root.join(".vana-install.json"),
             br#"{"format":"vana-zip-1","source":"catseye:main","version":"old","build":1}"#,
         )?;
+        let mut files = Assets::new();
+        add_manifest(&mut files, &Layer::new("game", 200)?, "FINAL FANTASY XI/FFXiMain.dll=a9993e")?;
+        InstalledFiles::save(&root, "old", files);
         let mut files = Assets::new();
         add_manifest(&mut files, &Layer::new("game", 200)?, "FINAL FANTASY XI/FFXiMain.dll=a9993e")?;
         let result = apply_catseye(
@@ -761,7 +824,18 @@ mod tests {
             add_manifest(&mut files, &Layer::new("game", updated)?, "FINAL FANTASY XI/FFXiMain.dll=a9993e")?;
             let p = Progress::default();
             let revision = format!("v{updated}");
-            apply_catseye(&root, vec![], &p, true, None::<fn() -> Result<PathBuf>>, true, &revision, files, 1)?;
+            // Start with a manual check and then reopen for an incremental update.
+            apply_catseye(
+                &root,
+                vec![],
+                &p,
+                updated != 200,
+                None::<fn() -> Result<PathBuf>>,
+                true,
+                &revision,
+                files,
+                1,
+            )?;
             assert!(horizon::current_revision(&root, CAT, "catseye:main", &revision)?);
             if updated == 300 {
                 assert_ne!(p.transfer.lock().unwrap().step, Step::Compare);
@@ -830,7 +904,7 @@ mod tests {
     }
 
     #[test]
-    fn stale_or_invalid_file_lists_fall_back_to_verification() -> Result<()> {
+    fn stale_or_invalid_file_lists_require_explicit_verification() -> Result<()> {
         let root = std::env::temp_dir().join(format!("vana-list-fallback-{}", std::process::id()));
         let game = root.join(FFXI);
         fs::create_dir_all(&game)?;
@@ -839,7 +913,10 @@ mod tests {
             fs::write(root.join(FILE_LIST), cache)?;
             let mut files = Assets::new();
             add_manifest(&mut files, &Layer::new("game", 200)?, list)?;
-            assert!(needs_changes(&root, "old", &mut files, true, &Progress::default())?);
+            let p = Progress::default();
+            assert!(needs_changes(&root, "old", &mut files, true, &p).unwrap_err().is::<VerificationRequired>());
+            assert_ne!(p.transfer.lock().unwrap().step, Step::Compare);
+            assert!(needs_changes(&root, "old", &mut files, false, &p)?);
         }
         fs::remove_dir_all(root)?;
         Ok(())

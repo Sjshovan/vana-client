@@ -87,7 +87,7 @@ impl Picker {
     pub(in crate::client) fn in_launcher(&self) -> bool {
         self.launcher
     }
-    fn ready(&self, cfg: &Config) -> bool {
+    pub(super) fn ready(&self, cfg: &Config) -> bool {
         let profile = ServerProfile::from_config(cfg);
         let f = cfg.ffxi_dir();
         cfg.installed

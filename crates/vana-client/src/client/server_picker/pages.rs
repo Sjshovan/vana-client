@@ -129,7 +129,7 @@ impl Picker {
                 p.text(point(left, 32.), Align2::LEFT_CENTER, section, FontId::proportional(18. * u), SKY);
                 let line = Stroke::new(0.8 * u, C::from_rgb(39, 63, 85));
                 if page == Page::Library {
-                    self.update_sizes(ctx, cfg, None);
+                    self.update_sizes(ctx, cfg);
                     self.storage.draw(&p, Rect::from_min_max(point(20., 72.), point(split - 14., 230.)), u);
                 }
                 if page == Page::Busy
@@ -154,7 +154,7 @@ impl Picker {
                         });
                 }
                 let bounds = Rect::from_min_max(point(left, 72.), point(right, bottom));
-                let mut body = ui.new_child(egui::UiBuilder::new().id_salt(("actions", page as u8)).max_rect(bounds));
+                let mut body = ui.new_child(egui::UiBuilder::new().id_salt(("actions", page)).max_rect(bounds));
                 body.set_clip_rect(bounds);
                 body.spacing_mut().item_spacing = vec2(6., 6.) * u;
                 body.style_mut().override_text_style = Some(egui::TextStyle::Body);
@@ -163,7 +163,7 @@ impl Picker {
                 // Android forwards a finger as a primary pointer, so enable drag scrolling explicitly.
                 egui::ScrollArea::vertical()
                     .scroll_source(egui::scroll_area::ScrollSource::ALL)
-                    .id_salt(("launcher scroll", page as u8, &self.cwd, &self.chosen.host))
+                    .id_salt(("launcher scroll", page, &self.cwd, &self.chosen.host))
                     .auto_shrink([false; 2])
                     .show(&mut body, |ui| result = self.content(ui, u, cfg));
             });

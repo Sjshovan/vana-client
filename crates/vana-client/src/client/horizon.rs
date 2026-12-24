@@ -203,19 +203,25 @@ fn horizon_chain(doc: Feed, updates: Vec<Update>, have: u32) -> Result<Vec<Archi
 /// Only indexed resources and required files count. Unused table entries are
 /// common in older clients and must not trigger a new download.
 pub(super) fn missing_resources(root: &Path) -> Result<bool> {
+    if missing_startup_files(root)? {
+        return Ok(true);
+    }
+    if !library::is_profile(root) {
+        return Ok(false);
+    }
+    Ok(!library::Index::open(&root.join(GAME))?.missing_hashes()?.is_empty())
+}
+
+// Routine checks never enumerate the shared pool. These are the fixed
+// prerequisites for opening the game, independent of the number of DATs.
+fn missing_startup_files(root: &Path) -> Result<bool> {
     let game = root.join(GAME);
     for file in [game.join("VTABLE.DAT"), game.join("FTABLE.DAT"), crate::dat::ffximain(&game)] {
         if !file.try_exists()? || file.metadata()?.len() == 0 {
             return Ok(true);
         }
     }
-    if !library::is_profile(root) {
-        return Ok(false);
-    }
-    if !library::has_index(root) {
-        return Ok(true);
-    }
-    Ok(!library::Index::open(&game)?.missing_hashes()?.is_empty())
+    Ok(library::is_profile(root) && !library::has_index(root))
 }
 
 /// Recover an indexed DAT from a flat installation or a different library
@@ -270,7 +276,7 @@ fn replay_required(
     if let Some(first) = current.pending {
         return Ok(first <= current.build);
     }
-    if missing_resources(root)? {
+    if force && missing_resources(root)? {
         return Ok(!restore_local(root, sources, progress)?);
     }
     Ok(force)
@@ -804,7 +810,7 @@ pub(super) fn installed_revision(root: &Path, host: &str, source: &str) -> Resul
 }
 
 pub(super) fn current_revision(root: &Path, host: &str, source: &str, revision: &str) -> Result<bool> {
-    Ok(installed_revision(root, host, source)?.as_deref() == Some(revision) && !missing_resources(root)?)
+    Ok(installed_revision(root, host, source)?.as_deref() == Some(revision) && !missing_startup_files(root)?)
 }
 
 /// A new feed timestamp can describe exactly the files already installed.
@@ -1580,7 +1586,39 @@ mod tests {
     }
 
     #[test]
-    fn up_to_date_profile_replans_the_servers_archives_when_a_shared_dat_disappears() -> Result<()> {
+    fn normal_update_uses_the_completed_revision_without_walking_the_dat_pool() -> Result<()> {
+        let tmp = std::env::temp_dir().join(format!("vana-manifest-trust-{}", std::process::id()));
+        let root = tmp.join("Library/profiles/cat");
+        fs::create_dir_all(root.join(GAME))?;
+        for f in ["VTABLE.DAT", "FTABLE.DAT", "FFXiMain.dll"] {
+            fs::write(root.join(GAME).join(f), b"test")?;
+        }
+        let mut writer = Writer::open(&root)?;
+        let rel = Path::new("ROM/0/1.DAT");
+        writer.put(rel, &mut &b"abc"[..])?;
+        writer.commit()?;
+        fs::remove_file(writer.lookup(rel).unwrap())?;
+        let mut s = State {
+            format: "vana-zip-1".into(),
+            source: "catseye:main".into(),
+            version: "v1".into(),
+            build: 1,
+            ..Default::default()
+        };
+        save(&root, &s)?;
+        let cat = super::super::distribution::CAT;
+        assert!(current_revision(&root, cat, &s.source, "v1")?);
+        assert!(!replay_required(&root, &s, false, &[], &Progress::default())?);
+        assert!(replay_required(&root, &s, true, &[], &Progress::default())?);
+        s.pending = Some(1);
+        save(&root, &s)?;
+        assert!(!current_revision(&root, cat, &s.source, "v1")?);
+        fs::remove_dir_all(tmp)?;
+        Ok(())
+    }
+
+    #[test]
+    fn manual_repair_replans_the_servers_archives_when_a_shared_dat_disappears() -> Result<()> {
         let scratch = std::env::temp_dir().join(format!("vana-repair-{}", std::process::id()));
         let root = scratch.join("Library/profiles/a.example");
         fs::create_dir_all(root.join(GAME))?;
@@ -1604,7 +1642,7 @@ mod tests {
         "name":"A", "format":1, "server":"a.example", "archives":[
             {"build":1,"version":"1","size":12,"url":"https://a.example/base.zip","sha256":"a".repeat(64)}
         ]}))?;
-        let replay = replay_required(&root, &current, false, &[], &Progress::default())?;
+        let replay = replay_required(&root, &current, true, &[], &Progress::default())?;
         let result = profile_plan(root.clone(), current, profile, replay);
         fs::remove_dir_all(scratch)?;
         let plan = result?;
