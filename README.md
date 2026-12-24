@@ -25,8 +25,8 @@ play on a phone without a controller or keyboard.
 
 - **[Android launcher and server profiles](docs/android-server-installs.md)** are in the source preview.
   Use touch to choose a server, check or update its files, adjust settings, then tap **Play now**.
-  **Custom server → Add from URL** accepts a server owner's download profile. CatsEyeXI and Eden installs
-  are experimental and sign-in is unverified.
+  **Custom server → Add from URL** accepts a server owner's download profile. The CatsEyeXI installer
+  has been tested on a Galaxy S24 Ultra. [Eden requires its own bootloader](https://edenxi.com/rules).
 - **[LoTekkie’s Tools](docs/gamepad.md#android-touch-controller)** puts Gamepad, Navigator and Mini Map
   in one drawer. Tap the grid tab to open it or drag it to any edge. The gear next to **About** lets
   you preview drawer opacity and turn on **All Maps** (off by default).
@@ -44,7 +44,7 @@ play on a phone without a controller or keyboard.
 ## What’s next
 
 - **More server support.** I’m looking into more update sources, fingerprint unlock for saved logins
-  and ways to share identical files without mixing server patches.
+  and improvements to the shared DAT library.
 - **Smarter voice input.** I’m improving how speech-to-text recognises FFXI phrases, commands, emotes,
   chat channels and zone names, even when your phone mishears a word. You’ll still review the message
   before sending it.
@@ -56,8 +56,9 @@ features as I go.
 
 ## Getting started on Android
 
-Download **`vana-client-android-aarch64.apk`** from [this fork’s GitHub releases](https://github.com/Sjshovan/vana-client/releases)
-or [build the ARM64 APK](android/README.md#building). You’ll need a Vulkan-capable Android device and
+For the launcher and latest Navigator changes, [build the ARM64 APK](android/README.md#building)
+from the `android` branch. The [sj12 release](https://github.com/Sjshovan/vana-client/releases/tag/android-v1.0.17-sj12)
+predates the launcher. You’ll need a Vulkan-capable Android device and
 your own FINAL FANTASY XI game files. The APK contains no game data.
 
 Follow the [Android setup guide](docs/installing-android.md#2-grant-all-files-access) to grant storage access.
