@@ -371,11 +371,9 @@ fn sync_assets(
         Ok(())
     })?;
     let missing = missing.into_inner().unwrap();
-    ensure!(
-        missing.len() <= MAX_CHANGES,
-        "{} files missing. Update the original game or choose a more recent base first.",
-        missing.len()
-    );
+    if missing.len() > MAX_CHANGES {
+        return Err(NeedBase(missing.len()).into());
+    }
     let downloaded = AtomicUsize::new(0);
     progress.report(Step::Changes, 0, missing.len() as u64, format!("0 / {} files downloaded", missing.len()));
     parallel(&missing, workers, progress, |_, &(name, file)| {
@@ -407,12 +405,37 @@ fn prepare_sources(
     Ok(sources)
 }
 
+#[derive(Debug)]
+struct NeedBase(usize);
+
+impl std::fmt::Display for NeedBase {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        write!(f, "{} files missing. Update the original game or choose a more recent base first.", self.0)
+    }
+}
+impl std::error::Error for NeedBase {}
+
+fn with_base(
+    mut sources: Vec<PathBuf>,
+    base: Option<impl FnOnce() -> Result<PathBuf>>,
+    mut apply: impl FnMut(&[PathBuf]) -> Result<()>,
+) -> Result<()> {
+    match apply(&sources) {
+        Err(e) if e.is::<NeedBase>() && base.is_some() => {
+            sources.push(base.unwrap()()?);
+            apply(&sources)
+        }
+        result => result,
+    }
+}
+
 pub(super) fn catseye(
     root: &Path,
     sources: Vec<PathBuf>,
     progress: &Progress,
     before_play: bool,
     base: Option<impl FnOnce() -> Result<PathBuf>>,
+    installed: bool,
 ) -> Result<PathBuf> {
     let plan = revisions(progress)?;
     let revision = plan.layers.iter().map(|l| format!("{}-{}", l.group, l.updated)).collect::<Vec<_>>().join("/");
@@ -423,16 +446,22 @@ pub(super) fn catseye(
     }
     let map = lists(&plan, progress)?;
     progress.check()?;
-    let sources = prepare_sources(sources, map.len(), base)?;
+    // Try all local sources first. A large remaining difference can still
+    // need a base after a previous installation has been removed.
+    let mut base = base;
+    let initial = if !installed && sources.is_empty() { base.take() } else { None };
+    let sources = prepare_sources(sources, map.len(), initial)?;
     progress.check()?;
     let workers = plan.workers;
     let dest = root.join(FFXI);
     horizon::managed_install(root, CAT, "catseye:main", &revision, || {
         horizon::checked(root, Path::new(FFXI))?;
         fs::create_dir_all(&dest)?;
-        sync(&dest, &sources, &map, workers, progress, |name, asset, writer| {
-            CLIENT.fetch(&asset.url, &progress.cancel, |mut body| {
-                receive(&dest, name, &mut body.as_reader(), &asset.tag, progress, writer)
+        with_base(sources, base, |local| {
+            sync(&dest, local, &map, workers, progress, |name, asset, writer| {
+                CLIENT.fetch(&asset.url, &progress.cancel, |mut body| {
+                    receive(&dest, name, &mut body.as_reader(), &asset.tag, progress, writer)
+                })
             })
         })?;
         progress.report(Step::Verify, 0, 0, "Checking the game files and command table".into());
@@ -566,6 +595,25 @@ mod tests {
         assert_eq!(files["ROM/0/2.DAT"].tag, "dddddd");
         Ok(())
     }
+    #[test]
+    fn too_many_missing_files_trigger_one_base_then_retry() -> Result<()> {
+        let mut attempts = 0;
+        let other = PathBuf::from("other");
+        let base = PathBuf::from("base");
+        with_base(vec![other.clone()], Some(|| Ok(base.clone())), |sources| {
+            attempts += 1;
+            if sources.len() == 1 {
+                return Err(NeedBase(5000).into());
+            }
+            assert_eq!(sources, &[other.clone(), base.clone()]);
+            Ok(())
+        })?;
+        assert_eq!(attempts, 2);
+        let fail = with_base(vec![], Some(|| panic!("no base on network errors")), |_| anyhow::bail!("offline"));
+        assert_eq!(fail.unwrap_err().to_string(), "offline");
+        Ok(())
+    }
+
     #[test]
     fn large_per_file_installs_bootstrap_only_without_usable_files() -> Result<()> {
         let base = PathBuf::from("SquareEnix/FINAL FANTASY XI");

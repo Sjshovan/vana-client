@@ -154,7 +154,11 @@ impl Monitor {
                     Step::Changes => 2,
                     _ => 3,
                 };
-                if self.base.is_some() { (FULL, if i == 0 { 0 } else { 4 + i }) } else { (CAT, i) }
+                if self.base.is_some() && !self.progress.deferred_base.load(Ordering::Relaxed) {
+                    (FULL, if i == 0 { 0 } else { 4 + i })
+                } else {
+                    (CAT, i)
+                }
             }
             Step::Archive => (ZIP, 0),
             Step::Extract => (ZIP, 1),

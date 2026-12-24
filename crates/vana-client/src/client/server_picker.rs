@@ -4,6 +4,7 @@ mod downloads;
 use downloads::{Provider, Request};
 mod pages;
 pub(super) mod progress;
+mod removal;
 mod status;
 mod storage;
 use super::{distribution, firstrun, folder_pick, horizon, modern};
@@ -77,6 +78,7 @@ fn guide(host: &str) -> Option<(&'static str, &'static str)> {
 }
 
 pub enum Action {
+    Removed(Vec<ServerProfile>),
     Stay,
     Close,
     Play,
@@ -88,6 +90,8 @@ pub enum Action {
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 enum Page {
+    Remove,
+    ConfirmDelete,
     Dashboard,
     Preferences,
     Library,
@@ -189,6 +193,7 @@ fn inspect(dir: &Path, progress: &horizon::Progress) -> anyhow::Result<Inspectio
 }
 
 enum Finished {
+    Removed(Vec<ServerProfile>),
     Play(bool),
     Ready(PathBuf),
     Profile(ServerProfile, horizon::Plan),
@@ -197,6 +202,7 @@ enum Finished {
 }
 
 pub struct Picker {
+    removal: Option<removal::Removal>,
     launcher: bool,
     inspecting: bool,
     ready_cache: Option<(std::time::Instant, bool)>,
@@ -439,6 +445,7 @@ impl Picker {
         let home_row = current.map_or(0, |i| i + 2);
         Self {
             chosen: current.map_or_else(|| retail.clone(), |i| private[i].clone()),
+            removal: None,
             launcher: false,
             inspecting: false,
             ready_cache: None,
@@ -491,6 +498,7 @@ impl Picker {
             Page::Dashboard => "Vana Client",
             Page::Preferences => "Settings",
             Page::Library => "Game files",
+            Page::Remove | Page::ConfirmDelete => "Remove files",
             Page::Verify => "Verify",
             Page::Files if self.chosen.key() == distribution::EDEN => "Check Eden files",
             Page::Files => "Installation",
@@ -511,6 +519,9 @@ impl Picker {
         }
     }
     fn enter(&mut self, page: Page) {
+        if !matches!(page, Page::Remove | Page::ConfirmDelete | Page::Busy) {
+            self.removal = None;
+        }
         self.page = page;
         self.states.clear();
         self.meter = Default::default();
@@ -564,6 +575,13 @@ impl Picker {
     }
 
     fn folder_for(cfg: &Config, p: &ServerProfile) -> Option<PathBuf> {
+        if cfg.server_files_needed.contains(&p.key()) {
+            let dir = profile_root(p).join("SquareEnix");
+            if horizon::pending(&dir) {
+                return Some(dir);
+            }
+            return None;
+        }
         if p.host == RETAIL {
             let base = status::base_for(p);
             if !firstrun::install_complete(&cfg.main_ffxi_dir()) && base.is_dir() {
@@ -728,22 +746,28 @@ impl Picker {
         let base = self.base_dir();
         let target = root.join("SquareEnix/FINAL FANTASY XI");
         let sources = Self::reuse_sources(cfg, &target, &base, &folder_pick::storage_root());
-        let can_bootstrap = sources.is_empty()
-            && !(horizon::installed_source(&root.join("SquareEnix")).as_deref() == Some("catseye:main")
-                && target.join("VTABLE.DAT").is_file());
+        let can_bootstrap = !base.is_symlink()
+            && (!base.exists()
+                || firstrun::interrupted_install(&base)
+                || std::fs::read_dir(&base).is_ok_and(|mut d| d.next().is_none()));
+        let installed = horizon::installed_source(&root.join("SquareEnix")).as_deref() == Some("catseye:main")
+            && target.join("VTABLE.DAT").is_file();
         self.progress = Default::default();
         let progress = self.progress.clone();
         let base_progress = Arc::new(crate::install::Progress::default());
         progress.report(horizon::Step::Manifest, 0, 0, "Checking CatsEyeXI updates".into());
         if can_bootstrap {
-            if firstrun::ready_to_patch(&base) {
-                base_progress.begin(crate::install::BaseStep::Update, "Checking saved updates", 0);
-            }
+            progress.deferred_base.store(installed || !sources.is_empty(), std::sync::atomic::Ordering::Relaxed);
             self.base = Some(base_progress.clone())
         }
         self.go(Page::Busy);
         self.worker = Some(self.monitor().spawn(move || {
             let install_base = || {
+                progress.check()?;
+                progress.deferred_base.store(false, std::sync::atomic::Ordering::Relaxed);
+                if firstrun::ready_to_patch(&base) {
+                    base_progress.begin(crate::install::BaseStep::Update, "Checking saved updates", 0);
+                }
                 progress.report(horizon::Step::Idle, 0, 0, String::new());
                 anyhow::ensure!(
                     !base.is_symlink()
@@ -755,7 +779,14 @@ impl Picker {
                 firstrun::run(&base, &base_progress)?;
                 Ok(base.join("FINAL FANTASY XI"))
             };
-            let folder = distribution::catseye(&root, sources, &progress, play, can_bootstrap.then_some(install_base))?;
+            let folder = distribution::catseye(
+                &root,
+                sources,
+                &progress,
+                play,
+                can_bootstrap.then_some(install_base),
+                installed,
+            )?;
             if play { Ok(Finished::Play(true)) } else { Ok(Finished::Ready(folder)) }
         }));
     }
@@ -821,6 +852,7 @@ impl Picker {
 
     fn content(&mut self, ui: &mut Ui, u: f32, cfg: &Config) -> Action {
         match self.page {
+            Page::Remove | Page::ConfirmDelete => return self.remove_page(ui, u, cfg),
             Page::Dashboard => unreachable!(),
             Page::Library | Page::Verify => {
                 let verify = self.page == Page::Verify;
@@ -830,7 +862,7 @@ impl Picker {
                     let Some((dir, complete)) = Self::installation(cfg, p) else { continue };
                     found = true;
                     let status = if !complete {
-                        "Needs attention"
+                        "Needs files"
                     } else if p.key().eq_ignore_ascii_case(&active) {
                         "Selected"
                     } else {
@@ -865,6 +897,9 @@ impl Picker {
                     ) {
                         self.go(Page::Home);
                     }
+                }
+                if self.launcher && !verify {
+                    self.base_button(ui, u, cfg);
                 }
                 if !verify && self.storage.ready() && self.nav.button(ui, u, "Refresh sizes", "") {
                     self.storage.refresh();
@@ -1221,6 +1256,12 @@ impl Picker {
                         return Action::Stay;
                     }
                 }
+                if self.launcher
+                    && dir.as_ref().is_some_and(|d| d.join("FINAL FANTASY XI").is_dir())
+                    && self.nav.button(ui, u, "Remove installation", "Review files and affected servers")
+                {
+                    self.start_removal(cfg);
+                }
             }
             Page::Folders => {
                 ui.label(self.cwd.display().to_string());
@@ -1384,7 +1425,7 @@ impl Picker {
                 } else {
                     let msg = self.progress.message.lock().unwrap().clone();
                     ui.label(if msg.is_empty() { "Checking files…" } else { &msg });
-                    if !msg.is_empty() && self.nav.button(ui, u, "Stop", "") {
+                    if !msg.is_empty() && self.removal.is_none() && self.nav.button(ui, u, "Stop", "") {
                         self.progress.cancel.store(true, std::sync::atomic::Ordering::Relaxed);
                     }
                 }
@@ -1397,7 +1438,7 @@ impl Picker {
                         .unwrap()
                         .join()
                         .unwrap_or_else(|_| Err(anyhow::anyhow!("Installation stopped.")));
-                    if self.storage.changed() {
+                    if self.storage.changed() && !matches!(result, Ok(Finished::Removed(_))) {
                         let installed = match &result {
                             Ok(Finished::Ready(dir)) => Some(dir),
                             _ => None,
@@ -1405,6 +1446,7 @@ impl Picker {
                         self.update_sizes(ui.ctx(), cfg, installed);
                     }
                     match result {
+                        Ok(Finished::Removed(profiles)) => return Action::Removed(profiles),
                         Ok(Finished::Profile(p, plan)) => {
                             self.chosen = p;
                             self.plan = Some(plan);
@@ -1802,7 +1844,10 @@ mod tests {
         p.chosen = preset("CatsEyeXI", distribution::CAT);
         p.base = Some(Default::default());
         p.enter(Page::Busy);
+        p.progress.deferred_base.store(true, std::sync::atomic::Ordering::Relaxed);
         p.progress.report(horizon::Step::Manifest, 0, 0, "Reading CatsEyeXI file lists".into());
+        assert!(screen_text(&mut p, &cfg).iter().any(|t| t == "Step 1 of 4"));
+        p.progress.deferred_base.store(false, std::sync::atomic::Ordering::Relaxed);
         let steps = screen_text(&mut p, &cfg);
         assert!(steps.iter().any(|t| t.starts_with("Step 1 of ")), "{steps:?}");
         assert!(steps.iter().any(|t| t == "Verify installation"));

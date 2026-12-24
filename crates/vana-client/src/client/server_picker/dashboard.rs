@@ -91,6 +91,7 @@ impl Picker {
         let profile = ServerProfile::from_config(cfg);
         let f = cfg.ffxi_dir();
         cfg.installed
+            && !cfg.server_files_needed.contains(&profile.key())
             && cfg.login_adapter().is_ok()
             && firstrun::install_complete(&f)
             && horizon::check_owner(f.parent().unwrap(), &profile.host).is_ok()

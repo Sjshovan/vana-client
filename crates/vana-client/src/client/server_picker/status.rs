@@ -9,6 +9,7 @@ pub(super) fn ready_check(p: &egui::Painter, dot: egui::Pos2, u: f32, ink: C) {
 pub(super) enum FileState {
     Offline,
     Ready,
+    Missing,
     Resume,
     Setup,
     Check,
@@ -22,6 +23,9 @@ impl FileState {
     pub(super) fn for_profile(cfg: &Config, p: &ServerProfile) -> Self {
         if cfg.login_adapter_for(p).is_err() {
             return Self::Offline;
+        }
+        if cfg.server_files_needed.contains(&p.key()) && Picker::folder_for(cfg, p).is_none() {
+            return Self::Missing;
         }
         if let Some(dir) = Picker::folder_for(cfg, p) {
             if checked_folder(&dir, p).is_ok() {
@@ -53,11 +57,12 @@ impl FileState {
         let (text, ink, bg) = match self {
             Self::Offline => ("Offline", dashboard::MUTE, C::from_rgb(33, 51, 71)),
             Self::Ready => ("Ready", C::from_rgb(133, 240, 197), C::from_rgb(14, 61, 58)),
+            Self::Missing => ("Needs files", dashboard::GOLD, C::from_rgb(68, 49, 33)),
             Self::Resume => ("Resume", dashboard::GOLD, C::from_rgb(68, 49, 33)),
             Self::Setup => ("Set up", dashboard::MUTE, C::from_rgb(33, 51, 71)),
             Self::Check => ("Check files", C::from_rgb(255, 170, 163), C::from_rgb(72, 37, 45)),
         };
-        let width = if matches!(self, Self::Check) { 102. } else { 87. };
+        let width = if matches!(self, Self::Check | Self::Missing) { 102. } else { 87. };
         let center = r.right_center() - vec2(31. + width / 2., 0.) * u;
         let rect = Rect::from_center_size(center, vec2(width, 25.) * u);
         p.rect_filled(rect, 13. * u, bg);

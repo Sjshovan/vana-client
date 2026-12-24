@@ -436,6 +436,9 @@ pub struct Config {
     /// ids follow older or newer game files than `game_dir`'s, such as one that pins its own copy. Not retail, where
     /// each server ships its install.
     pub server_game_dirs: std::collections::BTreeMap<String, PathBuf>,
+    /// Prevent a removed installation from silently inheriting another server's files.
+    #[serde(skip_serializing_if = "std::collections::BTreeSet::is_empty")]
+    pub server_files_needed: std::collections::BTreeSet<String>,
     /// The game folder this login uses: its server's in `server_game_dirs`, none for `game_dir` (set by
     /// enter_server_game_dir at login).
     #[serde(skip)]
@@ -926,6 +929,7 @@ impl Default for Config {
             server_login_adapters: Default::default(),
             profile_dats: Default::default(),
             server_game_dirs: Default::default(),
+            server_files_needed: Default::default(),
             login_game_dir: None,
             remember_password: false,
             saved_password: String::new(),
@@ -1216,6 +1220,9 @@ impl Config {
     /// Gives the server its own game folder; none: `game_dir` again.
     pub fn set_server_game_dir(&mut self, server: &str, dir: Option<PathBuf>) {
         let key = self.profile_key(server);
+        if dir.is_some() {
+            self.server_files_needed.remove(&key);
+        }
         match dir {
             Some(d) => self.server_game_dirs.insert(key, d),
             None => self.server_game_dirs.remove(&key),
@@ -1225,6 +1232,9 @@ impl Config {
     /// At login: the form's server's game folder (server_game_dirs, else `game_dir`) is the one ffxi_dir names from here
     /// on. Err: that folder has no game files left.
     pub fn enter_server_game_dir(&mut self) -> Result<(), String> {
+        if self.server_files_needed.contains(&self.profile_key(&self.server)) {
+            return Err("Choose or install game files for this server first.".into());
+        }
         let dir = self.server_game_dir(&self.server).map(PathBuf::from);
         if dir.is_none() && self.server_profiles.contains_key(&self.profile_key(&self.server)) {
             return Err("Choose files for this server before logging in.".into());

@@ -16617,6 +16617,12 @@ impl App {
             self.lobby_ime.set(None);
             let launcher = picker.in_launcher();
             match picker.show(ctx, &self.cfg) {
+                server_picker::Action::Removed(profiles) => {
+                    picker.finish_removal(&mut self.cfg, profiles);
+                    if let Err(e) = self.cfg.save() {
+                        picker.note = format!("Could not save settings: {e}");
+                    }
+                }
                 server_picker::Action::Stay => {}
                 server_picker::Action::Close if launcher => self.exit_requested = true,
                 server_picker::Action::Close => self.server_picker = None,

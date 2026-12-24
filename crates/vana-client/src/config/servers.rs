@@ -185,11 +185,13 @@ impl Config {
         self.server_profiles.insert(key.clone(), p.clone());
         let login = self.connection(p).clone();
         self.activate_endpoint(&old, &key, &login.host, login.auth, login.data, login.view);
+        self.server_files_needed.remove(&key);
         self.server_game_dirs.insert(key, dir.clone());
         self.login_game_dir = Some(dir);
     }
 
     pub fn select_retail(&mut self) {
+        self.server_files_needed.remove("playonline");
         self.activate_endpoint(&self.profile_key(&self.server), "playonline", "PlayOnline", 54231, 54230, 54001);
     }
 

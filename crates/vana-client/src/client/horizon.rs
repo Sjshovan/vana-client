@@ -721,6 +721,8 @@ pub(super) struct Transfer {
 #[derive(Default)]
 pub(super) struct Progress {
     pub(super) transfer: Mutex<Transfer>,
+    /// A base is available as a fallback but is not part of the current plan.
+    pub(super) deferred_base: AtomicBool,
     pub(super) cancel: AtomicBool,
     pub(super) message: Mutex<String>,
 }
