@@ -797,10 +797,25 @@ pub(super) fn managed_install(
     Ok(root.join("SquareEnix"))
 }
 
-pub(super) fn current_revision(root: &Path, host: &str, source: &str, revision: &str) -> Result<bool> {
+pub(super) fn installed_revision(root: &Path, host: &str, source: &str) -> Result<Option<String>> {
     let s = state(root, source)?;
     ensure!(matches_owner(&s, host), "Server folder in use");
-    Ok(s.build != 0 && s.pending.is_none() && s.version == revision && !missing_resources(root)?)
+    Ok((s.build != 0 && s.pending.is_none()).then_some(s.version))
+}
+
+pub(super) fn current_revision(root: &Path, host: &str, source: &str, revision: &str) -> Result<bool> {
+    Ok(installed_revision(root, host, source)?.as_deref() == Some(revision) && !missing_resources(root)?)
+}
+
+/// A new feed timestamp can describe exactly the files already installed.
+pub(super) fn acknowledge_revision(root: &Path, host: &str, source: &str, old: &str, revision: &str) -> Result<()> {
+    let mut s = state(root, source)?;
+    ensure!(
+        matches_owner(&s, host) && s.build != 0 && s.pending.is_none() && s.version == old,
+        "Installation changed during update check"
+    );
+    s.version = revision.to_owned();
+    save(root, &s)
 }
 
 struct Package {

@@ -31,8 +31,43 @@ const EDEN_HASH: &str = "35e87170c5c344eff62e08a7b6a59f6b51cd6988353013e88b54210
 struct Asset {
     url: String,
     tag: String,
+    verified: bool,
 }
 type Assets = BTreeMap<String, Asset>;
+
+// Only the effective paths and provider tags identify the installed content.
+// Download URLs include timestamps and change even when the files do not.
+const FILE_LIST: &str = ".vana-catseye-files-v1.json";
+
+#[derive(serde::Serialize, serde::Deserialize)]
+struct InstalledFiles {
+    revision: String,
+    tags: BTreeMap<String, String>,
+}
+
+impl InstalledFiles {
+    fn load(root: &Path, revision: &str) -> Option<Self> {
+        let path = horizon::checked(root, Path::new(FILE_LIST)).ok()?;
+        let meta = path.metadata().ok()?;
+        if !meta.is_file() || meta.len() > 32 << 20 {
+            return None;
+        }
+        let list: Self = serde_json::from_slice(&fs::read(path).ok()?).ok()?;
+        (list.revision == revision).then_some(list)
+    }
+
+    fn save(root: &Path, revision: &str, assets: Assets) {
+        let tags = assets.into_iter().map(|(name, asset)| (name, asset.tag)).collect();
+        let list = Self { revision: revision.to_owned(), tags };
+        // This is a cache. A failed write costs a comparison, never a playable install.
+        if let Err(e) = serde_json::to_vec(&list)
+            .map_err(anyhow::Error::from)
+            .and_then(|bytes| horizon::atomic(root, Path::new(FILE_LIST), &mut bytes.as_slice()))
+        {
+            log::warn!("Could not cache the CatsEyeXI file list: {e}");
+        }
+    }
+}
 
 struct Plan {
     layers: [Layer; 3],
@@ -147,6 +182,7 @@ fn add_manifest(map: &mut Assets, layer: &Layer, text: &str) -> Result<()> {
             Asset {
                 url: format!("{ORIGIN}/builds/main/{folder}/{}?v={updated}", path.replace(' ', "%20")),
                 tag: tag.to_ascii_lowercase(),
+                verified: false,
             },
         );
     }
@@ -317,7 +353,7 @@ fn sync_assets(
     writer: &Mutex<Writer>,
     fetch: impl Fn(&str, &Asset, &Mutex<Writer>) -> Result<()> + Sync,
 ) -> Result<()> {
-    let tasks: Vec<_> = files.iter().collect();
+    let tasks: Vec<_> = files.iter().filter(|(_, file)| !file.verified).collect();
     progress.report(Step::Compare, 0, tasks.len() as u64, format!("Checking {} files on this device", tasks.len()));
     let missing = std::sync::Mutex::new(Vec::new());
     let done = AtomicUsize::new(0);
@@ -433,28 +469,107 @@ pub(super) fn catseye(
     root: &Path,
     sources: Vec<PathBuf>,
     progress: &Progress,
-    before_play: bool,
+    incremental: bool,
     base: Option<impl FnOnce() -> Result<PathBuf>>,
     installed: bool,
-) -> Result<PathBuf> {
+) -> Result<(PathBuf, bool)> {
     let plan = revisions(progress)?;
     let revision = plan.layers.iter().map(|l| format!("{}-{}", l.group, l.updated)).collect::<Vec<_>>().join("/");
     // A normal Play needs only the provider's revision list. An explicit
     // repair still checks the content even if the revision hasn't changed.
-    if before_play && horizon::current_revision(root, CAT, "catseye:main", &revision)? {
-        return Ok(root.join("SquareEnix"));
+    if incremental && installed && horizon::current_revision(root, CAT, "catseye:main", &revision)? {
+        return Ok((root.join("SquareEnix"), false));
     }
     let map = lists(&plan, progress)?;
+    apply_catseye(root, sources, progress, incremental, base, installed, &revision, map, plan.workers)
+}
+
+/// Check an existing install without marking it pending or changing its files.
+/// Only an explicit repair or an older install without a receipt needs all hashes.
+fn needs_changes(
+    root: &Path,
+    previous: &str,
+    files: &mut Assets,
+    incremental: bool,
+    progress: &Progress,
+) -> Result<bool> {
     progress.check()?;
+    let game = root.join(FFXI);
+    let mut removed = false;
+    if let Some(saved) = InstalledFiles::load(root, previous) {
+        removed = saved.tags.keys().any(|name| !files.contains_key(name));
+        if incremental {
+            for (name, asset) in files.iter_mut() {
+                asset.verified = saved.tags.get(name) == Some(&asset.tag);
+            }
+        }
+    }
+    let work: Vec<_> = files
+        .iter_mut()
+        .filter(|(_, file)| !file.verified)
+        .map(|(name, file)| (name, file, AtomicBool::new(false)))
+        .collect();
+    if work.is_empty() {
+        return Ok(removed);
+    }
+    let index = Index::open(&game)?;
+    let done = AtomicUsize::new(0);
+    let total = work.len() as u64;
+    progress.report(Step::Compare, 0, total, "Checking installed files".into());
+    parallel(&work, PARALLEL, progress, |_, (name, asset, checked)| {
+        let rel = Path::new(name);
+        let known = index.lookup(rel);
+        let path = match &known {
+            Some(path) => path.clone(),
+            None => horizon::checked(&game, rel)?,
+        };
+        if let Some(hash) = matching_hash(&path, &asset.tag, progress)? {
+            ensure!(
+                known.is_none() || path.file_stem().and_then(|s| s.to_str()) == Some(&hash),
+                "Damaged shared DAT {name}"
+            );
+            checked.store(true, Ordering::Relaxed);
+        }
+        let n = done.fetch_add(1, Ordering::Relaxed) + 1;
+        progress.report(Step::Compare, n as u64, total, format!("{n} / {total} files checked"));
+        Ok(())
+    })?;
+    progress.check()?;
+    for (_, file, checked) in work {
+        file.verified = checked.into_inner();
+    }
+    Ok(removed || files.values().any(|file| !file.verified))
+}
+
+fn apply_catseye(
+    root: &Path,
+    sources: Vec<PathBuf>,
+    progress: &Progress,
+    incremental: bool,
+    base: Option<impl FnOnce() -> Result<PathBuf>>,
+    installed: bool,
+    revision: &str,
+    mut map: Assets,
+    workers: usize,
+) -> Result<(PathBuf, bool)> {
+    progress.check()?;
+    let dest = root.join(FFXI);
+    if let Some(previous) = horizon::installed_revision(root, CAT, "catseye:main")?
+        && !horizon::missing_resources(root)?
+        && !needs_changes(root, &previous, &mut map, incremental, progress)?
+    {
+        progress.check()?;
+        horizon::acknowledge_revision(root, CAT, "catseye:main", &previous, revision)?;
+        InstalledFiles::save(root, revision, map);
+        return Ok((root.join("SquareEnix"), false));
+    }
     // Try all local sources first. A large remaining difference can still
     // need a base after a previous installation has been removed.
     let mut base = base;
     let initial = if !installed && sources.is_empty() { base.take() } else { None };
     let sources = prepare_sources(sources, map.len(), initial)?;
     progress.check()?;
-    let workers = plan.workers;
-    let dest = root.join(FFXI);
-    horizon::managed_install(root, CAT, "catseye:main", &revision, || {
+    let result = horizon::managed_install(root, CAT, "catseye:main", revision, || {
         horizon::checked(root, Path::new(FFXI))?;
         fs::create_dir_all(&dest)?;
         with_base(sources, base, |local| {
@@ -466,7 +581,9 @@ pub(super) fn catseye(
         })?;
         progress.report(Step::Verify, 0, 0, "Checking the game files and command table".into());
         Ok(())
-    })
+    })?;
+    InstalledFiles::save(root, revision, map);
+    Ok((result, true))
 }
 
 #[cfg(test)]
@@ -595,6 +712,139 @@ mod tests {
         assert_eq!(files["ROM/0/2.DAT"].tag, "dddddd");
         Ok(())
     }
+    #[test]
+    fn timestamp_change_with_same_files_leaves_install_playable() -> Result<()> {
+        let root = std::env::temp_dir().join(format!("vana-stamp-{}", std::process::id()));
+        let game = root.join(FFXI);
+        fs::create_dir_all(&game)?;
+        for name in ["FFXiMain.dll", "FTABLE.DAT", "VTABLE.DAT"] {
+            fs::write(game.join(name), b"abc")?;
+        }
+        fs::write(
+            root.join(".vana-install.json"),
+            br#"{"format":"vana-zip-1","source":"catseye:main","version":"old","build":1}"#,
+        )?;
+        let mut files = Assets::new();
+        add_manifest(&mut files, &Layer::new("game", 200)?, "FINAL FANTASY XI/FFXiMain.dll=a9993e")?;
+        let result = apply_catseye(
+            &root,
+            vec![],
+            &Progress::default(),
+            true,
+            None::<fn() -> Result<PathBuf>>,
+            true,
+            "new",
+            files,
+            1,
+        );
+        assert!(!horizon::pending(&root.join("SquareEnix")));
+        assert_eq!(result?, (root.join("SquareEnix"), false));
+        assert!(horizon::current_revision(&root, CAT, "catseye:main", "new")?);
+        fs::remove_dir_all(root)?;
+        Ok(())
+    }
+
+    #[test]
+    fn timestamp_only_republish_after_restart_skips_local_comparison() -> Result<()> {
+        let root = std::env::temp_dir().join(format!("vana-republish-{}", std::process::id()));
+        let game = root.join(FFXI);
+        fs::create_dir_all(&game)?;
+        for name in ["FFXiMain.dll", "FTABLE.DAT", "VTABLE.DAT"] {
+            fs::write(game.join(name), b"abc")?;
+        }
+        fs::write(
+            root.join(".vana-install.json"),
+            br#"{"format":"vana-zip-1","source":"catseye:main","version":"old","build":1}"#,
+        )?;
+        for updated in [200, 300] {
+            let mut files = Assets::new();
+            add_manifest(&mut files, &Layer::new("game", updated)?, "FINAL FANTASY XI/FFXiMain.dll=a9993e")?;
+            let p = Progress::default();
+            let revision = format!("v{updated}");
+            apply_catseye(&root, vec![], &p, true, None::<fn() -> Result<PathBuf>>, true, &revision, files, 1)?;
+            assert!(horizon::current_revision(&root, CAT, "catseye:main", &revision)?);
+            if updated == 300 {
+                assert_ne!(p.transfer.lock().unwrap().step, Step::Compare);
+            }
+        }
+        fs::remove_dir_all(root)?;
+        Ok(())
+    }
+
+    #[test]
+    fn republished_files_update_one_override_and_keep_the_unchanged_mapping() -> Result<()> {
+        let scratch = std::env::temp_dir().join(format!("vana-tag-changes-{}", std::process::id()));
+        let root = scratch.join("Library/profiles/cat");
+        let game = root.join(FFXI);
+        fs::create_dir_all(&game)?;
+        let p = Progress::default();
+        let list = "FINAL FANTASY XI/ROM/0/1.DAT=a9993e\nFINAL FANTASY XI/ROM/0/2.DAT=a9993e";
+        let mut files = Assets::new();
+        add_manifest(&mut files, &Layer::new("game", 100)?, list)?;
+        let mut writer = Writer::open(&root)?;
+        for name in files.keys() {
+            writer.put(Path::new(name), &mut &b"abc"[..])?;
+        }
+        writer.commit()?;
+        InstalledFiles::save(&root, "old", files);
+        let mut next = Assets::new();
+        add_manifest(&mut next, &Layer::new("game", 200)?, list)?;
+        add_manifest(&mut next, &Layer::new("cexi-ui", 200)?, "ROM/0/2.DAT=86f7e4")?;
+        assert!(needs_changes(&root, "old", &mut next, true, &p)?);
+        assert_eq!(p.transfer.lock().unwrap().total, 1);
+        sync(&game, &[], &next, 1, &p, |path, asset, writer| {
+            assert_eq!(path, "ROM/0/2.DAT");
+            receive(&game, path, &mut &b"a"[..], &asset.tag, &p, writer)
+        })?;
+        let index = Index::open(&game)?;
+        assert_eq!(fs::read(index.lookup(Path::new("ROM/0/1.DAT")).unwrap())?, b"abc");
+        assert_eq!(fs::read(index.lookup(Path::new("ROM/0/2.DAT")).unwrap())?, b"a");
+        fs::remove_dir_all(scratch)?;
+        Ok(())
+    }
+
+    #[test]
+    fn cancelled_or_unreadable_check_keeps_the_last_verified_revision() -> Result<()> {
+        let root = std::env::temp_dir().join(format!("vana-check-cancel-{}", std::process::id()));
+        let game = root.join(FFXI);
+        fs::create_dir_all(&game)?;
+        for name in ["FFXiMain.dll", "FTABLE.DAT", "VTABLE.DAT"] {
+            fs::write(game.join(name), b"abc")?;
+        }
+        fs::write(
+            root.join(".vana-install.json"),
+            br#"{"format":"vana-zip-1","source":"catseye:main","version":"old","build":1}"#,
+        )?;
+        let p = Progress::default();
+        for cancel in [false, true] {
+            p.cancel.store(cancel, Ordering::Relaxed);
+            let mut files = Assets::new();
+            files.insert("../invalid.DAT".into(), Asset { tag: "a9993e".into(), url: String::new(), verified: false });
+            assert!(
+                apply_catseye(&root, vec![], &p, true, None::<fn() -> Result<PathBuf>>, true, "new", files, 1).is_err()
+            );
+            assert!(horizon::current_revision(&root, CAT, "catseye:main", "old")?);
+        }
+        fs::remove_dir_all(root)?;
+        Ok(())
+    }
+
+    #[test]
+    fn stale_or_invalid_file_lists_fall_back_to_verification() -> Result<()> {
+        let root = std::env::temp_dir().join(format!("vana-list-fallback-{}", std::process::id()));
+        let game = root.join(FFXI);
+        fs::create_dir_all(&game)?;
+        let list = "FINAL FANTASY XI/ROM/0/1.DAT=a9993e";
+        for cache in [r#"{"revision":"wrong","tags":{"ROM/0/1.DAT":"a9993e"}}"#, "{"] {
+            fs::write(root.join(FILE_LIST), cache)?;
+            let mut files = Assets::new();
+            add_manifest(&mut files, &Layer::new("game", 200)?, list)?;
+            assert!(needs_changes(&root, "old", &mut files, true, &Progress::default())?);
+        }
+        fs::remove_dir_all(root)?;
+        Ok(())
+    }
+
     #[test]
     fn too_many_missing_files_trigger_one_base_then_retry() -> Result<()> {
         let mut attempts = 0;

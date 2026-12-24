@@ -741,7 +741,7 @@ impl Picker {
         candidates
     }
 
-    fn install_catseye(&mut self, cfg: &Config, dest: Option<PathBuf>, play: bool) {
+    fn install_catseye(&mut self, cfg: &Config, dest: Option<PathBuf>, request: Request) {
         let root = dest.unwrap_or_else(|| self.catseye_update_root(cfg));
         let base = self.base_dir();
         let target = root.join("SquareEnix/FINAL FANTASY XI");
@@ -779,15 +779,15 @@ impl Picker {
                 firstrun::run(&base, &base_progress)?;
                 Ok(base.join("FINAL FANTASY XI"))
             };
-            let folder = distribution::catseye(
+            let (folder, changed) = distribution::catseye(
                 &root,
                 sources,
                 &progress,
-                play,
+                request != Request::Repair,
                 can_bootstrap.then_some(install_base),
                 installed,
             )?;
-            if play { Ok(Finished::Play(true)) } else { Ok(Finished::Ready(folder)) }
+            if request == Request::Play { Ok(Finished::Play(changed)) } else { Ok(Finished::Ready(folder)) }
         }));
     }
     pub fn show(&mut self, ctx: &egui::Context, cfg: &Config) -> Action {
@@ -946,7 +946,7 @@ impl Picker {
                     label,
                     if managed { "Keep existing files" } else { "Use a separate game folder" },
                 ) {
-                    self.install_catseye(cfg, None, false);
+                    self.install_catseye(cfg, None, Request::Install);
                     return Action::Stay;
                 }
             }

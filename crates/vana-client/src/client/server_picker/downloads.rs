@@ -93,7 +93,7 @@ impl Picker {
     pub(super) fn start_download(&mut self, cfg: &Config, provider: Provider, dest: Option<PathBuf>, request: Request) {
         match provider {
             Provider::CatsEye if request == Request::Review => self.go(Page::Install),
-            Provider::CatsEye => self.install_catseye(cfg, dest, request == Request::Play),
+            Provider::CatsEye => self.install_catseye(cfg, dest, request),
             Provider::Archive(source) => {
                 let root = dest.unwrap_or_else(|| profile_root(&self.chosen));
                 let sources = if library::has_index(&root) {
