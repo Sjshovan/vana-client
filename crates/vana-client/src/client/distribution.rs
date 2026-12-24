@@ -152,13 +152,16 @@ fn add_manifest(map: &mut Assets, layer: &Layer, text: &str) -> Result<()> {
     }
     Ok(())
 }
-fn lists(progress: &Progress) -> Result<(Assets, usize)> {
+fn revisions(progress: &Progress) -> Result<Plan> {
     progress.check()?;
     progress.report(Step::Manifest, 0, 0, "Checking CatsEyeXI updates".into());
     let bytes = CLIENT.fetch(&format!("{ORIGIN}/launcher/launcher.json"), &progress.cancel, |mut body| {
         Ok(body.with_config().limit(2 << 20).read_to_vec()?)
     })?;
-    let plan = Plan::parse(&bytes)?;
+    Plan::parse(&bytes)
+}
+
+fn lists(plan: &Plan, progress: &Progress) -> Result<Assets> {
     let mut map = Assets::new();
     for (index, layer) in plan.layers.iter().enumerate() {
         let group = layer.group;
@@ -180,7 +183,7 @@ fn lists(progress: &Progress) -> Result<(Assets, usize)> {
     for key in ["FTABLE.DAT", "VTABLE.DAT", "FFXiMain.dll", "ROM10/VTABLE10.DAT", "ROM10/FTABLE10.DAT"] {
         ensure!(map.contains_key(key), "Missing {key} in the server list");
     }
-    Ok((map, plan.workers))
+    Ok(map)
 }
 
 fn stream(input: &mut dyn Read, mut out: impl Write, limit: u64, progress: &Progress) -> Result<(String, String)> {
@@ -277,7 +280,7 @@ fn matching_hash(file: &Path, tag: &str, progress: &Progress) -> Result<Option<S
 
 fn sync(
     root: &Path,
-    source: &Path,
+    sources: &[PathBuf],
     files: &Assets,
     workers: usize,
     progress: &Progress,
@@ -285,8 +288,14 @@ fn sync(
 ) -> Result<()> {
     let profile = if root.ends_with(FFXI) { root.ancestors().nth(2).unwrap() } else { root };
     let writer = Mutex::new(Writer::open(profile)?);
-    let source_index = if source == root { Index::default() } else { Index::open(source)? };
-    let result = sync_assets(root, source, &source_index, files, workers, progress, &writer, fetch);
+    // Each optional source can disappear independently. Never let a stale profile
+    // prevent a different server from fetching its own missing files.
+    let sources: Vec<_> = sources
+        .iter()
+        .filter(|p| p.as_path() != root && !horizon::incomplete(p) && !p.is_symlink())
+        .filter_map(|p| Index::open(p).ok().map(|index| (p.as_path(), index)))
+        .collect();
+    let result = sync_assets(root, &sources, files, workers, progress, &writer, fetch);
     // The pending marker blocks play until all files validate. Keep good downloads on retry.
     let mut completed = writer.into_inner().unwrap();
     if result.is_ok() {
@@ -301,8 +310,7 @@ fn sync(
 
 fn sync_assets(
     root: &Path,
-    source: &Path,
-    source_index: &Index,
+    sources: &[(&Path, Index)],
     files: &Assets,
     workers: usize,
     progress: &Progress,
@@ -311,7 +319,6 @@ fn sync_assets(
 ) -> Result<()> {
     let tasks: Vec<_> = files.iter().collect();
     progress.report(Step::Compare, 0, tasks.len() as u64, format!("Checking {} files on this device", tasks.len()));
-    let other_profile = source != root && horizon::managed(source);
     let missing = std::sync::Mutex::new(Vec::new());
     let done = AtomicUsize::new(0);
     parallel(&tasks, PARALLEL, progress, |_, &(name, file)| {
@@ -326,25 +333,36 @@ fn sync_assets(
                 ensure!(writer.lock().unwrap().reuse(rel, &path, hash)?, "Damaged shared DAT {name}");
             }
         } else {
-            // A different managed server can supply numbered DATs only. Its DLL and file
-            // tables must never be used as a base on the strength of a short launcher tag.
-            let shared = source_index.lookup(rel);
-            let allowed = !other_profile || shared.is_some();
-            let local = if let Some(object) = shared {
-                object
-            } else if name == "FFXiMain.dll" {
-                crate::dat::ffximain(source)
-            } else {
-                horizon::checked(source, rel)?
-            };
-            if allowed
-                && source != root
-                && let Some(hash) = matching_hash(&local, &file.tag, progress)?
-            {
-                if !writer.lock().unwrap().reuse(rel, &local, hash)? {
-                    receive(root, name, &mut fs::File::open(local)?, &file.tag, progress, writer)?;
+            // The server owns the DLL, tables and install metadata. Match only
+            // numbered DATs and media. Media is copied into the destination.
+            let mut found = false;
+            if crate::dat::library::numbered(rel) || name.starts_with("sound") || name.starts_with("mov/") {
+                for (source, index) in sources {
+                    let object = index.lookup(rel);
+                    let local = match &object {
+                        Some(p) => p.clone(),
+                        None => match horizon::checked(source, rel) {
+                            Ok(p) => p,
+                            Err(_) => continue,
+                        },
+                    };
+                    if local == path || local.parent().is_some_and(Path::is_symlink) {
+                        continue;
+                    }
+                    progress.check()?;
+                    let Ok(Some(hash)) = matching_hash(&local, &file.tag, progress) else { continue };
+                    if object.is_some() && local.file_stem().and_then(|s| s.to_str()) != Some(hash.as_str()) {
+                        continue;
+                    }
+                    if !writer.lock().unwrap().reuse(rel, &local, hash)? {
+                        let Ok(mut input) = fs::File::open(&local) else { continue };
+                        receive(root, name, &mut input, &file.tag, progress, writer)?;
+                    }
+                    found = true;
+                    break;
                 }
-            } else {
+            }
+            if !found {
                 missing.lock().unwrap().push((name, file));
             }
         }
@@ -373,13 +391,46 @@ fn sync_assets(
     })
 }
 
-pub(super) fn catseye(root: &Path, source: &Path, progress: &Progress) -> Result<PathBuf> {
-    let (map, workers) = lists(progress)?;
+/// Only file-list providers can replace large numbers of individual requests
+/// with a base install. An existing download must remain resumable in place.
+fn prepare_sources(
+    mut sources: Vec<PathBuf>,
+    count: usize,
+    base: Option<impl FnOnce() -> Result<PathBuf>>,
+) -> Result<Vec<PathBuf>> {
+    if sources.is_empty()
+        && count > MAX_CHANGES
+        && let Some(install) = base
+    {
+        sources.push(install()?);
+    }
+    Ok(sources)
+}
+
+pub(super) fn catseye(
+    root: &Path,
+    sources: Vec<PathBuf>,
+    progress: &Progress,
+    before_play: bool,
+    base: Option<impl FnOnce() -> Result<PathBuf>>,
+) -> Result<PathBuf> {
+    let plan = revisions(progress)?;
+    let revision = plan.layers.iter().map(|l| format!("{}-{}", l.group, l.updated)).collect::<Vec<_>>().join("/");
+    // A normal Play needs only the provider's revision list. An explicit
+    // repair still checks the content even if the revision hasn't changed.
+    if before_play && horizon::current_revision(root, CAT, "catseye:main", &revision)? {
+        return Ok(root.join("SquareEnix"));
+    }
+    let map = lists(&plan, progress)?;
+    progress.check()?;
+    let sources = prepare_sources(sources, map.len(), base)?;
+    progress.check()?;
+    let workers = plan.workers;
     let dest = root.join(FFXI);
-    horizon::managed_install(root, CAT, "catseye:main", || {
+    horizon::managed_install(root, CAT, "catseye:main", &revision, || {
         horizon::checked(root, Path::new(FFXI))?;
         fs::create_dir_all(&dest)?;
-        sync(&dest, source, &map, workers, progress, |name, asset, writer| {
+        sync(&dest, &sources, &map, workers, progress, |name, asset, writer| {
             CLIENT.fetch(&asset.url, &progress.cancel, |mut body| {
                 receive(&dest, name, &mut body.as_reader(), &asset.tag, progress, writer)
             })
@@ -467,7 +518,7 @@ pub(super) fn check_eden_archive(zip: &Path, progress: &Progress) -> Result<Vec<
 fn eden(root: &Path, zip: &Path, progress: &Progress) -> Result<PathBuf> {
     let mut archive = zip::ZipArchive::new(io::BufReader::new(fs::File::open(zip)?))?;
     let pak = eden_pack(&mut archive, progress)?;
-    horizon::managed_install(root, EDEN, "eden:535", || unpack_eden(pak, root, progress))
+    horizon::managed_install(root, EDEN, "eden:535", "535", || unpack_eden(pak, root, progress))
 }
 
 #[cfg(test)]
@@ -516,6 +567,18 @@ mod tests {
         Ok(())
     }
     #[test]
+    fn large_per_file_installs_bootstrap_only_without_usable_files() -> Result<()> {
+        let base = PathBuf::from("SquareEnix/FINAL FANTASY XI");
+        let unused = || -> Result<PathBuf> { panic!("unnecessary base download") };
+        assert_eq!(prepare_sources(vec![], 66_109, Some(|| Ok(base.clone())))?, vec![base.clone()]);
+        assert_eq!(prepare_sources(vec![base.clone()], 66_109, Some(unused))?, vec![base]);
+        assert!(prepare_sources(vec![], MAX_CHANGES, Some(unused))?.is_empty());
+        // A partial or complete target is resumable in place.
+        assert!(prepare_sources(vec![], 66_109, None::<fn() -> Result<PathBuf>>)?.is_empty());
+        Ok(())
+    }
+
+    #[test]
     fn server_sync_reuses_shared_dats_but_fetches_the_target_dll() -> Result<()> {
         let scratch = std::env::temp_dir().join(format!("vana-shared-sync-{}", std::process::id()));
         fs::create_dir(&scratch)?;
@@ -528,6 +591,7 @@ mod tests {
         let mut writer = Writer::open(&one)?;
         assert!(writer.put(name, &mut &b"abc"[..])?);
         writer.commit()?;
+        fs::write(one.join(".vana-install.json"), br#"{"source":"local","build":1}"#)?;
         fs::write(one.join(FFXI).join("FFXiMain.dll"), b"abc")?;
         let src = one.join(FFXI);
         let dest = two.join(FFXI);
@@ -538,19 +602,55 @@ mod tests {
             "FINAL FANTASY XI/ROM/0/1.DAT=a9993e\nFINAL FANTASY XI/FFXiMain.dll=a9993e",
         )?;
         let p = Progress::default();
-        sync(&dest, &src, &files, PARALLEL, &p, |file, asset, w| {
+        sync(&dest, std::slice::from_ref(&src), &files, PARALLEL, &p, |file, asset, w| {
             assert_eq!(file, "FFXiMain.dll");
             receive(&dest, file, &mut &b"abc"[..], &asset.tag, &p, w)
         })?;
         assert!(dest.join("FFXiMain.dll").is_file());
         assert!(!dest.join(name).exists());
         assert_eq!(Index::open(&dest)?.lookup(name), writer.lookup(name));
-        sync(&dest, &dest, &files, PARALLEL, &p, |_, _, _| panic!("install changed"))?;
+        sync(&dest, &[], &files, PARALLEL, &p, |_, _, _| panic!("install changed"))?;
         files.remove("ROM/0/1.DAT");
-        sync(&dest, &dest, &files, PARALLEL, &p, |_, _, _| panic!("unexpected download"))?;
+        sync(&dest, &[], &files, PARALLEL, &p, |_, _, _| panic!("unexpected download"))?;
         assert!(Index::open(&dest)?.lookup(name).is_none());
         assert_eq!(fs::read(writer.lookup(name).unwrap())?, b"abc");
         fs::remove_dir_all(scratch)?;
+        Ok(())
+    }
+
+    #[test]
+    fn a_legacy_install_can_supply_a_missing_dat_but_never_another_servers_dll() -> Result<()> {
+        let scratch = std::env::temp_dir().join(format!("vana-reuse-old-{}", std::process::id()));
+        let src = scratch.join("Horizon").join(FFXI);
+        let profile = scratch.join("Library/profiles/cats");
+        let dest = profile.join(FFXI);
+        let name = Path::new("ROM/0/1.DAT");
+        fs::create_dir_all(src.join("ROM/0"))?;
+        fs::create_dir_all(&dest)?;
+        fs::write(scratch.join("Horizon/.horizon-vana.json"), br#"{"build":21,"source":""}"#)?;
+        fs::write(src.join(name), b"abc")?;
+        fs::write(src.join("FFXiMain.dll"), b"abc")?;
+        let mut files = Assets::new();
+        add_manifest(
+            &mut files,
+            &Layer::new("game", 100)?,
+            "FINAL FANTASY XI/ROM/0/1.DAT=a9993e\nFINAL FANTASY XI/FFXiMain.dll=a9993e",
+        )?;
+        let progress = Progress::default();
+        let stale = scratch.join("stale");
+        fs::create_dir_all(stale.join("ROM/0"))?;
+        fs::write(stale.join(name), b"old")?;
+        let result = sync(&dest, &[stale, src.clone()], &files, PARALLEL, &progress, |file, a, w| {
+            ensure!(file == "FFXiMain.dll", "Unexpected download of {file}");
+            receive(&dest, file, &mut &b"abc"[..], &a.tag, &progress, w)
+        });
+        let source_unchanged = fs::read(src.join(name))?;
+        let stored = Index::open(&dest)?.lookup(name);
+        let shared = stored.as_ref().is_some_and(|p| p.is_file());
+        fs::remove_dir_all(scratch)?;
+        result?;
+        assert!(shared);
+        assert_eq!(source_unchanged, b"abc");
         Ok(())
     }
 
@@ -602,15 +702,17 @@ mod tests {
             assert_eq!(name, "ROM/0/2.DAT");
             receive(&dest, name, &mut &b"abc"[..], &a.tag, &p, writer)
         };
-        sync(&dest, &src, &files, PARALLEL, &p, fetch)?;
+        sync(&dest, std::slice::from_ref(&src), &files, PARALLEL, &p, fetch)?;
         assert!(
             receive(&dest, "ROM/0/2.DAT", &mut &b"bad"[..], "a9993e", &p, &Mutex::new(Writer::open(&dest)?)).is_err()
         );
-        sync(&dest, &src, &files, PARALLEL, &p, |_, _, _| panic!("matching files should be reused"))?;
+        sync(&dest, std::slice::from_ref(&src), &files, PARALLEL, &p, |_, _, _| {
+            panic!("matching files should be reused")
+        })?;
         assert_eq!(fs::read(src.join("ROM/0/1.DAT"))?, b"abc");
         assert!(!src.join("ROM/0/2.DAT").exists());
         p.cancel.store(true, Ordering::Relaxed);
-        assert!(sync(&dest, &src, &files, PARALLEL, &p, fetch).is_err());
+        assert!(sync(&dest, std::slice::from_ref(&src), &files, PARALLEL, &p, fetch).is_err());
         fs::remove_dir_all(root)?;
         Ok(())
     }

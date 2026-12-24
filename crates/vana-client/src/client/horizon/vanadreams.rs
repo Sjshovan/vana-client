@@ -38,11 +38,18 @@ fn version_parts(v: &str) -> Result<(u32, u32)> {
     Ok((date.parse()?, revision.parse()?))
 }
 
-pub(super) fn plan(root: PathBuf, current: State) -> Result<Plan> {
+pub(super) fn plan(root: PathBuf, current: State, replay: bool) -> Result<Plan> {
     let Status { client_ver } = fetch(STATUS).context("Checking the VanaDreams client version")?;
     version_parts(&client_ver)?;
     let manifest = fetch(&format!("{CLIENT}/{client_ver}/manifest.json")).context("Reading VanaDreams packages")?;
-    let items = changes(&current, &client_ver, manifest)?;
+    let items = if replay {
+        // An interrupted patch or missing object needs the full override order.
+        ensure!(version_parts(&client_ver)? >= version_parts(&current.version)?, "Older VanaDreams client");
+        ensure!(matches_owner(&current, DREAMS), "Wrong VanaDreams folder");
+        changes(&State::default(), &client_ver, manifest)?
+    } else {
+        changes(&current, &client_ver, manifest)?
+    };
     if items.is_empty() {
         validate_game(&root, false)?;
     }

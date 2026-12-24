@@ -1,5 +1,7 @@
 //! Touch pages for Android setup and server selection.
 mod dashboard;
+mod downloads;
+use downloads::{Provider, Request};
 mod pages;
 pub(super) mod progress;
 mod status;
@@ -30,14 +32,6 @@ fn profile_root(p: &ServerProfile) -> PathBuf {
         }
     }
     root
-}
-
-fn snapshot_root(p: &ServerProfile, dir: &Path) -> PathBuf {
-    if horizon::installed_source(dir).is_some() {
-        profile_root(p)
-    } else {
-        profiles().join(format!("{}_local", p.key().replace(':', "_")))
-    }
 }
 
 pub fn horizon_profile() -> ServerProfile {
@@ -83,6 +77,7 @@ pub enum Action {
     Stay,
     Close,
     Play,
+    PlayUpdated,
     Manual,
     Toggle(&'static str),
     Use(ServerProfile, PathBuf, Option<ServerProfile>),
@@ -95,7 +90,6 @@ enum Page {
     Library,
     Verify,
     Files,
-    Share,
     Install,
     Storage,
     Home,
@@ -192,6 +186,7 @@ fn inspect(dir: &Path, progress: &horizon::Progress) -> anyhow::Result<Inspectio
 }
 
 enum Finished {
+    Play(bool),
     Ready(PathBuf),
     Profile(ServerProfile, horizon::Plan),
     Review(horizon::Plan),
@@ -494,7 +489,6 @@ impl Picker {
             Page::Verify => "Verify",
             Page::Files if self.chosen.key() == distribution::EDEN => "Check Eden files",
             Page::Files => "Installation",
-            Page::Share => "Share DAT files",
             Page::Install => "Install CatsEyeXI",
             Page::Storage => "Set up Vana",
             Page::Home if self.setup => "Choose a server",
@@ -585,6 +579,12 @@ impl Picker {
         if p.host == HORIZON && horizon::installed_source(&cfg.game_dir).as_deref() == Some("") {
             return Some(cfg.game_dir.clone());
         }
+        if p.key() == HORIZON {
+            let legacy = folder_pick::storage_root().join("Game/HorizonXI-Vana/SquareEnix");
+            if horizon::installed_source(&legacy).as_deref() == Some("") {
+                return Some(legacy);
+            }
+        }
         if cfg.installed && ServerProfile::from_config(cfg).key() == p.key() {
             let dir = cfg.ffxi_dir().parent()?.to_owned();
             horizon::check_owner(&dir, &p.host).ok()?;
@@ -636,16 +636,6 @@ impl Picker {
             Ok(Finished::Inspected(Report::EdenArchive(super::textcmd::check_basic_commands(&dll))))
         }));
     }
-    fn check(&mut self, root: PathBuf, source: String) {
-        let host = self.chosen.host.clone();
-        self.progress = Default::default();
-        self.go(Page::Busy);
-        self.worker = Some(std::thread::spawn(move || {
-            let plan = horizon::plan(root, &source)?;
-            plan.check_host(&host)?;
-            Ok(Finished::Review(plan))
-        }));
-    }
     fn fetch_base(&mut self) {
         let dir = self.base_dir();
         self.progress = Default::default();
@@ -671,18 +661,6 @@ impl Picker {
         }));
     }
 
-    fn share(&mut self, dir: PathBuf) {
-        let p = self.chosen.clone();
-        self.progress = Default::default();
-        let progress = self.progress.clone();
-        self.go(Page::Busy);
-        self.worker = Some(std::thread::spawn(move || {
-            let source = checked_folder(&dir, &p).map_err(anyhow::Error::msg)?;
-            let target = snapshot_root(&p, &source);
-            Ok(Finished::Ready(horizon::snapshot(&source, &target, &p.host, &progress)?))
-        }));
-    }
-
     fn catseye_update_root(&self, cfg: &Config) -> PathBuf {
         // Keep updates with the managed installation chosen in Game files.
         // Unmanaged imports can supply files but must never become write targets.
@@ -700,41 +678,59 @@ impl Picker {
         if !current.exists() && legacy.exists() { legacy } else { current }
     }
 
-    fn install_catseye(&mut self, cfg: &Config) {
-        let storage = folder_pick::storage_root();
-        let root = self.catseye_update_root(cfg);
-        let main = cfg.main_ffxi_dir();
+    fn reuse_sources(cfg: &Config, target: &Path, base: &Path, storage: &Path) -> Vec<PathBuf> {
+        // Prefer library references over copying from a flat installation. Include
+        // registered folders and completed profiles even after reinstalling Vana.
+        let mut candidates = Vec::new();
+        let mut add = |dir: PathBuf| {
+            let game = dir.join("FINAL FANTASY XI");
+            if game != target
+                && !candidates.contains(&game)
+                && !dir.is_symlink()
+                && !game.is_symlink()
+                && !horizon::incomplete(&game)
+                && firstrun::install_complete(&game)
+            {
+                candidates.push(game);
+            }
+        };
+        for dir in cfg.server_game_dirs.values() {
+            add(dir.clone());
+        }
+        for (folder, nested) in [("Library/profiles", true), ("Servers", true), ("Bases", false)] {
+            let parent = storage.join("Game/Vana").join(folder);
+            if parent.is_symlink() {
+                continue;
+            }
+            let Ok(entries) = std::fs::read_dir(parent) else { continue };
+            for entry in entries.flatten() {
+                if entry.file_type().is_ok_and(|t| t.is_dir()) && !entry.file_name().to_string_lossy().starts_with('.')
+                {
+                    add(if nested { entry.path().join("SquareEnix") } else { entry.path() });
+                }
+            }
+        }
+        add(cfg.game_dir.clone());
+        add(storage.join("Game/HorizonXI-Vana/SquareEnix"));
+        add(storage.join("Game/FFXI-ready/Program Files/PlayOnline/SquareEnix"));
+        add(base.to_owned());
+        candidates.sort_by_key(|game| !game.ancestors().nth(2).is_some_and(library::is_profile));
+        candidates
+    }
+
+    fn install_catseye(&mut self, cfg: &Config, dest: Option<PathBuf>, play: bool) {
+        let root = dest.unwrap_or_else(|| self.catseye_update_root(cfg));
         let base = self.base_dir();
         let target = root.join("SquareEnix/FINAL FANTASY XI");
-        let mut source = [
-            main,
-            storage.join("Game/FFXI-ready/Program Files/PlayOnline/SquareEnix/FINAL FANTASY XI"),
-            base.join("FINAL FANTASY XI"),
-        ]
-        .into_iter()
-        .find(|f| firstrun::install_complete(f) && !horizon::managed(f))
-        .or_else(|| {
-            cfg.server_game_dirs
-                .values()
-                .chain(std::iter::once(&cfg.game_dir))
-                .map(|dir| dir.join("FINAL FANTASY XI"))
-                .find(|f| {
-                    *f != target
-                        && f.ancestors().nth(2).is_some_and(library::is_profile)
-                        && !horizon::incomplete(f)
-                        && firstrun::install_complete(f)
-                })
-        });
-        if source.is_none()
-            && horizon::installed_source(&root.join("SquareEnix")).as_deref() == Some("catseye:main")
-            && target.join("VTABLE.DAT").is_file()
-        {
-            source = Some(target);
-        }
+        let sources = Self::reuse_sources(cfg, &target, &base, &folder_pick::storage_root());
+        let can_bootstrap = sources.is_empty()
+            && !(horizon::installed_source(&root.join("SquareEnix")).as_deref() == Some("catseye:main")
+                && target.join("VTABLE.DAT").is_file());
         self.progress = Default::default();
         let progress = self.progress.clone();
         let base_progress = Arc::new(crate::install::Progress::default());
-        if source.is_none() {
+        progress.report(horizon::Step::Manifest, 0, 0, "Checking CatsEyeXI updates".into());
+        if can_bootstrap {
             if firstrun::ready_to_patch(&base) {
                 base_progress.begin(crate::install::BaseStep::Update, "Checking saved updates", 0);
             }
@@ -742,9 +738,8 @@ impl Picker {
         }
         self.go(Page::Busy);
         self.worker = Some(self.monitor().spawn(move || {
-            let source = if let Some(p) = source {
-                p
-            } else {
+            let install_base = || {
+                progress.report(horizon::Step::Idle, 0, 0, String::new());
                 anyhow::ensure!(
                     !base.is_symlink()
                         && (!base.exists()
@@ -753,10 +748,10 @@ impl Picker {
                     "Base folder already contains other files."
                 );
                 firstrun::run(&base, &base_progress)?;
-                base.join("FINAL FANTASY XI")
+                Ok(base.join("FINAL FANTASY XI"))
             };
-            let folder = distribution::catseye(&root, &source, &progress)?;
-            Ok(Finished::Ready(folder))
+            let folder = distribution::catseye(&root, sources, &progress, play, can_bootstrap.then_some(install_base))?;
+            if play { Ok(Finished::Play(true)) } else { Ok(Finished::Ready(folder)) }
         }));
     }
     pub fn show(&mut self, ctx: &egui::Context, cfg: &Config) -> Action {
@@ -847,35 +842,19 @@ impl Picker {
             }
             Page::Preferences => {
                 for (label, key, on) in [
+                    ("Automatic updates", "automatic_updates", cfg.automatic_updates),
                     ("Opening movie", "0022", cfg.tool("0022") != 0),
                     ("Game sound", "0007", cfg.tool("0007") != 0),
                     ("Modern interface", "modern", cfg.modern_ui),
                     ("LoTekkie’s Tools", "tools", cfg.lotekkie_tools),
                 ] {
-                    if self.nav.row_button(ui, u, label, "", Some(on)) {
+                    let detail = if key == "automatic_updates" { "Check the selected server before play" } else { "" };
+                    if self.nav.row_button(ui, u, label, detail, Some(on)) {
                         return Action::Toggle(key);
                     }
                 }
                 if self.nav.button(ui, u, "Advanced setup", "Manual installation and recovery") {
                     return Action::Manual;
-                }
-            }
-            Page::Share => {
-                if let Some(dir) = self.dir(cfg) {
-                    ui.label(&self.chosen.name);
-                    ui.label("Copy this installation into the library without downloading it again. Identical DATs are stored once across library profiles.");
-                    ui.label("The original folder stays in place. Allow space for the first copy. Keep Vana open until verification finishes.");
-                    ui.label(dir.display().to_string());
-                    let target = snapshot_root(&self.chosen, &dir);
-                    if target.exists() {
-                        ui.label("A library copy already exists. Check it before switching.");
-                        if self.nav.button(ui, u, "Check library copy", "") {
-                            self.cwd = target;
-                            self.go(Page::Folders);
-                        }
-                    } else if self.nav.button(ui, u, "Copy and switch", "Keep the original files") {
-                        self.share(dir);
-                    }
                 }
             }
             Page::Install => {
@@ -902,7 +881,7 @@ impl Picker {
                     label,
                     if managed { "Keep existing files" } else { "Use a separate game folder" },
                 ) {
-                    self.install_catseye(cfg);
+                    self.install_catseye(cfg, None, false);
                     return Action::Stay;
                 }
             }
@@ -1082,6 +1061,10 @@ impl Picker {
                 ui.add_space(5. * u);
                 let offline = p.key() == distribution::EDEN;
                 let ready = !offline && dir.as_deref().is_some_and(|dir| checked_folder(dir, p).is_ok());
+                if !ready && self.download_button(ui, u, cfg, dir.as_deref(), true) {
+                    return Action::Stay;
+                }
+                let p = &self.chosen;
                 if let Some(ref dir) = dir
                     && ready
                     && self.nav.button(ui, u, "Use this server", "")
@@ -1092,6 +1075,8 @@ impl Picker {
                     "Check game files"
                 } else if ready {
                     "Manage game files"
+                } else if matches!(p.key().as_str(), HORIZON | distribution::CAT | horizon::DREAMS) {
+                    "Other setup options"
                 } else {
                     "Set up game files"
                 };
@@ -1100,7 +1085,7 @@ impl Picker {
                     return Action::Stay;
                 }
                 if ready && !retail && self.nav.button(ui, u, "Edit connection", "Change the login host or ports") {
-                    self.form = Form::connection(login);
+                    self.form = Form::connection(cfg.connection(p));
                     self.go(Page::Edit);
                     return Action::Stay;
                 }
@@ -1145,76 +1130,9 @@ impl Picker {
                         self.inspect_folder(d);
                         return Action::Stay;
                     }
-                    if !retail && !offline {
-                        if d.parent().is_some_and(library::is_profile) {
-                            ui.label("Shared DAT library");
-                        } else if self.nav.button(ui, u, "Share DAT files", "Reuse matching files across installations")
-                        {
-                            self.go(Page::Share);
-                            return Action::Stay;
-                        }
-                    }
                 }
-                let official = host == HORIZON && info.is_some();
-                let dreams = host == horizon::DREAMS && info.is_some();
-                if info.is_some() && host == distribution::CAT {
-                    let label = if source.as_deref() == Some("catseye:main") {
-                        "Check for updates"
-                    } else {
-                        "Install CatsEyeXI"
-                    };
-                    if self.nav.button(ui, u, label, "") {
-                        self.go(Page::Install);
-                        return Action::Stay;
-                    }
-                }
-                if official
-                    || dreams
-                    || !retail && !offline && source.as_ref().is_some_and(|s| s.starts_with("https://"))
-                {
-                    let src = if official {
-                        String::new()
-                    } else if dreams {
-                        horizon::DREAMS_SOURCE.into()
-                    } else {
-                        source.clone().unwrap()
-                    };
-                    let label = if source.as_ref() != Some(&src) {
-                        if dreams { "Install VanaDreams" } else { "Install HorizonXI" }
-                    } else if dir.as_deref().is_some_and(horizon::pending) {
-                        "Resume installation"
-                    } else {
-                        "Check for updates"
-                    };
-                    if self.nav.button(
-                        ui,
-                        u,
-                        label,
-                        if official {
-                            "BitTorrent  /  Peers can see your IP"
-                        } else if dreams {
-                            "Download from vanadreams.org"
-                        } else {
-                            &src
-                        },
-                    ) {
-                        let root = dir
-                            .as_deref()
-                            .filter(|_| source.as_ref() == Some(&src))
-                            .and_then(Path::parent)
-                            .map(Path::to_owned)
-                            .unwrap_or_else(|| {
-                                let current = profile_root(p);
-                                let legacy = folder_pick::storage_root().join("Game/HorizonXI-Vana");
-                                if official && !current.exists() && legacy.join(".horizon-vana.json").is_file() {
-                                    legacy
-                                } else {
-                                    current
-                                }
-                            });
-                        self.check(root, src);
-                        return Action::Stay;
-                    }
+                if self.download_button(ui, u, cfg, dir.as_deref(), false) {
+                    return Action::Stay;
                 }
                 if self.nav.button(
                     ui,
@@ -1304,7 +1222,7 @@ impl Picker {
                             Ok(Finished::Profile(p, plan))
                         }));
                     } else {
-                        self.check(profile_root(&self.chosen), src);
+                        self.check(profile_root(&self.chosen), src, Request::Review, Vec::new());
                     }
                 }
             }
@@ -1333,6 +1251,9 @@ impl Picker {
                 }
                 if let Some(summary) = plan.update() {
                     ui.label(summary);
+                    if plan.is_repair() {
+                        ui.label("Repair requires downloading the game packages again.");
+                    }
                     if self.chosen.host == HORIZON {
                         ui.label("Allow 30 GB for a fresh install. BitTorrent peers can see your IP. Uploads are off.");
                     } else if self.chosen.host == horizon::DREAMS {
@@ -1375,14 +1296,19 @@ impl Picker {
                     report.mapped, report.present, report.total
                 ));
                 if report.present != report.total {
-                    ui.colored_label(
-                        C::LIGHT_RED,
-                        format!("{} files missing or empty. Check your installation.", report.total - report.present),
-                    );
+                    let count = report.total - report.present;
+                    let unit = if count == 1 { "file" } else { "files" };
+                    ui.colored_label(C::LIGHT_RED, format!("{count} {unit} missing or empty."));
                 }
                 ui.label(report.commands.as_ref().err().map(String::as_str).unwrap_or("Basic commands recognized"));
                 ui.label(if report.emotes { "English emote file found" } else { "English emote file not found" });
                 if self.chosen.key() == distribution::EDEN || !matches!(self.history.last(), Some((Page::Folders, _))) {
+                    if report.present != report.total && Provider::registered(&self.chosen, &report.dir).is_some() {
+                        let dir = report.dir.clone();
+                        if self.download_button(ui, u, cfg, Some(&dir), true) {
+                            return Action::Stay;
+                        }
+                    }
                     if self.nav.button(ui, u, "Done", "") {
                         return self.back();
                     }
@@ -1431,6 +1357,9 @@ impl Picker {
                             self.chosen = p;
                             self.plan = Some(plan);
                             self.go(Page::Review);
+                        }
+                        Ok(Finished::Play(reloaded)) => {
+                            return if reloaded { Action::PlayUpdated } else { Action::Play };
                         }
                         Ok(Finished::Review(plan)) => {
                             self.plan = Some(plan);
@@ -1643,6 +1572,107 @@ mod tests {
     }
 
     #[test]
+    fn local_inventory_includes_other_completed_bases_but_skips_pending_and_target() -> anyhow::Result<()> {
+        let storage = std::env::temp_dir().join(format!("vana-inventory-{}", std::process::id()));
+        let other = storage.join("Game/Vana/Bases/other.example");
+        let pending = storage.join("Game/Vana/Servers/pending.example/SquareEnix");
+        let target = storage.join("Game/Vana/Servers/selected.example/SquareEnix");
+        for dir in [&other, &pending, &target] {
+            let game = dir.join("FINAL FANTASY XI");
+            std::fs::create_dir_all(&game)?;
+            for f in ["VTABLE.DAT", "FTABLE.DAT", "FFXiMain.dll"] {
+                std::fs::write(game.join(f), b"game")?;
+            }
+        }
+        std::fs::write(pending.parent().unwrap().join(".vana-install.json"), br#"{"build":1,"pending":2}"#)?;
+        let mut cfg = Config::default();
+        cfg.game_dir = target.clone();
+        cfg.server_game_dirs.insert("pending.example".into(), pending);
+        let candidates =
+            Picker::reuse_sources(&cfg, &target.join("FINAL FANTASY XI"), &storage.join("empty"), &storage);
+        std::fs::remove_dir_all(&storage)?;
+        assert_eq!(candidates, vec![other.join("FINAL FANTASY XI")]);
+        Ok(())
+    }
+
+    #[test]
+    fn manual_updates_persist_and_play_does_not_start_a_download() -> anyhow::Result<()> {
+        let root = std::env::temp_dir().join(format!("vana-manual-{}", std::process::id()));
+        let dir = root.join("SquareEnix");
+        let game = dir.join("FINAL FANTASY XI");
+        std::fs::create_dir_all(&game)?;
+        for file in ["VTABLE.DAT", "FTABLE.DAT", "FFXiMain.dll"] {
+            std::fs::write(game.join(file), b"game")?;
+        }
+        std::fs::write(root.join(".horizon-vana.json"), br#"{"format":"horizon-vana-1","build":21,"source":""}"#)?;
+        let mut cfg: Config = serde_json::from_str("{}")?;
+        assert!(cfg.automatic_updates);
+        cfg.installed = true;
+        cfg.game_dir = dir.clone();
+        cfg.select_profile(&horizon_profile(), dir.clone());
+        cfg.automatic_updates = false;
+        let cfg: Config = serde_json::from_slice(&serde_json::to_vec(&cfg)?)?;
+        let mut picker = Picker::dashboard(&cfg);
+        assert!(!cfg.automatic_updates);
+        assert!(matches!(picker.primary(&cfg), Action::Play));
+        assert!(picker.worker.is_none());
+        assert!(matches!(Provider::registered(&horizon_profile(),&dir),Some(Provider::Archive(s)) if s.is_empty()));
+        assert!(Provider::registered(&preset("CatsEyeXI", distribution::CAT), &dir).is_none());
+        picker.inspection =
+            Some(Report::Folder(Inspection { dir, mapped: 3, total: 3, present: 2, commands: Ok(()), emotes: true }));
+        picker.enter(Page::Inspect);
+        let labels = screen_text(&mut picker, &cfg);
+        std::fs::remove_dir_all(root)?;
+        assert!(labels.iter().any(|s| s == "Repair game files"), "{labels:?}");
+        Ok(())
+    }
+
+    #[test]
+    fn automatic_setup_puts_the_download_action_on_the_server_page() {
+        let cfg = Config::default();
+        for (server, label) in [
+            (horizon_profile(), "Install HorizonXI"),
+            (preset("CatsEyeXI", distribution::CAT), "Install CatsEyeXI"),
+            (preset("VanaDreams", horizon::DREAMS), "Install VanaDreams"),
+        ] {
+            let mut picker = Picker::dashboard(&cfg);
+            picker.chosen = server;
+            picker.enter(Page::Details);
+            let labels = screen_text(&mut picker, &cfg);
+            assert!(labels.iter().any(|s| s == label), "{labels:?}");
+            if picker.chosen.host == HORIZON {
+                assert!(labels.iter().any(|s| s.contains("BitTorrent")));
+            }
+            assert!(picker.worker.is_none());
+        }
+    }
+
+    #[test]
+    fn sharing_is_automatic_for_existing_horizon_and_downloads_are_configurable() -> anyhow::Result<()> {
+        let root = std::env::temp_dir().join(format!("vana-legacy-ui-{}", std::process::id()));
+        let dir = root.join("SquareEnix");
+        let game = dir.join("FINAL FANTASY XI");
+        std::fs::create_dir_all(&game)?;
+        for name in ["VTABLE.DAT", "FTABLE.DAT", "FFXiMain.dll"] {
+            std::fs::write(game.join(name), b"test")?;
+        }
+        std::fs::write(root.join(".horizon-vana.json"), br#"{"format":"horizon-vana-1","build":21,"source":""}"#)?;
+        let mut cfg = Config::default();
+        cfg.server_game_dirs.insert(HORIZON.into(), dir);
+        let mut picker = Picker::dashboard(&cfg);
+        picker.chosen = horizon_profile();
+        picker.enter(Page::Files);
+        let files = screen_text(&mut picker, &cfg);
+        picker.enter(Page::Preferences);
+        let settings = screen_text(&mut picker, &cfg);
+        std::fs::remove_dir_all(root)?;
+        assert!(files.iter().any(|s| s == "Check for updates"));
+        assert!(!files.iter().any(|s| s.contains("Share DAT") || s.contains("Copy and switch")), "{files:?}");
+        assert!(settings.iter().any(|s| s == "Automatic updates"), "{settings:?}");
+        Ok(())
+    }
+
+    #[test]
     fn horizon_files_resume_an_interrupted_archive_alongside_catseye() -> anyhow::Result<()> {
         let root = std::env::temp_dir().join(format!("vana-horizon-resume-{}", std::process::id()));
         std::fs::create_dir_all(&root)?;
@@ -1685,9 +1715,14 @@ mod tests {
         p.chosen = preset("CatsEyeXI", distribution::CAT);
         p.base = Some(Default::default());
         p.enter(Page::Busy);
+        p.progress.report(horizon::Step::Manifest, 0, 0, "Reading CatsEyeXI file lists".into());
         let steps = screen_text(&mut p, &cfg);
         assert!(steps.iter().any(|t| t.starts_with("Step 1 of ")), "{steps:?}");
         assert!(steps.iter().any(|t| t == "Verify installation"));
+        p.progress.report(horizon::Step::Idle, 0, 0, String::new());
+        let base = screen_text(&mut p, &cfg);
+        assert!(base.iter().any(|t| t == "Step 2 of 8"), "{base:?}");
+        assert_eq!(p.install_status().unwrap().label(), "Download the FFXI installer");
         p.progress.report(horizon::Step::Compare, 500, 66109, "Checking local files".into());
         let compare = screen_text(&mut p, &cfg);
         assert!(compare.iter().any(|t| t == "Step 6 of 8"), "{compare:?}");
@@ -1810,22 +1845,12 @@ mod tests {
     }
 
     #[test]
-    fn library_profiles_keep_ports_and_local_snapshots_distinct() {
+    fn library_profiles_keep_ports_distinct() {
         let first = preset("One", "one.example");
         let mut alt = first.clone();
         alt.view += 1;
         assert_ne!(profile_root(&first), profile_root(&alt));
         assert!(library::is_profile(&profile_root(&alt)));
-        assert_ne!(profile_root(&first), snapshot_root(&first, Path::new("local/SquareEnix")));
-        let cfg = Config::default();
-        let mut picker = Picker::dashboard(&cfg);
-        picker.chosen = first;
-        picker.enter(Page::Files);
-        picker.go(Page::Share);
-        assert_eq!(picker.title(), "Share DAT files");
-        assert!(matches!(picker.back(), Action::Stay));
-        assert_eq!(picker.page, Page::Files);
-        assert!(picker.worker.is_none());
     }
 
     #[test]

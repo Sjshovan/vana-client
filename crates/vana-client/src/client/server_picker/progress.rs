@@ -12,7 +12,7 @@ const BASE: &[&str] =
     &["Download the FFXI installer", "Unpack the archive", "Install game files", "Update the base game"];
 const CAT: &[&str] =
     &["Read CatsEyeXI file lists", "Check and reuse local files", "Download server changes", "Verify installation"];
-const FULL: &[&str] = &[BASE[0], BASE[1], BASE[2], BASE[3], CAT[0], CAT[1], CAT[2], CAT[3]];
+const FULL: &[&str] = &[CAT[0], BASE[0], BASE[1], BASE[2], BASE[3], CAT[1], CAT[2], CAT[3]];
 const ZIP: &[&str] = &["Download packages", "Install game files", "Verify installation", "Clean up"];
 const MINT: C = C::from_rgb(126, 232, 195);
 
@@ -136,7 +136,7 @@ impl Monitor {
             }
             return Some(Status {
                 steps: if cat { FULL } else { BASE },
-                index,
+                index: index + usize::from(cat),
                 package: 0,
                 packages: 1,
                 detail,
@@ -154,7 +154,7 @@ impl Monitor {
                     Step::Changes => 2,
                     _ => 3,
                 };
-                if self.base.is_some() { (FULL, 4 + i) } else { (CAT, i) }
+                if self.base.is_some() { (FULL, if i == 0 { 0 } else { 4 + i }) } else { (CAT, i) }
             }
             Step::Archive => (ZIP, 0),
             Step::Extract => (ZIP, 1),

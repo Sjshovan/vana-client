@@ -94,6 +94,10 @@ mod write {
         Some(key(rom, d << 7 | f))
     }
 
+    pub(crate) fn numbered(path: &Path) -> bool {
+        number(path).is_some()
+    }
+
     fn copy_hash(input: &mut impl Read, mut output: impl Write) -> Result<String> {
         let mut digest = Context::new(&SHA256);
         let mut buf = [0; 64 * 1024];
@@ -110,6 +114,34 @@ mod write {
     }
 
     impl Index {
+        // Check directory entries once per bucket. Avoid opening and hashing
+        // tens of thousands of Android files on every launch.
+        pub(crate) fn missing_hashes(&self) -> Result<std::collections::HashSet<String>> {
+            let mut missing = std::collections::HashSet::new();
+            let mut buckets = BTreeMap::<&str, std::collections::HashSet<&str>>::new();
+            for hash in self.files.values() {
+                buckets.entry(&hash[..2]).or_default().insert(hash);
+            }
+            for (prefix, mut wanted) in buckets {
+                let bucket = self.pool.join(prefix);
+                ensure!(!bucket.is_symlink(), "Linked library bucket");
+                if bucket.try_exists()? {
+                    for entry in fs::read_dir(bucket)? {
+                        let entry = entry?;
+                        let name = entry.file_name();
+                        if let Some(hash) = name.to_str().and_then(|s| s.strip_suffix(".DAT"))
+                            && wanted.contains(hash)
+                            && entry.file_type()?.is_file()
+                        {
+                            wanted.remove(hash);
+                        }
+                    }
+                }
+                missing.extend(wanted.into_iter().map(str::to_owned));
+            }
+            Ok(missing)
+        }
+
         pub(crate) fn lookup(&self, relative: &Path) -> Option<PathBuf> {
             if self.files.is_empty() {
                 return None;
@@ -140,6 +172,36 @@ mod write {
 
         pub(crate) fn lookup(&self, rel: &Path) -> Option<PathBuf> {
             self.index.lookup(rel)
+        }
+
+        /// A missing object may have several ROM paths. Try each until one
+        /// restores the exact bytes. The profile's index never changes.
+        pub(crate) fn missing_paths(&self) -> Result<Vec<PathBuf>> {
+            let missing = self.index.missing_hashes()?;
+            let mut paths = Vec::new();
+            for (&id, hash) in &self.index.files {
+                if missing.contains(hash) {
+                    let rom = id >> 16;
+                    let packed = id as u16;
+                    let dir = if rom == 1 { "ROM".to_owned() } else { format!("ROM{rom}") };
+                    paths
+                        .push(PathBuf::from(dir).join((packed >> 7).to_string()).join(format!("{}.DAT", packed & 127)));
+                }
+            }
+            Ok(paths)
+        }
+
+        pub(crate) fn restore(&mut self, rel: &Path, input: &mut fs::File) -> Result<bool> {
+            let Some(id) = number(rel) else { return Ok(false) };
+            let Some(expected) = self.index.files.get(&id) else { return Ok(false) };
+            let part = self.staging_file()?;
+            let actual = copy_hash(input, fs::File::create(&part)?)?;
+            if &actual != expected {
+                fs::remove_file(&part)?;
+                return Ok(false);
+            }
+            self.publish(id, &actual, Some(&part))?;
+            Ok(true)
         }
 
         /// The downloader hashed this file while checking the provider's tag. A file

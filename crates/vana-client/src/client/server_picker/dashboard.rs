@@ -97,6 +97,16 @@ impl Picker {
     }
     pub(super) fn primary(&mut self, cfg: &Config) -> Action {
         if self.ready(cfg) {
+            let profile = ServerProfile::from_config(cfg);
+            if cfg.automatic_updates
+                && let Some(dir) = cfg.ffxi_dir().parent()
+                && let Some(provider) = Provider::registered(&profile, dir)
+                && let Some(root) = dir.parent()
+            {
+                self.chosen = profile;
+                self.start_download(cfg, provider, Some(root.to_owned()), Request::Play);
+                return Action::Stay;
+            }
             return Action::Play;
         }
         self.open_storage(Page::Home);

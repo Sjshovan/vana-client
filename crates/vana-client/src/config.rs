@@ -584,6 +584,9 @@ pub struct Config {
     /// Master switch. Individual pad, map and Navigator preferences live separately.
     #[cfg(any(target_os = "android", test))]
     pub lotekkie_tools: bool,
+    /// Let the Android launcher check the selected server's managed files before play.
+    #[cfg(any(target_os = "android", test))]
+    pub automatic_updates: bool,
     /// The modern layer's size in percent of its 1080-line design.
     pub modern_scale: u32,
     /// How opaque the modern windows' backgrounds are (0.1 ..= 1).
@@ -973,6 +976,8 @@ impl Default for Config {
             modern_ui: cfg!(target_os = "android"),
             #[cfg(any(target_os = "android", test))]
             lotekkie_tools: true,
+            #[cfg(any(target_os = "android", test))]
+            automatic_updates: true,
             modern_scale: 60,
             modern_opacity: 0.85,
             modern_theme: DEFAULT_THEME.into(),

@@ -16596,9 +16596,12 @@ impl App {
                 server_picker::Action::Stay => {}
                 server_picker::Action::Close if launcher => self.exit_requested = true,
                 server_picker::Action::Close => self.server_picker = None,
-                server_picker::Action::Play => {
+                action @ (server_picker::Action::Play | server_picker::Action::PlayUpdated) => {
                     self.server_picker = None;
                     self.touch_pad.release();
+                    if matches!(action, server_picker::Action::PlayUpdated) {
+                        self.android_reload_profile();
+                    }
                     self.opening = (self.cfg.tool("0022") != 0)
                         .then(|| opening::Opening::open(&self.cfg.ffxi_dir().join("mov")))
                         .flatten();
@@ -16611,6 +16614,7 @@ impl App {
                 }
                 server_picker::Action::Toggle(key) => {
                     match key {
+                        "automatic_updates" => self.cfg.automatic_updates = !self.cfg.automatic_updates,
                         "modern" => self.cfg.modern_ui = !self.cfg.modern_ui,
                         "tools" => {
                             self.touch_pad.release();

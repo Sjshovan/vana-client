@@ -199,14 +199,101 @@ fn horizon_chain(doc: Feed, updates: Vec<Update>, have: u32) -> Result<Vec<Archi
     Ok(items)
 }
 
-pub(super) fn plan(root: PathBuf, source: &str) -> Result<Plan> {
-    let current = state(&root, source)?;
-    if source == DREAMS_SOURCE {
-        return vanadreams::plan(root, current);
+/// Version markers alone cannot prove that the installed payload still exists.
+/// Only indexed resources and required files count. Unused table entries are
+/// common in older clients and must not trigger a new download.
+pub(super) fn missing_resources(root: &Path) -> Result<bool> {
+    let game = root.join(GAME);
+    for file in [game.join("VTABLE.DAT"), game.join("FTABLE.DAT"), crate::dat::ffximain(&game)] {
+        if !file.try_exists()? || file.metadata()?.len() == 0 {
+            return Ok(true);
+        }
     }
-    let have = current.build;
+    if !library::is_profile(root) {
+        return Ok(false);
+    }
+    if !library::has_index(root) {
+        return Ok(true);
+    }
+    Ok(!library::Index::open(&game)?.missing_hashes()?.is_empty())
+}
+
+/// Recover an indexed DAT from a flat installation or a different library
+/// before proposing a full package download. Never edit the source or tables.
+fn restore_local(root: &Path, sources: &[PathBuf], progress: &Progress) -> Result<bool> {
+    if sources.is_empty() || !library::has_index(root) || !library::is_profile(root) {
+        return Ok(false);
+    }
+    let mut writer = Writer::open(root)?;
+    let missing = writer.missing_paths()?;
+    if missing.is_empty() {
+        return Ok(false);
+    }
+    progress.note("Checking for matching files on this device…".into());
+    let candidates: Vec<_> = sources
+        .iter()
+        .filter(|game| !game.is_symlink() && !incomplete(game))
+        .filter_map(|game| library::Index::open(game).ok().map(|index| (game, index)))
+        .collect();
+    for rel in missing {
+        progress.check()?;
+        if writer.lookup(&rel).is_some_and(|p| p.is_file()) {
+            continue;
+        }
+        for (game, index) in &candidates {
+            let Some(path) = index.lookup(&rel).or_else(|| checked(game, &rel).ok()) else { continue };
+            if path.is_symlink() || path.parent().is_some_and(Path::is_symlink) || !path.is_file() {
+                continue;
+            }
+            if let Ok(mut input) = fs::File::open(path)
+                && writer.restore(&rel, &mut input)?
+            {
+                break;
+            }
+        }
+    }
+    Ok(!missing_resources(root)?)
+}
+
+fn replay_required(
+    root: &Path,
+    current: &State,
+    force: bool,
+    sources: &[PathBuf],
+    progress: &Progress,
+) -> Result<bool> {
+    if current.build == 0 {
+        return Ok(false);
+    }
+    if let Some(first) = current.pending {
+        return Ok(first <= current.build);
+    }
+    if missing_resources(root)? {
+        return Ok(!restore_local(root, sources, progress)?);
+    }
+    Ok(force)
+}
+
+pub(super) fn plan(root: PathBuf, source: &str) -> Result<Plan> {
+    plan_for(root, source, false, &[], &Progress::default())
+}
+
+pub(super) fn plan_for(
+    root: PathBuf,
+    source: &str,
+    force: bool,
+    sources: &[PathBuf],
+    progress: &Progress,
+) -> Result<Plan> {
+    let current = state(&root, source)?;
+    let replay = replay_required(&root, &current, force, sources, progress)?;
+    if source == DREAMS_SOURCE {
+        return vanadreams::plan(root, current, replay);
+    }
     if source.is_empty() {
+        let have = if replay { 0 } else { current.build };
         let doc: Feed = fetch(&format!("{API}/install-game"))?;
+        ensure!(doc.latest_version >= current.build, "This update would downgrade HorizonXI");
         let after = if have == 0 { doc.install_data.base_game_version } else { have };
         let updates = fetch(&format!("{API}/update-game?ver={after}"))?;
         let items = horizon_chain(doc, updates, have)?;
@@ -222,7 +309,7 @@ pub(super) fn plan(root: PathBuf, source: &str) -> Result<Plan> {
             items,
         });
     }
-    profile_plan(root, current, fetch(source)?)
+    profile_plan(root, current, fetch(source)?, replay)
 }
 
 /// Read and validate a discovery URL once, then show the exact plan awaiting approval.
@@ -246,12 +333,13 @@ fn import_profile(base: PathBuf, source: &str, p: Profile) -> Result<(crate::con
     );
     let root = base.join(profile.key().replace(':', "_"));
     let current = state(&root, source)?;
-    let plan = profile_plan(root, current, p)?;
+    let replay = replay_required(&root, &current, false, &[], &Progress::default())?;
+    let plan = profile_plan(root, current, p, replay)?;
     plan.check_host(&profile.host)?;
     Ok((profile, plan))
 }
 
-fn profile_plan(root: PathBuf, current: State, p: Profile) -> Result<Plan> {
+fn profile_plan(root: PathBuf, current: State, p: Profile, replay: bool) -> Result<Plan> {
     let have = current.build;
     ensure!(
         p.format == 1
@@ -271,6 +359,7 @@ fn profile_plan(root: PathBuf, current: State, p: Profile) -> Result<Plan> {
         previous = a.build;
     }
     ensure!(previous >= have, "This profile would downgrade the install");
+    let have = if replay { 0 } else { have };
     let items: Vec<_> = p.archives.into_iter().filter(|a| a.build > have).collect();
     if items.is_empty() {
         validate_game(&root, false)?;
@@ -279,6 +368,16 @@ fn profile_plan(root: PathBuf, current: State, p: Profile) -> Result<Plan> {
 }
 
 impl Plan {
+    pub(super) fn is_torrent(&self) -> bool {
+        self.current.source.is_empty()
+    }
+
+    pub(super) fn is_repair(&self) -> bool {
+        self.items
+            .first()
+            .is_some_and(|item| item.build <= self.current.build && (item.build == 1 || self.is_torrent()))
+    }
+
     pub(super) fn folder(&self) -> PathBuf {
         self.root.join("SquareEnix")
     }
@@ -352,130 +451,6 @@ pub(crate) fn check_owner(dir: &Path, server: &str) -> Result<(), String> {
         return Err("That installation belongs to another server.".into());
     }
     Ok(())
-}
-
-/// Build a private profile without changing the selected folder or fetching any files.
-/// Publish only after opening the new tables and checking the selected DLL.
-pub(super) fn snapshot(dir: &Path, dest: &Path, server: &str, progress: &Progress) -> Result<PathBuf> {
-    let game = dir.join("FINAL FANTASY XI");
-    let old = dir.parent().context("Missing installation folder")?;
-    ensure!(library::is_profile(dest) && !dest.try_exists()? && !dest.is_symlink(), "Library profile already exists");
-    ensure!(!library::is_profile(old) && !incomplete(&game), "Choose a complete local installation");
-    check_owner(dir, server).map_err(anyhow::Error::msg)?;
-    progress.check()?;
-    let profiles = dest.parent().unwrap();
-    ensure!(!profiles.is_symlink() && !profiles.parent().unwrap().is_symlink(), "Linked library");
-    fs::create_dir_all(profiles)?;
-    let nonce = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH)?.as_nanos();
-    let stage = profiles.join(format!(".import-{nonce}"));
-    fs::create_dir(&stage)?;
-    let result = copy_snapshot(dir, &stage, server, progress).and_then(|()| {
-        progress.check()?;
-        ensure!(!dest.try_exists()?, "Profile changed during import");
-        fs::rename(&stage, dest)?;
-        Ok(dest.join("SquareEnix"))
-    });
-    if result.is_err() && stage.parent() == Some(profiles) && !stage.is_symlink() {
-        let _ = fs::remove_dir_all(&stage);
-    }
-    result
-}
-
-fn copy_snapshot(dir: &Path, stage: &Path, server: &str, progress: &Progress) -> Result<()> {
-    let game = dir.join("FINAL FANTASY XI");
-    let old = dir.parent().unwrap();
-    let dll = crate::dat::ffximain(&game);
-    let source = crate::dat::DatIndex::open_stock(&game)?;
-    let mut writer = Writer::open(stage)?;
-    let mut files = Vec::new();
-    progress.note("Finding game files…".into());
-    for entry in fs::read_dir(&game)? {
-        let entry = entry?;
-        let path = PathBuf::from(entry.file_name());
-        let name = path.to_string_lossy().to_ascii_lowercase();
-        let numbered = |s: &str| name.strip_prefix(s).is_some_and(|n| n.bytes().all(|c| c.is_ascii_digit()));
-        if numbered("rom") || numbered("sound") || name == "mov" {
-            tree(&game, &path, &mut files)?;
-        } else if matches!(name.as_str(), "ftable.dat" | "vtable.dat")
-            || name.ends_with(".ani")
-            || name.ends_with(".cur")
-        {
-            files.push(path);
-        }
-    }
-    for (i, file) in files.iter().enumerate() {
-        progress.check()?;
-        if i % 100 == 0 {
-            progress.note(format!("Sharing local files   {i} / {}", files.len()));
-        }
-        let rel = Path::new(GAME).join(file);
-        let Some(target) = selected(rel.to_str().context("Invalid game file name")?)? else { continue };
-        install_file(stage, &target, &mut fs::File::open(checked(&game, file)?)?, &mut writer)?;
-    }
-    let dll = checked(&game, dll.strip_prefix(&game)?)?;
-    atomic(stage, &Path::new(GAME).join("FFXiMain.dll"), &mut fs::File::open(&dll)?)?;
-    let mut dic = vec![];
-    tree(dir, Path::new("PlayOnlineViewer/data/dic"), &mut dic)?;
-    for file in dic {
-        progress.check()?;
-        atomic(stage, &Path::new("SquareEnix").join(&file), &mut fs::File::open(checked(dir, &file)?)?)?;
-    }
-    let mut snapshot_state = State {
-        format: "vana-local-1".into(),
-        source: "local".into(),
-        server: server.into(),
-        build: 1,
-        ..Default::default()
-    };
-    if let Some(source) = installed_source(dir) {
-        snapshot_state = state(old, &source)?;
-        ensure!(snapshot_state.pending.is_none() && snapshot_state.build != 0, "Finish the update first");
-        let mut extras = vec![];
-        for folder in [".stock", "polplugins/DATs"] {
-            tree(old, Path::new(folder), &mut extras)?;
-        }
-        for name in [".added.json", "config/pivot/pivot.ini"] {
-            if checked(old, Path::new(name))?.is_file() {
-                extras.push(name.into());
-            }
-        }
-        for file in extras {
-            progress.check()?;
-            if file == Path::new(".added.json")
-                || file.strip_prefix(".stock").is_ok_and(valid_overlay)
-                || selected(file.to_str().context("Invalid overlay name")?)?.is_some()
-            {
-                atomic(stage, &file, &mut fs::File::open(checked(old, &file)?)?)?;
-            }
-        }
-    }
-    writer.commit()?;
-    let copy = crate::dat::DatIndex::open_stock(&stage.join(GAME))?;
-    ensure!(
-        copy.len() == source.len() && fs::read(&dll)? == fs::read(crate::dat::ffximain(copy.root()))?,
-        "Game files changed during import"
-    );
-    let (_, ids) = source.mapped_files();
-    ensure!(!ids.is_empty(), "No mapped game files");
-    let mut present = 0;
-    for (n, id) in ids.iter().enumerate() {
-        if n % 256 == 0 {
-            progress.check()?;
-            progress.note(format!("Checking shared files   {n} / {}", ids.len()));
-        }
-        let from = source.path(*id).context("Missing source mapping")?;
-        if !from.try_exists()? {
-            continue;
-        }
-        let target = copy.path(*id).context("Missing library mapping")?;
-        let size = from.metadata()?.len();
-        ensure!(target.metadata()?.len() == size, "Incomplete DAT {id} in copy");
-        if size > 0 {
-            present += 1;
-        }
-    }
-    ensure!(present > 0, "No DAT files found in this installation");
-    save(stage, &snapshot_state)
 }
 
 fn validate_game(root: &Path, horizon: bool) -> Result<()> {
@@ -797,6 +772,7 @@ pub(super) fn managed_install(
     root: &Path,
     host: &str,
     source: &str,
+    version: &str,
     write: impl FnOnce() -> Result<()>,
 ) -> Result<PathBuf> {
     let mut state = state(root, source)?;
@@ -809,9 +785,16 @@ pub(super) fn managed_install(
     validate_game(root, false)?;
     state.pending = None;
     state.build = 1;
+    state.version = version.to_owned();
     save(root, &state)?;
     crate::dat::dll_files_changed();
     Ok(root.join("SquareEnix"))
+}
+
+pub(super) fn current_revision(root: &Path, host: &str, source: &str, revision: &str) -> Result<bool> {
+    let s = state(root, source)?;
+    ensure!(matches_owner(&s, host), "Server folder in use");
+    Ok(s.build != 0 && s.pending.is_none() && s.version == revision && !missing_resources(root)?)
 }
 
 struct Package {
@@ -1116,7 +1099,13 @@ fn run_install(
     ensure!(state(root, &plan.current.source)? == plan.current, "Installation changed. Check again.");
     let first = plan.items.first().context("No packages to install")?;
     let last = plan.items.last().unwrap();
-    ensure!(plan.current.pending.is_none_or(|b| b == first.build), "Different pending update");
+    ensure!(
+        plan.current
+            .pending
+            .is_none_or(|b| b == first.build
+                || b <= plan.current.build && plan.current.source == DREAMS_SOURCE && first.build == 1),
+        "Different pending update"
+    );
     fs::create_dir_all(root)?;
     progress.check()?;
     let total: u64 = plan.items.iter().map(|a| a.size).sum();
@@ -1536,38 +1525,101 @@ mod tests {
     }
 
     #[test]
-    fn migrate_existing_game_offline_and_keep_the_original() -> Result<()> {
-        let base = std::env::temp_dir().join(format!("vana-snapshot-{}", std::process::id()));
-        fs::create_dir(&base)?;
-        let src = base.join("old/SquareEnix");
-        let ffxi = src.join("FINAL FANTASY XI");
-        fs::create_dir_all(ffxi.join("ROM/0"))?;
-        fs::create_dir_all(ffxi.join("vana-client"))?;
-        fs::create_dir_all(ffxi.join("USER"))?;
-        fs::write(ffxi.join("VTABLE.DAT"), [1])?;
-        fs::write(ffxi.join("FTABLE.DAT"), [1, 0])?;
-        fs::write(ffxi.join("FFXiMain.dll"), b"original")?;
-        fs::write(crate::dat::own_ffximain(&ffxi), b"selected")?;
-        fs::write(ffxi.join("ROM/0/1.DAT"), b"map")?;
-        fs::write(ffxi.join("USER/private.dat"), b"private")?;
-        let dest = base.join("Library/profiles/test.example");
-        let p = Progress::default();
-        p.cancel.store(true, Ordering::Relaxed);
-        assert!(snapshot(&src, &dest, "test.example", &p).is_err());
-        assert!(!dest.exists());
-        p.cancel.store(false, Ordering::Relaxed);
-        let dir = snapshot(&src, &dest, "test.example", &p)?;
-        let game = dir.join("FINAL FANTASY XI");
-        assert_eq!(crate::dat::DatIndex::open_stock(&game)?.read(0)?, b"map");
-        assert_eq!(fs::read(crate::dat::ffximain(&game))?, b"selected");
-        assert!(!game.join("USER").exists());
-        assert!(!game.join("ROM/0/1.DAT").exists());
-        assert!(managed(&game) && !incomplete(&game));
-        assert!(check_owner(&dir, "other.example").is_err());
-        assert!(snapshot(&src, &dest, "test.example", &p).is_err());
-        assert_eq!(fs::read(ffxi.join("ROM/0/1.DAT"))?, b"map");
-        assert_eq!(fs::read(ffxi.join("FFXiMain.dll"))?, b"original");
-        fs::remove_dir_all(base)?;
+    fn play_skips_the_file_list_only_for_a_matching_complete_revision() -> Result<()> {
+        let root = std::env::temp_dir().join(format!("vana-revision-{}", std::process::id()));
+        let dir = root.join(GAME);
+        fs::create_dir_all(&dir)?;
+        for name in ["VTABLE.DAT", "FTABLE.DAT", "FFXiMain.dll"] {
+            fs::write(dir.join(name), b"test")?;
+        }
+        let mut installed = State {
+            format: "vana-zip-1".into(),
+            build: 1,
+            version: "game-1/ashita-2/cexi-ui-3".into(),
+            server: "example.org".into(),
+            source: "catseye:main".into(),
+            ..Default::default()
+        };
+        save(&root, &installed)?;
+        let matches = |revision| current_revision(&root, "example.org", "catseye:main", revision);
+        assert!(matches(&installed.version)?);
+        assert!(!matches("game-1/ashita-2/cexi-ui-4")?);
+        assert!(current_revision(&root, "other.example", "catseye:main", &installed.version).is_err());
+        installed.pending = Some(1);
+        save(&root, &installed)?;
+        assert!(!matches(&installed.version)?);
+        installed.pending = None;
+        save(&root, &installed)?;
+        fs::remove_file(dir.join("FTABLE.DAT"))?;
+        assert!(!matches(&installed.version)?);
+        fs::remove_dir_all(&root)?;
+        Ok(())
+    }
+
+    #[test]
+    fn up_to_date_profile_replans_the_servers_archives_when_a_shared_dat_disappears() -> Result<()> {
+        let scratch = std::env::temp_dir().join(format!("vana-repair-{}", std::process::id()));
+        let root = scratch.join("Library/profiles/a.example");
+        fs::create_dir_all(root.join(GAME))?;
+        for f in ["VTABLE.DAT", "FTABLE.DAT", "FFXiMain.dll"] {
+            fs::write(root.join(GAME).join(f), b"test")?;
+        }
+        let rel = Path::new("ROM/0/2.DAT");
+        let mut writer = Writer::open(&root)?;
+        writer.put(rel, &mut &b"abc"[..])?;
+        writer.commit()?;
+        assert!(!missing_resources(&root)?);
+        fs::remove_file(writer.lookup(rel).unwrap())?;
+        assert!(missing_resources(&root)?);
+        let current = State {
+            build: 1,
+            source: "https://a.example/manifest.json".into(),
+            server: "a.example".into(),
+            ..Default::default()
+        };
+        let profile: Profile = serde_json::from_value(serde_json::json!({
+        "name":"A", "format":1, "server":"a.example", "archives":[
+            {"build":1,"version":"1","size":12,"url":"https://a.example/base.zip","sha256":"a".repeat(64)}
+        ]}))?;
+        let replay = replay_required(&root, &current, false, &[], &Progress::default())?;
+        let result = profile_plan(root.clone(), current, profile, replay);
+        fs::remove_dir_all(scratch)?;
+        let plan = result?;
+        assert_eq!(plan.items.len(), 1);
+        assert_eq!(plan.items[0].url, "https://a.example/base.zip");
+        assert!(plan.check_host("b.example").is_err());
+        Ok(())
+    }
+
+    #[test]
+    fn repair_uses_only_the_recorded_content_and_preserves_the_source_and_mapping() -> Result<()> {
+        let tmp = std::env::temp_dir().join(format!("vana-local-repair-{}", std::process::id()));
+        let root = tmp.join("Library/profiles/one");
+        let rel = Path::new("ROM2/123/7.DAT");
+        let stale = tmp.join("old").join(GAME);
+        let good = tmp.join("good").join(GAME);
+        fs::create_dir_all(root.join(GAME))?;
+        for f in ["VTABLE.DAT", "FTABLE.DAT", "FFXiMain.dll"] {
+            fs::write(root.join(GAME).join(f), b"test")?;
+        }
+        for (src, content) in [(&stale, b"old"), (&good, b"abc")] {
+            fs::create_dir_all(src.join("ROM2/123"))?;
+            fs::write(src.join(rel), content)?;
+        }
+        let mut writer = Writer::open(&root)?;
+        writer.put(rel, &mut &b"abc"[..])?;
+        writer.commit()?;
+        let object = writer.lookup(rel).unwrap();
+        fs::remove_file(&object)?;
+        let progress = Progress::default();
+        assert!(!restore_local(&root, std::slice::from_ref(&stale), &progress)?);
+        assert!(!object.exists());
+        assert!(restore_local(&root, &[stale, good.clone()], &progress)?);
+        assert!(!missing_resources(&root)?);
+        assert_eq!(fs::read(&object)?, b"abc");
+        assert_eq!(fs::read(good.join(rel))?, b"abc");
+        assert_eq!(library::Index::open(&root.join(GAME))?.lookup(rel), Some(object));
+        fs::remove_dir_all(tmp)?;
         Ok(())
     }
 
