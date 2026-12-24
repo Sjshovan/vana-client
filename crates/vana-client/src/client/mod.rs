@@ -1035,6 +1035,33 @@ fn inside(r: &[f32; 4], p: (f32, f32)) -> bool {
     p.0 >= r[0] && p.0 < r[0] + r[2] && p.1 >= r[1] && p.1 < r[1] + r[3]
 }
 
+// modern_chat_edge reserves the width of the log up to the highest stacked
+// panel. It is for layout, not hit testing. The visible chat and commands
+// have their own egui areas. The location strip is informational in play.
+#[cfg(any(target_os = "android", test))]
+fn floating_layer_open(layer: Option<egui::LayerId>, modern: bool, editing: bool) -> bool {
+    layer.is_none_or(|l| {
+        l.order == egui::Order::Background
+            || (modern
+                && !editing
+                && l.order == egui::Order::Middle
+                && l.id == egui::Id::unique(("modern panel", "where")))
+    })
+}
+
+#[test]
+fn floating_layer_reserves_chat_commands_and_layout_editing() {
+    let panel =
+        |name: &'static str| Some(egui::LayerId::new(egui::Order::Middle, egui::Id::unique(("modern panel", name))));
+    assert!(floating_layer_open(None, true, false));
+    assert!(floating_layer_open(panel("where"), true, false));
+    assert!(!floating_layer_open(panel("where"), true, true));
+    assert!(!floating_layer_open(panel("where"), false, false));
+    for name in ["chat", "combat", "inventory"] {
+        assert!(!floating_layer_open(panel(name), true, false));
+    }
+}
+
 // egui-winit implements an interruption by toggling IME off then on. On Android
 // this animates the entire keyboard. A deliberate field tap may request Show
 // again after Android Back, but ordinary edits must keep the same input session.

@@ -386,8 +386,7 @@ impl App {
         let ui = (pos.x * self.ui_k.0, pos.y * self.ui_k.1);
         let ctx = &gfx.egui_ctx;
         !self.hud_blockers.iter().any(|r| super::inside(r, ui))
-            && !(w.modern && w.modern_chat_edge.is_some_and(|(r, _)| super::inside(&r, ui)))
-            && ctx.layer_id_at(pos / ctx.pixels_per_point()).is_none_or(|l| l.order == egui::Order::Background)
+            && super::floating_layer_open(ctx.layer_id_at(pos / ctx.pixels_per_point()), w.modern, w.ui_edit)
             && super::lua::hud::hit(&w.lua, at.0, at.1).is_none()
     }
 
