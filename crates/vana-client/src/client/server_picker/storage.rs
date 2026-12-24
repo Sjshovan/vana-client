@@ -20,8 +20,6 @@ struct Report {
     downloads: u64,
     other: u64,
     partial: bool,
-    #[serde(skip)]
-    needs_refresh: bool,
 }
 
 impl Report {
@@ -226,7 +224,7 @@ fn interrupted_download_only_recounts_the_affected_installation() -> anyhow::Res
     let folders = vec![("a".into(), a.clone()), ("b".into(), b.clone())];
     let count = Arc::new(AtomicUsize::new(0));
     let cache = Cache::new(path);
-    let read = || cache.read(folders.clone(), &temp, &count, true);
+    let read = || cache.read(folders.clone(), &temp, &count, cache.revision.load(Ordering::Acquire));
     assert_eq!(size(read().total()), "2.0 MiB");
     // Outside edits to B are deliberately invisible until the user requests a scan.
     fs::write(b.join("FINAL FANTASY XI/game.dat"), vec![1; 3 * 1024 * 1024])?;
@@ -249,9 +247,10 @@ fn interrupted_download_only_recounts_the_affected_installation() -> anyhow::Res
 }
 
 #[test]
-fn opening_installations_does_not_recount_invalidated_storage_until_requested() -> anyhow::Result<()> {
-    let dir = std::env::temp_dir().join(format!("vana-explicit-count-{}", std::process::id()));
-    let game = dir.join("FINAL FANTASY XI");
+fn sizes_follow_installs_updates_and_removals_without_a_manual_refresh() -> anyhow::Result<()> {
+    let dir = std::env::temp_dir().join(format!("vana-auto-count-{}", std::process::id()));
+    let folder = dir.join("profile");
+    let game = folder.join("FINAL FANTASY XI");
     fs::create_dir_all(&game)?;
     fs::write(game.join("test.dat"), vec![1; 1024 * 1024])?;
     let cache = Arc::new(Cache::new(dir.join("sizes.json")));
@@ -260,23 +259,29 @@ fn opening_installations_does_not_recount_invalidated_storage_until_requested() 
     let poll = |u: &mut Usage| {
         let start = std::time::Instant::now();
         loop {
-            u.update(&ctx, || vec![("a".into(), dir.clone())]);
+            u.update(&ctx, || vec![("a".into(), folder.clone())]);
             if u.ready() || start.elapsed().as_secs() >= 3 {
                 break;
             }
             std::thread::sleep(std::time::Duration::from_millis(5));
         }
     };
-    usage.refresh();
     poll(&mut usage);
-    assert!(usage.detail("a").is_some());
-    drop(cache.writing(&dir));
+    assert_eq!(usage.report.as_ref().unwrap().total(), 1024 * 1024);
+    let update = cache.writing(&folder);
+    fs::write(game.join("update.dat"), vec![1; 1024 * 1024])?;
+    drop(update);
     poll(&mut usage);
-    assert_eq!(usage.count.load(Ordering::Relaxed), 0);
-    assert!(usage.detail("a").is_none());
-    usage.refresh();
+    assert_eq!(usage.report.as_ref().unwrap().total(), 2 * 1024 * 1024);
+    let removal = cache.writing(&folder);
+    fs::remove_file(game.join("update.dat"))?;
+    drop(removal);
     poll(&mut usage);
-    assert!(usage.detail("a").is_some());
+    assert_eq!(usage.report.as_ref().unwrap().total(), 1024 * 1024);
+    let mut reopened = Usage { cache, ..Default::default() };
+    poll(&mut reopened);
+    assert_eq!(reopened.report.as_ref().unwrap().total(), 1024 * 1024);
+    assert_eq!(reopened.count.load(Ordering::Relaxed), 0);
     fs::remove_dir_all(dir)?;
     Ok(())
 }
@@ -290,7 +295,7 @@ fn refresh_sizes_recounts_external_changes() -> anyhow::Result<()> {
     let folders = vec![("a".into(), dir.clone())];
     let count = Arc::new(AtomicUsize::new(0));
     let cache = Arc::new(Cache::new(path));
-    let read = || cache.read(folders.clone(), &dir, &count, true);
+    let read = || cache.read(folders.clone(), &dir, &count, cache.revision.load(Ordering::Acquire));
     fs::write(game.join("test.dat"), vec![1; 1024 * 1024])?;
     assert_eq!(size(read().total()), "1.0 MiB");
     fs::write(game.join("external.dat"), vec![1; 1024 * 1024])?;
@@ -346,7 +351,7 @@ impl Cache {
         }
     }
 
-    // Invalidate before the first write. Only Refresh sizes starts a new count.
+    // Invalidate only the affected group. The next idle worker remeasures it.
     fn writing(&self, changed: &Path) -> Change<'_> {
         let mut writers = self.writers.lock().unwrap();
         *writers += 1;
@@ -358,10 +363,13 @@ impl Cache {
         Change(self)
     }
 
-    fn read(&self, mut folders: Folders, home: &Path, count: &AtomicUsize, scan: bool) -> Report {
+    fn read(&self, mut folders: Folders, home: &Path, count: &AtomicUsize, revision: usize) -> Report {
         let _scan = self.scan.lock().unwrap();
-        let revision = self.revision.load(Ordering::Acquire);
         let cancelled = || revision != self.revision.load(Ordering::Acquire);
+        // A queued worker may belong to a launcher that closed before the next install.
+        if *self.writers.lock().unwrap() != 0 || cancelled() {
+            return Report { partial: true, ..Default::default() };
+        }
         let mut saved = self.load();
         let mut sections = Vec::new();
         let mut result = Report::default();
@@ -397,8 +405,6 @@ impl Cache {
                 saved.iter().position(|s| s.root == root && s.folders == folders && !s.report.partial)
             {
                 saved.swap_remove(i).report
-            } else if !scan {
-                return Report { needs_refresh: true, ..Default::default() };
             } else {
                 changed = true;
                 let container = (root == library || root == bases).then_some(root.as_path());
@@ -442,7 +448,6 @@ pub(in crate::client) fn changing(root: &Path) -> Change<'static> {
 }
 
 pub(super) struct Usage {
-    requested: bool,
     pub(super) cache: Arc<Cache>,
     revision: usize,
     count: Arc<AtomicUsize>,
@@ -457,7 +462,7 @@ impl Default for Usage {
         #[cfg(not(target_os = "android"))]
         let cache = Arc::new(Cache::new(PathBuf::new()));
         let revision = cache.revision.load(Ordering::Acquire);
-        Self { cache, revision, count: Default::default(), worker: None, report: None, requested: false }
+        Self { cache, revision, count: Default::default(), worker: None, report: None }
     }
 }
 
@@ -466,7 +471,6 @@ impl Usage {
         let _lock = self.cache.writers.lock().unwrap();
         self.revision = self.cache.revision.fetch_add(1, Ordering::Release) + 1;
         self.worker = None;
-        self.requested = true;
         let _ = fs::remove_file(&self.cache.path);
         self.report = None;
     }
@@ -475,7 +479,6 @@ impl Usage {
         let revision = self.cache.revision.load(Ordering::Acquire);
         if self.revision != revision {
             self.revision = revision;
-            self.requested = false;
             self.worker = None;
             self.report = None;
         }
@@ -483,15 +486,18 @@ impl Usage {
             return;
         }
         if self.worker.is_none() {
+            if !self.cache.writers.try_lock().is_ok_and(|writers| *writers == 0) {
+                ctx.request_repaint_after(std::time::Duration::from_millis(250));
+                return;
+            }
             let dirs = folders();
             self.count = Default::default();
             let count = self.count.clone();
             let home = folder_pick::storage_root().join("Game/Vana");
             let cache = self.cache.clone();
-            let scan = std::mem::take(&mut self.requested);
             self.worker = std::thread::Builder::new()
                 .name("game-storage".into())
-                .spawn(move || cache.read(dirs, &home, &count, scan))
+                .spawn(move || cache.read(dirs, &home, &count, revision))
                 .ok();
         }
         if self.worker.as_ref().is_some_and(|w| !w.is_finished()) {
@@ -534,12 +540,6 @@ impl Usage {
             label(127., "You can keep using the launcher.", 13., SKY);
             return;
         };
-        if s.needs_refresh {
-            label(27., "Storage on this device", 18., C::WHITE);
-            label(60., "Tap Refresh sizes to measure", 14., MUTE);
-            label(81., "installed and shared files.", 14., MUTE);
-            return;
-        }
         let total = s.total();
         label(21., &format!("{} on disk", size(total)), 19., C::WHITE);
         let mut x = 14.;

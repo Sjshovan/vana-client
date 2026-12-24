@@ -803,6 +803,16 @@ impl Picker {
         }
         let before = self.page;
         let result = if self.page == Page::Dashboard { self.home(ctx, cfg) } else { self.subpage(ctx, cfg) };
+        // The dashboard has the new profile list after setup. An update on Play
+        // goes straight into the game, so start its cache worker before leaving.
+        if matches!(result, Action::PlayUpdated)
+            || (before == Page::Dashboard
+                && self.page == Page::Dashboard
+                && cfg.installed
+                && matches!(result, Action::Stay))
+        {
+            self.update_sizes(ctx, cfg);
+        }
         if before != self.page {
             ctx.request_repaint()
         }
@@ -2116,9 +2126,6 @@ mod tests {
             let mut picker = Picker::dashboard(cfg);
             picker.storage.cache = Arc::new(storage::Cache::new(root.join("sizes.json")));
             picker.enter(Page::Library);
-            if !root.join("sizes.json").exists() {
-                picker.storage.refresh();
-            }
             let until = std::time::Instant::now() + std::time::Duration::from_secs(3);
             loop {
                 let labels = screen_text(&mut picker, cfg);
@@ -2150,7 +2157,6 @@ mod tests {
         cfg.server_game_dirs.insert(horizon_profile().key(), root.clone());
         let mut picker = Picker::dashboard(&cfg);
         picker.enter(Page::Library);
-        picker.storage.refresh();
         let until = std::time::Instant::now() + std::time::Duration::from_secs(3);
         let labels = loop {
             let labels = screen_text(&mut picker, &cfg);
