@@ -239,6 +239,16 @@ mod write {
             }
         }
 
+        /// Snapshot the managed base's object references. Neither index depends
+        /// on the other's lifetime or on a private server's resource tables.
+        pub(crate) fn inherit_base(&mut self, base: &Path) -> Result<()> {
+            ensure!(is_profile(&self.root) && is_base(base) && !needs_pooling(base), "Expected an indexed base");
+            let src = Index::open(&game_path(base))?;
+            ensure!(!src.files.is_empty() && src.pool == self.index.pool, "Missing shared game files");
+            self.replaced.extend(std::mem::replace(&mut self.index, src).files.into_values());
+            Ok(())
+        }
+
         pub(crate) fn lookup(&self, rel: &Path) -> Option<PathBuf> {
             self.index.lookup(rel)
         }

@@ -12,6 +12,7 @@ pub(super) enum Request {
 pub(super) enum Provider {
     CatsEye,
     Eden,
+    Overlay(&'static overlay::Pack),
     Archive(String),
 }
 
@@ -38,7 +39,7 @@ impl Provider {
             horizon::DREAMS => Some(Self::Archive(horizon::DREAMS_SOURCE.into())),
             distribution::CAT => Some(Self::CatsEye),
             distribution::EDEN => Some(Self::Eden),
-            _ => None,
+            key => overlay::preset(key).map(Self::Overlay),
         }
     }
 
@@ -46,6 +47,7 @@ impl Provider {
         match self {
             Self::Eden => "Eden 535  /  Uses Eden535.zip in Downloads or downloads 5.8 GB",
             Self::CatsEye => "Download missing files  /  Up to 35 GB for setup",
+            Self::Overlay(_) => "Square Enix base + server DATs  /  Up to 35 GB for setup",
             Self::Archive(s) if s.is_empty() => "BitTorrent  /  Peers can see your IP",
             Self::Archive(s) if s == horizon::DREAMS_SOURCE => "Download from vanadreams.org",
             Self::Archive(s) => s,
@@ -66,16 +68,19 @@ impl Picker {
         let saved = dir.and_then(|d| Provider::registered(&self.chosen, d));
         let registered = saved.is_some();
         let Some(provider) = saved.or_else(|| Provider::preset(&self.chosen)) else { return false };
-        let eden = matches!(provider, Provider::Eden);
+        let fixed = match &provider {
+            Provider::Eden => Some(distribution::EDEN_SOURCE),
+            Provider::Overlay(pack) => Some(pack.source),
+            _ => None,
+        };
         // A fixed release is repaired explicitly. Play never initiates a reinstall.
-        let managed = if eden { Some(profile_root(&self.chosen).join("SquareEnix")) } else { None };
+        let managed = fixed.map(|_| profile_root(&self.chosen).join("SquareEnix"));
         let dir = managed.as_deref().or(dir);
-        let linked =
-            registered || eden && dir.and_then(horizon::installed_source).as_deref() == Some(distribution::EDEN_SOURCE);
+        let linked = registered || fixed.is_some() && dir.and_then(horizon::installed_source).as_deref() == fixed;
         let resume = linked && dir.is_some_and(horizon::pending);
         let label = if resume {
             "Resume installation".into()
-        } else if (repair || eden) && linked {
+        } else if (repair || fixed.is_some()) && linked {
             "Repair game files".into()
         } else if linked {
             "Check for updates".into()
@@ -101,7 +106,8 @@ impl Picker {
 
     pub(super) fn start_download(&mut self, cfg: &Config, provider: Provider, dest: Option<PathBuf>, request: Request) {
         match provider {
-            Provider::Eden if request == Request::Review => self.go(Page::Install),
+            Provider::Eden | Provider::Overlay(_) if request == Request::Review => self.go(Page::Install),
+            Provider::Overlay(pack) => self.install_overlay(pack),
             Provider::Eden => self.install_eden(),
             Provider::CatsEye
                 if request != Request::Repair
@@ -126,6 +132,39 @@ impl Picker {
                 self.check(root, source, request, sources);
             }
         }
+    }
+
+    pub(super) fn install_overlay(&mut self, pack: &'static overlay::Pack) {
+        let root = profile_root(&self.chosen);
+        let base = self.base_dir();
+        // Only an updated, managed Square Enix tree can supply a stock DLL.
+        // A server profile may have different tables even if most DATs match.
+        let ready = base.parent().and_then(|dir| std::fs::read_dir(dir).ok()).and_then(|entries| {
+            entries.flatten().map(|e| e.path()).find(|path| {
+                !path.is_symlink()
+                    && !library::needs_pooling(path)
+                    && firstrun::install_complete(&library::game_path(path))
+            })
+        });
+        self.progress = Default::default();
+        let progress = self.progress.clone();
+        self.base = ready.is_none().then(|| Arc::new(crate::install::Progress::default()));
+        let base_progress = self.base.clone();
+        self.go(Page::Busy);
+        self.worker = Some(self.monitor().spawn(move || {
+            if let Some(p) = base_progress {
+                anyhow::ensure!(
+                    !base.is_symlink()
+                        && (!base.exists()
+                            || firstrun::interrupted_install(&base)
+                            || std::fs::read_dir(&base)?.next().is_none()),
+                    "Base folder already contains other files."
+                );
+                firstrun::run(&base, &p)?;
+            }
+            let folder = pack.install(&root, &ready.unwrap_or(base), &progress)?;
+            Ok(Finished::Ready(folder))
+        }));
     }
 
     pub(super) fn install_eden(&mut self) {

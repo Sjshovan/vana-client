@@ -336,6 +336,8 @@ fn import_profile(base: PathBuf, source: &str, p: Profile) -> Result<(crate::con
                 | crate::config::OLD_CATSEYE
                 | DREAMS
                 | super::distribution::EDEN
+                | super::distribution::overlay::PHOENIX
+                | super::distribution::overlay::SUPERNOVA
         ),
         "Use the built-in server entry"
     );
@@ -429,6 +431,8 @@ pub(super) fn installation_label(dir: &Path) -> String {
     match state {
         Some(s) if s.pending.is_some() => "Update incomplete".into(),
         Some(s) if s.source == "catseye:main" => "CatsEyeXI main".into(),
+        Some(s) if s.source == "phoenix:era-dats" => "Phoenix era DATs".into(),
+        Some(s) if s.source == "supernova:dats" => "Supernova DATs".into(),
         Some(s) if s.source == "local" => "Local snapshot".into(),
         Some(s) if !s.version.trim().is_empty() => format!("Version {}", s.version),
         Some(s) => format!("Build {}", s.build),

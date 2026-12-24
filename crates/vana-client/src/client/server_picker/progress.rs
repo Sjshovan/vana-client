@@ -14,6 +14,8 @@ const CAT: &[&str] =
     &["Read CatsEyeXI file lists", "Check and reuse local files", "Download server changes", "Verify installation"];
 const FULL: &[&str] = &[CAT[0], BASE[0], BASE[1], BASE[2], BASE[3], CAT[1], CAT[2], CAT[3]];
 const ZIP: &[&str] = &["Download packages", "Install game files", "Verify installation", "Clean up"];
+const DAT: &[&str] = &["Download server DATs", "Apply server files", ZIP[2], ZIP[3]];
+const DAT_WITH_BASE: &[&str] = &[BASE[0], BASE[1], BASE[2], BASE[3], DAT[0], DAT[1], DAT[2], DAT[3]];
 const EDEN: &[&str] =
     &["Get Eden535.zip", "Verify game archive", "Install game files", "Verify installation", "Clean up"];
 const MINT: C = C::from_rgb(126, 232, 195);
@@ -38,6 +40,8 @@ impl Picker {
             horizon::DREAMS => horizon::DREAMS,
             distribution::CAT => distribution::CAT,
             distribution::EDEN => distribution::EDEN,
+            overlay::PHOENIX => overlay::PHOENIX,
+            overlay::SUPERNOVA => overlay::SUPERNOVA,
             _ => "",
         };
         Monitor { host, progress: self.progress.clone(), base: self.base.clone(), meter: self.meter.clone() }
@@ -106,6 +110,8 @@ impl Monitor {
             horizon::DREAMS => "VanaDreams",
             distribution::CAT => "CatsEyeXI",
             distribution::EDEN => "Eden",
+            overlay::PHOENIX => "Phoenix",
+            overlay::SUPERNOVA => "Supernova",
             _ => "FFXI",
         };
         let title = format!("{name} · {}", step.label());
@@ -127,6 +133,7 @@ impl Monitor {
     fn status(&self) -> Option<Status> {
         let t = self.progress.transfer.lock().unwrap();
         let cat = self.host == distribution::CAT;
+        let dat = overlay::preset(self.host).is_some();
         if t.step == Step::Idle {
             let p = self.base.as_ref()?;
             let step = p.step.lock().unwrap();
@@ -141,7 +148,13 @@ impl Monitor {
                 detail = "Checking saved files".into();
             }
             return Some(Status {
-                steps: if cat { FULL } else { BASE },
+                steps: if cat {
+                    FULL
+                } else if dat {
+                    DAT_WITH_BASE
+                } else {
+                    BASE
+                },
                 index: index + usize::from(cat),
                 package: 0,
                 packages: 1,
@@ -178,6 +191,11 @@ impl Monitor {
             Step::Cleanup => (ZIP, 3),
             Step::ShareBase => (SHARE, 0),
             Step::Idle | Step::Checking => return None,
+        };
+        let (steps, index) = if dat && steps == ZIP {
+            if self.base.is_some() { (DAT_WITH_BASE, index + BASE.len()) } else { (DAT, index) }
+        } else {
+            (steps, index)
         };
         Some(Status {
             steps,

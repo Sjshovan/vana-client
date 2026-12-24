@@ -15,6 +15,7 @@ use std::{
 };
 
 mod eden_download;
+pub(super) mod overlay;
 mod transport;
 static CLIENT: LazyLock<transport::Client> = LazyLock::new(transport::Client::new);
 

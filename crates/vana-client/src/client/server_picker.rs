@@ -1,6 +1,7 @@
 //! Touch pages for Android setup and server selection.
 mod dashboard;
 mod downloads;
+use super::distribution::overlay;
 use downloads::{Provider, Request};
 mod pages;
 pub(super) mod progress;
@@ -21,7 +22,13 @@ use std::{
 pub(super) use storage::changing as changing_files;
 
 pub(super) const HORIZON: &str = "play.horizonxi.com";
-pub(super) const DREAMS_SIGNUP: &str = "New to VanaDreams? Enter a username and password, then tap Create account.";
+pub(super) fn signup(host: &str) -> Option<&'static str> {
+    match host.to_ascii_lowercase().as_str() {
+        horizon::DREAMS => Some("New to VanaDreams? Enter a username and password, then tap Create account."),
+        overlay::SUPERNOVA => Some("New to Supernova? Enter a username and password, then tap Create account."),
+        _ => None,
+    }
+}
 const RETAIL: &str = "PlayOnline";
 
 fn profiles() -> PathBuf {
@@ -50,6 +57,8 @@ pub fn selected_name(cfg: &Config) -> String {
     match current.host.as_str() {
         HORIZON => "HorizonXI",
         horizon::DREAMS => "VanaDreams",
+        overlay::PHOENIX => "Phoenix",
+        overlay::SUPERNOVA => "Supernova",
         distribution::EDEN => "Eden",
         distribution::CAT => "CatsEyeXI",
         "playonline" => "Retail",
@@ -74,6 +83,14 @@ fn guide(host: &str) -> Option<(&'static str, &'static str)> {
         )),
         HORIZON => Some(("HorizonXI includes the full game.", "https://horizonxi.com/play-now")),
         horizon::DREAMS => Some(("VanaDreams includes the full game.", "https://vanadreams.org/download")),
+        overlay::PHOENIX => Some((
+            "Register on the Phoenix website. Check client approval with Phoenix before playing.",
+            "https://phoenix-xi.com/getting-started",
+        )),
+        overlay::SUPERNOVA => Some((
+            "Supernova uses the updated Square Enix game and custom DATs.",
+            "https://supernovaffxi.wordpress.com/get-started-on-supernova/client-installation/",
+        )),
         _ => None,
     }
 }
@@ -425,6 +442,8 @@ impl Picker {
             preset("CatsEyeXI", distribution::CAT),
             preset("Eden", distribution::EDEN),
             preset("VanaDreams", horizon::DREAMS),
+            preset("Phoenix", overlay::PHOENIX),
+            preset("Supernova", overlay::SUPERNOVA),
         ];
         let retail = preset("Retail", RETAIL);
         for profile in cfg.server_profiles.values() {
@@ -508,6 +527,7 @@ impl Picker {
             Page::Verify => "Verify",
             Page::Files => "Installation",
             Page::Install if self.chosen.key() == distribution::EDEN => "Install Eden",
+            Page::Install if overlay::preset(&self.chosen.key()).is_some() => "Install server files",
             Page::Install => "Install CatsEyeXI",
             Page::ConfirmScan { .. } => "Check game files",
             Page::Storage => "Set up Vana",
@@ -987,6 +1007,14 @@ impl Picker {
                     self.install_eden();
                 }
             }
+            Page::Install if overlay::preset(&self.chosen.key()).is_some() => {
+                let label = format!("Install {}", self.chosen.name);
+                ui.label("Reuse the Square Enix base or download it first. Allow 35 GB for a new installation.");
+                ui.label("Server DATs are a fixed release. Your other installations stay separate.");
+                if self.nav.button(ui, u, &label, "Apply server DATs") {
+                    self.install_overlay(overlay::preset(&self.chosen.key()).unwrap());
+                }
+            }
             Page::Install => {
                 let existing = self.catseye_update_root(cfg).join("SquareEnix");
                 let managed = horizon::installed_source(&existing).as_deref() == Some("catseye:main");
@@ -1198,7 +1226,7 @@ impl Picker {
                 ui.add_space(5. * u);
                 let eden = p.key() == distribution::EDEN;
                 let adapter = cfg.login_adapter_for(p);
-                let dreams_signup = p.key() == horizon::DREAMS && login.host == horizon::DREAMS && adapter.is_ok();
+                let signup = signup(&p.key()).filter(|_| login.host == p.host && adapter.is_ok());
                 if let Err(message) = adapter {
                     ui.colored_label(dashboard::GOLD, message);
                 }
@@ -1226,7 +1254,10 @@ impl Picker {
                 }
                 let files = if ready {
                     "Manage game files"
-                } else if matches!(p.key().as_str(), HORIZON | distribution::CAT | horizon::DREAMS) {
+                } else if matches!(
+                    p.key().as_str(),
+                    HORIZON | distribution::CAT | horizon::DREAMS | overlay::PHOENIX | overlay::SUPERNOVA
+                ) {
                     "Other setup options"
                 } else {
                     "Set up game files"
@@ -1242,8 +1273,8 @@ impl Picker {
                 }
                 if let Some((msg, url)) = guide(&p.host) {
                     ui.label(msg);
-                    if dreams_signup {
-                        ui.label(DREAMS_SIGNUP);
+                    if let Some(help) = signup {
+                        ui.label(help);
                     }
                     let label = if eden { "Account setup guide" } else { "Setup guide" };
                     if self.nav.button(ui, u, label, url) {
@@ -1707,6 +1738,29 @@ mod tests {
         assert!(ready.iter().any(|t| t == "Use this server"), "{ready:?}");
         assert!(ready.iter().any(|t| t == "Edit connection"), "{ready:?}");
         Ok(())
+    }
+
+    #[test]
+    fn era_servers_offer_their_own_dat_install_and_setup_guide() {
+        let cfg = Config::default();
+        for (name, host) in [("Phoenix", "play.phoenix-xi.com"), ("Supernova", "login.supernovaffxi.com")] {
+            let mut picker = Picker::new(&cfg);
+            let p = picker.private.iter().find(|p| p.name == name).expect("Missing private server").clone();
+            assert_eq!(p.key(), host);
+            assert!(cfg.login_adapter_for(&p).is_ok());
+            assert!(guide(host).unwrap().1.starts_with("https://"));
+            picker.chosen = p;
+            for page in [Page::Details, Page::Files] {
+                picker.enter(page);
+                let labels = screen_text(&mut picker, &cfg);
+                assert!(labels.contains(&format!("Install {name}")), "{labels:?}");
+                assert!(labels.iter().any(|s| s.contains("DAT")), "{labels:?}");
+            }
+            picker.enter(Page::Install);
+            let labels = screen_text(&mut picker, &cfg);
+            assert!(labels.iter().any(|s| s.contains(name)), "{labels:?}");
+            assert!(!labels.iter().any(|s| s.contains("CatsEye")), "{labels:?}");
+        }
     }
 
     #[test]
@@ -2199,11 +2253,20 @@ mod tests {
                     .collect();
                 assert!(labels.contains(&picker.title()), "Missing title for {page:?}");
                 if page == Page::Home {
-                    let choices =
-                        ["Retail", "Custom server", "Private servers", "HorizonXI", "CatsEyeXI", "Eden", "VanaDreams"];
+                    let choices = [
+                        "Retail",
+                        "Custom server",
+                        "Private servers",
+                        "HorizonXI",
+                        "CatsEyeXI",
+                        "Eden",
+                        "VanaDreams",
+                        "Phoenix",
+                        "Supernova",
+                    ];
                     let rows: Vec<_> = labels.iter().copied().filter(|s| choices.contains(s)).collect();
                     assert_eq!(rows, choices, "{labels:?}");
-                    assert_eq!(labels.iter().filter(|&&s| s == "Set up").count(), 5);
+                    assert_eq!(labels.iter().filter(|&&s| s == "Set up").count(), 7);
                     assert!(!labels.contains(&"Offline"), "{labels:?}");
                 }
                 assert!(
