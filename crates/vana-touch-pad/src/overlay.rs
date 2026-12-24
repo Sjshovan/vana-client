@@ -436,7 +436,7 @@ impl Overlay {
         self.settings.enabled && self.settings.floating.contains(&true)
     }
 
-    /// Opening a menu stops motion immediately. Swallow the old release so it cannot click the menu.
+    /// Exclusive screens stop motion immediately. Swallow the release so it cannot click through.
     pub fn cancel_floating(&mut self) {
         for (&id, touch) in &mut self.contacts {
             if matches!(touch, Touch::Floating { .. }) {

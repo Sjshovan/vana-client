@@ -5399,7 +5399,8 @@ fn world_hud(
         let (question, options, scroll, cursor) = (p.question.clone(), p.options.clone(), p.scroll, p.cursor);
         blockers.extend(draw_choice(gu, gmtell::WINDOW, &question, &options, scroll, cursor, sw, sh, None));
     }
-    if world.menu.is_some() {
+    // Only the menu drawn by gu.hud owns this rectangle. Modern has its own egui layer.
+    if st.menu_selected.is_some() {
         blockers.extend(gu.window_rect(crate::render::screens::menu_window(world.menu_page), sw, sh));
     }
     // FUN_101d62b0: the door menu, title group 9 0x45 and its rows 0x14 to the right of child n.
@@ -20045,7 +20046,7 @@ impl App {
             if matches!(&self.phase,Phase::World(w) if lua::mobile_picker::open(w)) {
                 self.touch_pad.release();
             } else if self.touch_pad.has_floating()
-                && (menu || !matches!(&self.phase, Phase::World(w) if android::floating_field(w)))
+                && !matches!(&self.phase, Phase::World(w) if android::floating_field(w))
             {
                 self.touch_pad.cancel_floating();
             }
@@ -23363,13 +23364,6 @@ impl ApplicationHandler for App {
             && let Phase::World(w) = &mut self.phase
             && lua::input::window_event(w, &event)
         {
-            // A mod can take an ongoing gesture, even if it passed on the first touch.
-            #[cfg(target_os = "android")]
-            if let WindowEvent::Touch(t) = &event
-                && t.phase != TouchPhase::Started
-            {
-                self.touch_pad.field_touch(t.id, vana_touch_pad::Phase::Cancel, [0.; 2], false);
-            }
             return;
         }
         match event {

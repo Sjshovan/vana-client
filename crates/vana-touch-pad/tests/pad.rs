@@ -778,11 +778,46 @@ fn floating_sticks_share_the_field_with_clicks_menus_and_buttons() {
     // Crossing back to the origin cannot turn a drag into a target selection.
     assert_eq!(pad.field_touch(1, Up, left, true), Captured);
     assert_eq!(pad.poll().sticks, [[0., 0.], [0., 1.]]);
-    pad.cancel_floating(); // A window opened with the camera still held.
+    pad.cancel_floating(); // A full-screen map opened with the camera still held.
     assert_eq!(pad.poll().sticks, [[0.; 2]; 2]);
     assert!(pad.touch(2, Up, right)); // Do not click through into the new menu.
     assert_eq!(pad.field_touch(1, Down, left, true), Captured);
     assert_eq!(pad.field_touch(1, Cancel, left, true), Captured);
+    assert_eq!(pad.poll().sticks, [[0.; 2]; 2]);
+}
+
+#[test]
+fn menu_and_stick_keep_their_own_fingers_when_they_cross() {
+    use vana_touch_pad::FieldTouch::*;
+    let mut pad = screen();
+    float_stick(&mut pad, 210.);
+    float_stick(&mut pad, 590.);
+    let left = [225., 169.];
+    let right = [535., 166.];
+    let menu = [345., 169.];
+
+    // The first finger is dragging a menu row. Another finger can use the
+    // camera and cross onto the row while the first finger leaves it.
+    assert_eq!(pad.field_touch(1, Down, menu, false), Pointer);
+    assert_eq!(pad.field_touch(2, Down, right, true), Captured);
+    assert_eq!(pad.field_touch(1, Move, left, true), Pointer);
+    assert_eq!(pad.field_touch(2, Move, menu, false), Captured);
+    let sample = pad.poll();
+    assert_eq!(sample.sticks[0], [0.; 2]);
+    assert!(sample.sticks[1][0] < -0.9);
+    assert_eq!(pad.field_touch(1, Up, left, true), Pointer);
+    assert_eq!(pad.poll().sticks, sample.sticks);
+    assert_eq!(pad.field_touch(2, Up, menu, false), Captured);
+    assert_eq!(pad.poll().sticks, [[0.; 2]; 2]);
+
+    // Reverse the order and reuse the Android finger IDs. Tapping a menu
+    // over a held movement stick must not reset it or generate a target tap.
+    assert_eq!(pad.field_touch(1, Down, left, true), Captured);
+    assert_eq!(pad.field_touch(1, Move, menu, false), Captured);
+    assert_eq!(pad.field_touch(2, Down, menu, false), Pointer);
+    assert_eq!(pad.field_touch(2, Up, menu, false), Pointer);
+    assert!(pad.poll().sticks[0][0] > 0.9);
+    assert_eq!(pad.field_touch(1, Cancel, menu, false), Captured);
     assert_eq!(pad.poll().sticks, [[0.; 2]; 2]);
 }
 

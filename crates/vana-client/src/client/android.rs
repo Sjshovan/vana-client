@@ -23,16 +23,16 @@ pub(super) fn finger(phase: TouchPhase) -> vana_touch_pad::Phase {
     }
 }
 
-/// The same gates that give menus the keys also keep new floating sticks off those windows.
+/// Only exclusive screens and interruptions stop both sticks. An ordinary menu
+/// owns its rectangle, even when it has keyboard or D-pad focus.
 pub(super) fn floating_field(w: &super::World) -> bool {
     w.in_scene()
         && w.downloading.is_none()
-        && !super::world_window_open(w)
-        && !super::text_field_open(w)
+        && w.map.is_none()
+        && w.cnq.is_none()
+        && w.swkbd.is_none()
+        && !w.typing
         && !super::event::active(w)
-        && w.prompt.is_none()
-        && w.party_cursor.is_none()
-        && w.palette.0 == 0
         && w.lua.modal().is_none()
         && !super::lua::mobile_picker::open(w)
 }
@@ -384,8 +384,7 @@ impl App {
         let pos = egui::pos2(at.0 as f32, at.1 as f32);
         let ui = (pos.x * self.ui_k.0, pos.y * self.ui_k.1);
         let ctx = &gfx.egui_ctx;
-        !self.left_down
-            && !self.hud_blockers.iter().any(|r| super::inside(r, ui))
+        !self.hud_blockers.iter().any(|r| super::inside(r, ui))
             && !(w.modern && w.modern_chat_edge.is_some_and(|(r, _)| super::inside(&r, ui)))
             && ctx.layer_id_at(pos / ctx.pixels_per_point()).is_none_or(|l| l.order == egui::Order::Background)
             && super::lua::hud::hit(&w.lua, at.0, at.1).is_none()
@@ -403,8 +402,9 @@ impl App {
             && self.opening.is_none()
             && let Phase::World(w) = &self.phase
         {
-            let open = matches!(touch.phase, TouchPhase::Started | TouchPhase::Ended)
-                && !self.input.window_active()
+            // A second thumb may start a stick while a menu press is held. A
+            // short tap must never synthesise a release for that menu finger.
+            let open = (touch.phase == TouchPhase::Started || (touch.phase == TouchPhase::Ended && !self.left_down))
                 && floating_field(w)
                 && self.open_ground(w, at);
             match self.touch_pad.field_touch(touch.id, finger(touch.phase), [at.0 as f32, at.1 as f32], open) {

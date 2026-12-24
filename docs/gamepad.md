@@ -57,7 +57,9 @@ Purple marks saved pins on the current map page. Ending guidance clears the rout
 - In **Edit → Layout**, tap the **Move** or **Camera** stick. Each starts **Fixed**. Choose **Floating**
   and **Save** to start that stick under your thumb in open gameplay space. Drag on the left half to
   move or the right half to look around. Lift your thumb to dismiss the stick. A short tap still
-  selects a target. Menus, chat and maps keep their touches. Floating sticks stay hidden at login
+  selects a target. You can hold a stick and tap a menu with another finger, in either order.
+  A drag that starts on a menu stays with it. A stick can cross the menu without selecting anything.
+  Full-screen maps and the in-game keyboard pause floating sticks. The sticks stay hidden at login
   and character selection. The editor keeps showing both sticks at their saved positions.
 - In **Edit**, choose **Classic** for the original round D-pad and bolder buttons or **Modern** for the
   lighter, separate keys. Preview either look before saving. Both use the same touch targets, assignments,

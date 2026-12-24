@@ -639,16 +639,24 @@ fn touch_event(w: &mut World, touch: winit::event::Touch) -> bool {
         }),
         was_taken,
     );
-    if kind == "start" {
-        if took {
-            st.borrow_mut().taken_touches.insert(id);
+    touch_claim(&mut st.borrow_mut().taken_touches, id, touch.phase, took)
+}
+
+/// input.on_touch can claim a finger only on start. A later hit must not
+/// steal a stick drag or swallow the release of a menu press.
+fn touch_claim(taken: &mut HashSet<u64>, id: u64, phase: winit::event::TouchPhase, claim: bool) -> bool {
+    use winit::event::TouchPhase::*;
+    match phase {
+        Started => {
+            if claim {
+                taken.insert(id);
+            } else {
+                taken.remove(&id);
+            }
+            claim
         }
-        took
-    } else {
-        if matches!(touch.phase, TouchPhase::Ended | TouchPhase::Cancelled) {
-            st.borrow_mut().taken_touches.remove(&id);
-        }
-        was_taken || took
+        Moved => taken.contains(&id),
+        Ended | Cancelled => taken.remove(&id),
     }
 }
 
@@ -1148,6 +1156,21 @@ pub(super) fn install(lua: &mlua::Lua, g: &mlua::Table) -> mlua::Result<()> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn touch_claims_stay_with_the_starting_finger_until_release_or_cancel() {
+        use winit::event::TouchPhase::*;
+        let mut taken = HashSet::new();
+        assert!(!touch_claim(&mut taken, 1, Started, false));
+        assert!(touch_claim(&mut taken, 2, Started, true));
+        assert!(!touch_claim(&mut taken, 1, Moved, true));
+        assert!(touch_claim(&mut taken, 2, Moved, false));
+        assert!(!touch_claim(&mut taken, 1, Ended, true));
+        assert!(touch_claim(&mut taken, 2, Cancelled, false));
+        assert!(taken.is_empty());
+        assert!(!touch_claim(&mut taken, 2, Started, false));
+        assert!(!touch_claim(&mut taken, 2, Ended, false));
+    }
 
     #[test]
     fn combos() {
