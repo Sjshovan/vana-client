@@ -50,6 +50,7 @@ pub fn selected_name(cfg: &Config) -> String {
     }
     match current.host.as_str() {
         HORIZON => "HorizonXI",
+        horizon::DREAMS => "VanaDreams",
         "play.edenxi.com" => "Eden",
         distribution::CAT => "CatsEyeXI",
         "playonline" => "Retail",
@@ -73,6 +74,7 @@ fn guide(host: &str) -> Option<(&'static str, &'static str)> {
             "https://edenxi.com/install",
         )),
         HORIZON => Some(("HorizonXI includes the full game.", "https://horizonxi.com/play-now")),
+        horizon::DREAMS => Some(("VanaDreams includes the full game.", "https://vanadreams.org/download")),
         _ => None,
     }
 }
@@ -407,6 +409,7 @@ impl Picker {
             preset("HorizonXI", HORIZON),
             preset("CatsEyeXI", distribution::CAT),
             preset("Eden", "play.edenxi.com"),
+            preset("VanaDreams", horizon::DREAMS),
         ];
         let retail = preset("Retail", RETAIL);
         for profile in cfg.server_profiles.values() {
@@ -1090,6 +1093,7 @@ impl Picker {
                     }
                 }
                 let official = host == HORIZON && info.is_some();
+                let dreams = host == horizon::DREAMS && info.is_some();
                 if info.is_some() && host == distribution::CAT {
                     let label = if source.as_deref() == Some("catseye:main") {
                         "Check for updates"
@@ -1101,10 +1105,16 @@ impl Picker {
                         return Action::Stay;
                     }
                 }
-                if official || !retail && source.as_ref().is_some_and(|s| s.starts_with("https://")) {
-                    let src = if official { String::new() } else { source.clone().unwrap() };
+                if official || dreams || !retail && source.as_ref().is_some_and(|s| s.starts_with("https://")) {
+                    let src = if official {
+                        String::new()
+                    } else if dreams {
+                        horizon::DREAMS_SOURCE.into()
+                    } else {
+                        source.clone().unwrap()
+                    };
                     let label = if source.as_ref() != Some(&src) {
-                        "Install HorizonXI"
+                        if dreams { "Install VanaDreams" } else { "Install HorizonXI" }
                     } else if dir.as_deref().is_some_and(horizon::pending) {
                         "Resume installation"
                     } else {
@@ -1114,7 +1124,13 @@ impl Picker {
                         ui,
                         u,
                         label,
-                        if official { "BitTorrent  /  Peers can see your IP" } else { &src },
+                        if official {
+                            "BitTorrent  /  Peers can see your IP"
+                        } else if dreams {
+                            "Download from vanadreams.org"
+                        } else {
+                            &src
+                        },
                     ) {
                         let root = dir
                             .as_deref()
@@ -1124,7 +1140,7 @@ impl Picker {
                             .unwrap_or_else(|| {
                                 let current = profile_root(p);
                                 let legacy = folder_pick::storage_root().join("Game/HorizonXI-Vana");
-                                if !current.exists() && legacy.join(".horizon-vana.json").is_file() {
+                                if official && !current.exists() && legacy.join(".horizon-vana.json").is_file() {
                                     legacy
                                 } else {
                                     current
@@ -1242,6 +1258,8 @@ impl Picker {
                     ui.label(summary);
                     if self.chosen.host == HORIZON {
                         ui.label("Allow 30 GB for a fresh install. BitTorrent peers can see your IP. Uploads are off.");
+                    } else if self.chosen.host == horizon::DREAMS {
+                        ui.label("Allow about 25 GB for a new installation.");
                     }
                     ui.label("All packages download first. Vana removes them after verification.");
                     if self.nav.button(ui, u, "Download and install", "") {
@@ -1407,6 +1425,20 @@ mod tests {
                 _ => None,
             })
             .collect()
+    }
+
+    #[test]
+    fn vanadreams_offers_setup_from_its_own_downloads() {
+        let cfg = Config::default();
+        let mut picker = Picker::new(&cfg);
+        let server = picker.private.iter().find(|p| p.name == "VanaDreams").expect("VanaDreams preset");
+        assert_eq!(server.host, "vanadreams.online");
+        assert_eq!(guide(&server.host).unwrap().1, "https://vanadreams.org/download");
+        picker.chosen = server.clone();
+        picker.enter(Page::Files);
+        let labels = screen_text(&mut picker, &cfg);
+        assert!(labels.iter().any(|s| s == "Install VanaDreams"), "{labels:?}");
+        assert!(!labels.iter().any(|s| s.contains("Square Enix") || s.contains("BitTorrent")));
     }
 
     #[test]
@@ -1713,10 +1745,11 @@ mod tests {
                     .collect();
                 assert!(labels.contains(&picker.title()), "Missing title for {page:?}");
                 if page == Page::Home {
-                    let choices = ["Retail", "Custom server", "Private servers", "HorizonXI", "CatsEyeXI", "Eden"];
+                    let choices =
+                        ["Retail", "Custom server", "Private servers", "HorizonXI", "CatsEyeXI", "Eden", "VanaDreams"];
                     let rows: Vec<_> = labels.iter().copied().filter(|s| choices.contains(s)).collect();
                     assert_eq!(rows, choices, "{labels:?}");
-                    assert_eq!(labels.iter().filter(|&&s| s == "Set up").count(), 4);
+                    assert_eq!(labels.iter().filter(|&&s| s == "Set up").count(), 5);
                 }
                 assert!(
                     !labels.iter().any(|s| s.contains("controller") || s.contains("D-pad")),

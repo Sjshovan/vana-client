@@ -32,6 +32,7 @@ impl Picker {
     pub(super) fn monitor(&self) -> Monitor {
         let host = match self.chosen.host.as_str() {
             HORIZON => HORIZON,
+            horizon::DREAMS => horizon::DREAMS,
             distribution::CAT => distribution::CAT,
             _ => "",
         };
@@ -97,6 +98,7 @@ impl Monitor {
         // Never expose custom hosts, local paths or filenames on the lock screen.
         let name = match self.host {
             HORIZON => "HorizonXI",
+            horizon::DREAMS => "VanaDreams",
             distribution::CAT => "CatsEyeXI",
             _ => "FFXI",
         };

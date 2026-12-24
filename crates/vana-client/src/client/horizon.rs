@@ -15,6 +15,10 @@ use std::{
     time::Duration,
 };
 
+mod vanadreams;
+pub(super) const DREAMS: &str = "vanadreams.online";
+pub(super) const DREAMS_SOURCE: &str = "vanadreams:client";
+
 const API: &str = "https://api.horizonxi.com/api/v1/launcher";
 const GAME: &str = "SquareEnix/FINAL FANTASY XI";
 const MARK: &str = ".horizon-vana.json";
@@ -31,6 +35,8 @@ struct State {
     source: String,
     #[serde(skip_serializing_if = "String::is_empty")]
     server: String,
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    chunks: Vec<String>,
 }
 
 pub fn managed(game: &Path) -> bool {
@@ -110,6 +116,9 @@ struct Archive {
     sha256: String,
     #[serde(default)]
     delete: Vec<String>,
+    // Only built-in adapters can change the root of a package.
+    #[serde(skip)]
+    prefix: Option<&'static str>,
 }
 
 #[derive(Deserialize)]
@@ -183,6 +192,7 @@ fn horizon_chain(doc: Feed, updates: Vec<Update>, have: u32) -> Result<Vec<Archi
             url,
             size,
             sha256: String::new(),
+            prefix: None,
             delete: u.delete_files,
         });
     }
@@ -191,6 +201,9 @@ fn horizon_chain(doc: Feed, updates: Vec<Update>, have: u32) -> Result<Vec<Archi
 
 pub(super) fn plan(root: PathBuf, source: &str) -> Result<Plan> {
     let current = state(&root, source)?;
+    if source == DREAMS_SOURCE {
+        return vanadreams::plan(root, current);
+    }
     let have = current.build;
     if source.is_empty() {
         let doc: Feed = fetch(&format!("{API}/install-game"))?;
@@ -226,6 +239,7 @@ fn import_profile(base: PathBuf, source: &str, p: Profile) -> Result<(crate::con
             super::server_picker::HORIZON
                 | super::distribution::CAT
                 | crate::config::OLD_CATSEYE
+                | DREAMS
                 | super::distribution::EDEN
         ),
         "Use the built-in server entry"
@@ -253,15 +267,7 @@ fn profile_plan(root: PathBuf, current: State, p: Profile) -> Result<Plan> {
     ensure!(!p.archives.is_empty() && p.archives.len() <= 512, "Invalid number of archives");
     let mut previous = 0;
     for a in &p.archives {
-        ensure!(
-            a.build == previous + 1
-                && a.size > 0
-                && a.size < 64_000_000_000
-                && a.url.starts_with("https://")
-                && a.sha256.len() == 64
-                && a.sha256.bytes().all(|c| c.is_ascii_hexdigit()),
-            "Invalid ZIP manifest"
-        );
+        ensure!(a.build == previous + 1 && a.valid_zip(), "Invalid ZIP manifest");
         previous = a.build;
     }
     ensure!(previous >= have, "This profile would downgrade the install");
@@ -829,7 +835,15 @@ fn inspect(path: PathBuf, a: &Archive, progress: &Progress) -> Result<Package> {
         if file.is_dir() {
             continue;
         }
-        if let Some(rel) = selected(&file.name()?)? {
+        let name = file.name()?;
+        let rooted;
+        let raw = if let Some(prefix) = a.prefix {
+            rooted = format!("{prefix}/{name}");
+            &rooted[..]
+        } else {
+            &name[..]
+        };
+        if let Some(rel) = selected(raw)? {
             ensure!(seen.insert(rel.to_string_lossy().to_ascii_lowercase()), "Duplicate game file");
             total = total.saturating_add(file.size());
             ensure!(total <= 64_000_000_000, "Archive is too large");
@@ -1064,6 +1078,14 @@ fn torrent(a: &Archive, path: &Path, progress: &Progress) -> Result<()> {
 }
 
 impl Archive {
+    fn valid_zip(&self) -> bool {
+        self.size > 0
+            && self.size < 64_000_000_000
+            && self.url.starts_with("https://")
+            && self.sha256.len() == 64
+            && self.sha256.bytes().all(|c| c.is_ascii_hexdigit())
+    }
+
     fn path(&self, root: &Path) -> Result<PathBuf> {
         let name = if self.sha256.is_empty() {
             self.url
@@ -1151,6 +1173,10 @@ fn run_install(
     next.pending = None;
     next.build = last.build;
     next.version.clone_from(&last.version);
+    if next.source == DREAMS_SOURCE {
+        next.chunks.truncate(first.build as usize - 1);
+        next.chunks.extend(plan.items.iter().map(vanadreams::fingerprint));
+    }
     save(root, &next)?;
     crate::dat::dll_files_changed();
     plan.current = next;
@@ -1390,6 +1416,7 @@ mod tests {
                 size: bytes.len() as u64,
                 url: format!("https://example.org/{build}.zip"),
                 sha256: hex::encode(ring::digest::digest(&ring::digest::SHA256, &bytes)),
+                prefix: None,
                 delete: vec![],
             });
             payloads.push(bytes);
@@ -1633,6 +1660,7 @@ mod tests {
             size: 1,
             url: String::new(),
             sha256: String::new(),
+            prefix: None,
             delete: vec![],
         };
         let progress = Progress::default();
@@ -1669,6 +1697,7 @@ mod tests {
             size: 1,
             url: String::new(),
             sha256: String::new(),
+            prefix: None,
             delete: vec![],
         };
         let progress = Progress::default();
