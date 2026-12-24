@@ -70,6 +70,8 @@ mod write {
     use ring::digest::{Context, SHA256};
     use std::io::{self, Read, Write};
 
+    pub(crate) const BUFFERED_DAT: u64 = 1024 * 1024;
+
     /// Only canonical paths address the numbered records. File tables stay local.
     fn number(path: &Path) -> Option<u32> {
         let mut it = path.iter();
@@ -121,6 +123,7 @@ mod write {
     pub(crate) struct Writer {
         root: PathBuf,
         index: Index,
+        buffer: Vec<u8>,
     }
 
     impl Writer {
@@ -132,7 +135,7 @@ mod write {
             } else {
                 Index { pool: pool(root)?, ..Default::default() }
             };
-            Ok(Self { root: root.to_owned(), index })
+            Ok(Self { root: root.to_owned(), index, buffer: Vec::new() })
         }
 
         pub(crate) fn lookup(&self, rel: &Path) -> Option<PathBuf> {
@@ -171,28 +174,55 @@ mod write {
         pub(crate) fn adopt(&mut self, rel: &Path, part: &Path, hash: &str) -> Result<bool> {
             let Some(id) = number(rel).filter(|_| !self.index.pool.as_os_str().is_empty()) else { return Ok(false) };
             ensure!(digest_ok(hash), "Invalid DAT fingerprint");
+            self.publish(id, hash, Some(part))?;
+            Ok(true)
+        }
+
+        /// Small entries stay in memory until we know they need a new object.
+        /// Large entries and downloads have already been staged on disk.
+        fn publish(&mut self, id: u32, hash: &str, staged: Option<&Path>) -> Result<()> {
             let dest = self.index.object(hash);
             let bucket = dest.parent().unwrap();
             ensure!(!bucket.is_symlink() && !dest.is_symlink(), "Linked library object");
             if dest.try_exists()? {
                 ensure!(copy_hash(&mut fs::File::open(&dest)?, io::sink())? == hash, "Damaged shared DAT {hash}");
-                fs::remove_file(part)?;
+                if let Some(part) = staged {
+                    fs::remove_file(part)?;
+                }
             } else {
                 fs::create_dir_all(bucket)?;
-                fs::rename(part, &dest)?;
+                if let Some(part) = staged {
+                    fs::rename(part, &dest)?;
+                } else {
+                    let part = self.staging_file()?;
+                    fs::write(&part, &self.buffer)?;
+                    fs::rename(part, &dest)?;
+                }
             }
             self.index.files.insert(id, hash.to_owned());
-            Ok(true)
+            Ok(())
+        }
+
+        fn staging_file(&self) -> Result<PathBuf> {
+            let part = self.root.join(".vana-object.tmp");
+            ensure!(!part.is_symlink(), "Linked library staging file");
+            Ok(part)
         }
 
         pub(crate) fn put(&mut self, rel: &Path, input: &mut impl Read) -> Result<bool> {
-            if self.index.pool.as_os_str().is_empty() || number(rel).is_none() {
-                return Ok(false);
+            let Some(id) = number(rel).filter(|_| !self.index.pool.as_os_str().is_empty()) else { return Ok(false) };
+            self.buffer.clear();
+            input.take(BUFFERED_DAT + 1).read_to_end(&mut self.buffer)?;
+            if self.buffer.len() as u64 <= BUFFERED_DAT {
+                let hash = hex::encode(ring::digest::digest(&SHA256, &self.buffer));
+                self.publish(id, &hash, None)?;
+            } else {
+                let part = self.staging_file()?;
+                let mut stream = self.buffer.as_slice().chain(input);
+                let hash = copy_hash(&mut stream, fs::File::create(&part)?)?;
+                self.publish(id, &hash, Some(&part))?;
             }
-            let part = self.root.join(".vana-object.tmp");
-            ensure!(!part.is_symlink(), "Linked library staging file");
-            let hash = copy_hash(input, fs::File::create(&part)?)?;
-            self.adopt(rel, &part, &hash)
+            Ok(true)
         }
 
         pub(crate) fn commit(&self) -> Result<()> {

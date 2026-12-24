@@ -797,7 +797,9 @@ fn unpack(root: &Path, path: &Path, a: &Archive, progress: &Progress) -> Result<
     let mut total = 0u64;
     ensure!(zip.len() <= 250_000, "Too many entries");
     for i in 0..zip.len() {
-        let file = zip.by_index(i)?;
+        // The central directory has all the metadata needed for validation.
+        // Opening a decoder here would seek through the whole archive twice.
+        let file = zip.by_index_data(i)?;
         ensure!(!file.is_symlink(), "Unexpected ZIP link");
         if file.is_dir() {
             continue;
@@ -806,7 +808,7 @@ fn unpack(root: &Path, path: &Path, a: &Archive, progress: &Progress) -> Result<
             ensure!(seen.insert(rel.to_string_lossy().to_ascii_lowercase()), "Duplicate game file");
             total = total.saturating_add(file.size());
             ensure!(total <= 64_000_000_000, "Archive is too large");
-            entries.push((i, rel));
+            entries.push((i, rel, file.size()));
         }
     }
     ensure!(!entries.is_empty(), "No supported game files");
@@ -819,18 +821,51 @@ fn unpack(root: &Path, path: &Path, a: &Archive, progress: &Progress) -> Result<
     progress.check()?;
     let mut writer = Writer::open(root)?;
     restore(root, &mut writer)?;
-    for (n, (index, rel)) in entries.iter().enumerate() {
-        progress.check()?;
-        if n % 100 == 0 {
-            progress.report(
-                Step::Extract,
-                n as u64,
-                entries.len() as u64,
-                format!("{}   {n} / {} files", a.version, entries.len()),
-            );
+    let report = |n: usize| {
+        progress.report(
+            Step::Extract,
+            n as u64,
+            entries.len() as u64,
+            format!("{}   {n} / {} files", a.version, entries.len()),
+        );
+    };
+    report(0);
+    let mut done = 0;
+    // Overlap decompression with storage without sharing a ZIP cursor, staging
+    // file or index between writers. Large entries stream directly as before.
+    for group in entries.chunk_by(|a, b| (a.2 <= library::BUFFERED_DAT) == (b.2 <= library::BUFFERED_DAT)) {
+        if group.len() < 32 || group[0].2 > library::BUFFERED_DAT {
+            for (index, rel, _) in group {
+                progress.check()?;
+                install_file(root, rel, &mut zip.by_index(*index)?, &mut writer)?;
+                done += 1;
+                report(done);
+            }
+            continue;
         }
-        let mut file = zip.by_index(*index)?;
-        install_file(root, rel, &mut file, &mut writer)?;
+        std::thread::scope(|scope| -> Result<()> {
+            let (send, receive) = std::sync::mpsc::sync_channel(2);
+            let archive = &mut zip;
+            let reader = scope.spawn(move || -> Result<()> {
+                for (index, rel, size) in group {
+                    progress.check()?;
+                    let mut bytes = Vec::with_capacity(*size as usize);
+                    archive.by_index(*index)?.take(size + 1).read_to_end(&mut bytes)?;
+                    ensure!(bytes.len() as u64 == *size, "Unexpected ZIP entry size");
+                    if send.send((rel, bytes)).is_err() {
+                        break;
+                    }
+                }
+                Ok(())
+            });
+            for (rel, bytes) in receive {
+                progress.check()?;
+                install_file(root, rel, &mut bytes.as_slice(), &mut writer)?;
+                done += 1;
+                report(done);
+            }
+            reader.join().map_err(|_| anyhow::anyhow!("Archive reader stopped"))?
+        })?;
     }
     for rel in deletes {
         if let Ok(name) = rel.strip_prefix(GAME) {
@@ -1224,6 +1259,102 @@ mod tests {
         assert_eq!(horizon_chain(doc(), vec![row.clone()], 21).unwrap()[0].build, 22);
         assert!(horizon_chain(doc(), vec![], 22).unwrap().is_empty());
         assert!(horizon_chain(doc(), vec![], 23).is_err());
+    }
+
+    #[test]
+    fn duplicate_dat_needs_no_staging_file_but_must_still_be_verified() -> Result<()> {
+        let dir = std::env::temp_dir().join(format!("vana-reuse-{}", std::process::id()));
+        let a = dir.join("Library/profiles/first");
+        let b = dir.join("Library/profiles/second");
+        fs::create_dir_all(&a)?;
+        // The target can read the pool but cannot stage another copy.
+        fs::create_dir_all(b.join(".vana-object.tmp"))?;
+        let file = Path::new("ROM/1/2.DAT");
+        let mut first = Writer::open(&a)?;
+        first.put(file, &mut &b"stock"[..])?;
+        let shared = first.lookup(file).unwrap();
+        let mut second = Writer::open(&b)?;
+        let reuse = second.put(file, &mut &b"stock"[..]);
+        let linked = second.lookup(file);
+        fs::write(&shared, b"wrong")?;
+        let damaged = second.put(file, &mut &b"stock"[..]);
+        fs::remove_dir_all(dir)?;
+        assert!(reuse?);
+        assert_eq!(linked, Some(shared));
+        assert!(damaged.unwrap_err().to_string().contains("Damaged shared DAT"));
+        Ok(())
+    }
+
+    #[test]
+    fn buffered_zip_and_large_streams_keep_order_and_recover_from_a_write_error() -> Result<()> {
+        let dir = std::env::temp_dir().join(format!("vana-zip-pipeline-{}", std::process::id()));
+        let root = dir.join("Library/profiles/second");
+        fs::create_dir_all(root.join(GAME).join("FTABLE.DAT"))?;
+        let path = dir.join("files.zip");
+        let mut zip = zip::ZipWriter::new(fs::File::create(&path)?);
+        let large = vec![7; library::BUFFERED_DAT as usize + 123];
+        for name in ["VTABLE.DAT", "FTABLE.DAT", "FFXiMain.dll"] {
+            zip.start_file(format!("{GAME}/{name}"), zip::write::SimpleFileOptions::default())?;
+            zip.write_all(name.as_bytes())?;
+        }
+        for i in 0..80u8 {
+            zip.start_file(format!("{GAME}/ROM/0/{i}.DAT"), zip::write::SimpleFileOptions::default())?;
+            zip.write_all(if i == 40 { &large } else { std::slice::from_ref(&i) })?;
+        }
+        drop(zip.finish()?);
+        let archive = Archive {
+            build: 1,
+            version: "1".into(),
+            size: 1,
+            url: String::new(),
+            sha256: String::new(),
+            delete: vec![],
+        };
+        let progress = Progress::default();
+        assert!(unpack(&root, &path, &archive, &progress).is_err());
+        assert!(!library::has_index(&root));
+        fs::remove_dir(root.join(GAME).join("FTABLE.DAT"))?;
+        unpack(&root, &path, &archive, &Progress::default())?;
+        let writer = Writer::open(&root)?;
+        for i in 0..80u8 {
+            let object = writer.lookup(Path::new(&format!("ROM/0/{i}.DAT"))).unwrap();
+            let expected: &[u8] = if i == 40 { &large } else { std::slice::from_ref(&i) };
+            assert_eq!(fs::read(object)?, expected);
+        }
+        assert_eq!(fs::read(root.join(GAME).join("FFXiMain.dll"))?, b"FFXiMain.dll");
+        assert!(!root.join(".vana-object.tmp").exists());
+        fs::remove_dir_all(dir)?;
+        Ok(())
+    }
+
+    #[test]
+    fn extraction_reports_each_success_before_a_failed_file() -> Result<()> {
+        let dir = std::env::temp_dir().join(format!("vana-zip-meter-{}", std::process::id()));
+        fs::create_dir_all(dir.join(GAME).join("FTABLE.DAT"))?;
+        let path = dir.join("files.zip");
+        let mut zip = zip::ZipWriter::new(fs::File::create(&path)?);
+        for name in ["VTABLE.DAT", "FTABLE.DAT"] {
+            zip.start_file(format!("{GAME}/{name}"), zip::write::SimpleFileOptions::default())?;
+            zip.write_all(b"fixture")?;
+        }
+        drop(zip.finish()?);
+        let archive = Archive {
+            build: 1,
+            version: "1".into(),
+            size: 1,
+            url: String::new(),
+            sha256: String::new(),
+            delete: vec![],
+        };
+        let progress = Progress::default();
+        let failed = unpack(&dir, &path, &archive, &progress);
+        let first = fs::read(dir.join(GAME).join("VTABLE.DAT"))?;
+        fs::remove_dir_all(dir)?;
+        assert_eq!(first, b"fixture");
+        assert!(failed.is_err());
+        let transfer = progress.transfer.lock().unwrap();
+        assert_eq!((transfer.done, transfer.total), (1, 2));
+        Ok(())
     }
 
     #[test]
