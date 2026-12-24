@@ -620,6 +620,8 @@ pub(super) fn spawn_install<T: Send + 'static>(
 
 /// Download, install, update, clean up.
 pub(super) fn run(game_dir: &Path, p: &Arc<Progress>) -> Result<()> {
+    #[cfg(target_os = "android")]
+    let _storage = super::server_picker::changing_files(game_dir);
     run_steps(game_dir, || install_base(game_dir, p), |root| update_base(root, p))
 }
 

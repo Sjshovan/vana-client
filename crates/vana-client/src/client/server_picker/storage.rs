@@ -1,16 +1,18 @@
 //! Disk usage for the Installations page. Read metadata and local indices on a worker.
 use super::*;
-use std::collections::HashMap;
+use serde::{Deserialize, Serialize};
+use std::collections::{BTreeMap, HashMap};
 use std::fs;
+use std::sync::Mutex;
 use std::sync::atomic::{AtomicUsize, Ordering};
 
-#[derive(Default, Debug)]
+#[derive(Clone, Default, Debug, Serialize, Deserialize)]
 struct Share {
     exclusive: u64,
     shared: u64,
 }
 
-#[derive(Default)]
+#[derive(Clone, Default, Serialize, Deserialize)]
 struct Report {
     rows: HashMap<String, Share>,
     exclusive: u64,
@@ -55,14 +57,13 @@ fn allocated(m: &fs::Metadata) -> u64 {
     }
 }
 
-fn measure(installs: Vec<(String, PathBuf)>, home: &Path, count: Arc<AtomicUsize>) -> Report {
+fn measure(installs: Folders, container: Option<&Path>, count: &AtomicUsize, cancelled: impl Fn() -> bool) -> Report {
     let mut report = Report::default();
     let mut keys = Vec::new();
     let mut roots = HashMap::<PathBuf, Vec<usize>>::new();
     let mut objects = HashMap::<PathBuf, Vec<usize>>::new();
     // Retained bases, incomplete profiles and unused objects also occupy disk space.
-    for name in ["Bases", "Library"] {
-        let path = home.join(name);
+    if let Some(path) = container {
         if path.is_dir() && !path.is_symlink() {
             if let Ok(dir) = path.canonicalize() {
                 roots.entry(dir).or_default();
@@ -114,8 +115,9 @@ fn measure(installs: Vec<(String, PathBuf)>, home: &Path, count: Arc<AtomicUsize
     for (root, owners) in &roots {
         let mut stack = vec![(root.clone(), false)];
         while let Some((path, downloading)) = stack.pop() {
-            if Arc::strong_count(&count) == 1 {
-                return report; // The picker dropped this scan.
+            if cancelled() {
+                report.partial = true;
+                return report;
             }
             if &path != root && roots.contains_key(&path) {
                 continue;
@@ -166,8 +168,14 @@ fn pooled_objects_are_shared_between_installations_only_and_downloads_stay_separ
     let a = home.join("Library/profiles/a");
     let b = home.join("Library/profiles/b");
     let count = Arc::new(AtomicUsize::new(0));
-    let scan =
-        || measure(vec![("a".into(), a.join("SquareEnix")), ("b".into(), b.join("SquareEnix"))], &home, count.clone());
+    let scan = || {
+        measure(
+            vec![("a".into(), a.join("SquareEnix")), ("b".into(), b.join("SquareEnix"))],
+            Some(&home.join("Library")),
+            &count,
+            || false,
+        )
+    };
     let shared = vec![1; 1024 * 1024];
     let single = vec![2; 2 * 1024 * 1024];
     for root in [&a, &b] {
@@ -201,24 +209,253 @@ fn pooled_objects_are_shared_between_installations_only_and_downloads_stay_separ
     Ok(())
 }
 
-#[derive(Default)]
+type Folders = Vec<(String, PathBuf)>;
+
+#[test]
+fn interrupted_download_only_recounts_the_affected_installation() -> anyhow::Result<()> {
+    let temp = std::env::temp_dir().join(format!("vana-parts-{}", std::process::id()));
+    let path = temp.join("sizes.json");
+    let a = temp.join("first");
+    let b = temp.join("second");
+    for game in [&a, &b] {
+        fs::create_dir_all(game.join("FINAL FANTASY XI"))?;
+        fs::write(game.join("FINAL FANTASY XI/game.dat"), vec![1; 1024 * 1024])?;
+    }
+    let folders = vec![("a".into(), a.clone()), ("b".into(), b.clone())];
+    let count = Arc::new(AtomicUsize::new(0));
+    let cache = Cache::new(path);
+    let read = || cache.read(folders.clone(), &temp, &count);
+    assert_eq!(size(read().total()), "2.0 MiB");
+    // Outside edits to B are deliberately invisible until the user requests a scan.
+    fs::write(b.join("FINAL FANTASY XI/game.dat"), vec![1; 3 * 1024 * 1024])?;
+    let download = cache.writing(&a);
+    fs::create_dir_all(a.join(".download"))?;
+    fs::write(a.join(".download/patch.part"), vec![2; 1024 * 1024])?;
+    drop(download);
+    let partial = read();
+    let install = cache.writing(&a);
+    fs::rename(a.join(".download/patch.part"), a.join("FINAL FANTASY XI/new.dat"))?;
+    drop(install);
+    let installed = read();
+    fs::remove_dir_all(temp)?;
+    assert_eq!(size(partial.downloads), "1.0 MiB");
+    assert_eq!(size(partial.total()), "3.0 MiB");
+    assert_eq!(installed.downloads, 0);
+    assert_eq!(size(installed.rows["a"].exclusive), "2.0 MiB");
+    assert_eq!(size(installed.total()), "3.0 MiB");
+    Ok(())
+}
+
+#[test]
+fn refresh_sizes_recounts_external_changes() -> anyhow::Result<()> {
+    let dir = std::env::temp_dir().join(format!("vana-refresh-{}", std::process::id()));
+    let path = dir.join("sizes.json");
+    let game = dir.join("FINAL FANTASY XI");
+    fs::create_dir_all(&game)?;
+    let folders = vec![("a".into(), dir.clone())];
+    let count = Arc::new(AtomicUsize::new(0));
+    let cache = Arc::new(Cache::new(path));
+    let read = || cache.read(folders.clone(), &dir, &count);
+    fs::write(game.join("test.dat"), vec![1; 1024 * 1024])?;
+    assert_eq!(size(read().total()), "1.0 MiB");
+    fs::write(game.join("external.dat"), vec![1; 1024 * 1024])?;
+    assert_eq!(size(read().total()), "1.0 MiB");
+    let mut usage = Usage { cache: cache.clone(), ..Default::default() };
+    usage.refresh();
+    let latest = read();
+    fs::remove_dir_all(dir)?;
+    assert_eq!(size(latest.total()), "2.0 MiB");
+    Ok(())
+}
+
+// A library is one unit because a second profile can change the first one's
+// exclusive space. A standalone installation has no such dependency.
+#[derive(Serialize, Deserialize)]
+struct Snapshot {
+    root: PathBuf,
+    folders: Folders,
+    report: Report,
+}
+
+pub(super) struct Cache {
+    path: PathBuf,
+    // Only workers take the scan lock. Installers can interrupt a scan without waiting for it.
+    scan: Mutex<()>,
+    writers: Mutex<usize>,
+    revision: AtomicUsize,
+}
+
+impl Cache {
+    pub(super) fn new(path: PathBuf) -> Self {
+        Self { path, scan: Mutex::new(()), writers: Mutex::new(0), revision: AtomicUsize::new(0) }
+    }
+
+    fn load(&self) -> Vec<Snapshot> {
+        fs::read(&self.path).ok().and_then(|b| serde_json::from_slice(&b).ok()).unwrap_or_default()
+    }
+
+    fn save(&self, sections: &[Snapshot]) {
+        if self.path.as_os_str().is_empty() {
+            return;
+        }
+        let temp = self.path.with_extension("tmp");
+        let write = || -> anyhow::Result<()> {
+            fs::create_dir_all(self.path.parent().unwrap())?;
+            fs::write(&temp, serde_json::to_vec(sections)?)?;
+            fs::rename(&temp, &self.path)?;
+            Ok(())
+        };
+        if let Err(e) = write() {
+            let _ = fs::remove_file(&self.path);
+            log::warn!("Could not save installation sizes: {e}");
+        }
+    }
+
+    // Forget the old figures before the first write. Even if Android kills
+    // the download, the next visit includes any partial files left behind.
+    fn writing(&self, changed: &Path) -> Change<'_> {
+        let mut writers = self.writers.lock().unwrap();
+        *writers += 1;
+        self.revision.fetch_add(1, Ordering::Release);
+        let root = changed.canonicalize().unwrap_or_else(|_| changed.to_owned());
+        let mut sections = self.load();
+        sections.retain(|s| !root.starts_with(&s.root) && !s.root.starts_with(&root));
+        self.save(&sections);
+        Change(self)
+    }
+
+    fn read(&self, mut folders: Folders, home: &Path, count: &AtomicUsize) -> Report {
+        let _scan = self.scan.lock().unwrap();
+        let revision = self.revision.load(Ordering::Acquire);
+        let cancelled = || revision != self.revision.load(Ordering::Acquire);
+        let mut saved = self.load();
+        let mut sections = Vec::new();
+        let mut result = Report::default();
+        let full = |path: PathBuf| path.canonicalize().unwrap_or(path);
+        let library = home.join("Library");
+        let bases = home.join("Bases");
+        let mut groups = BTreeMap::<PathBuf, Folders>::new();
+        for root in [&library, &bases] {
+            if root.is_dir() && !root.is_symlink() {
+                groups.entry(full(root.clone())).or_default();
+            }
+        }
+        let library = full(library);
+        let bases = full(bases);
+        folders.sort_unstable();
+        for (key, path) in folders {
+            let dir = full(path);
+            let root = if dir.starts_with(&bases) {
+                &bases
+            } else if let Some(parent) = dir.parent().filter(|_| horizon::managed(&dir.join("FINAL FANTASY XI"))) {
+                if library::is_profile(parent) { parent.ancestors().nth(2).unwrap() } else { parent }
+            } else {
+                &dir
+            };
+            groups.entry(root.to_owned()).or_default().push((key, dir));
+        }
+        let mut changed = groups.len() != saved.len();
+        for (root, folders) in groups {
+            if cancelled() {
+                return Report { partial: true, ..Default::default() };
+            }
+            let report = if let Some(i) =
+                saved.iter().position(|s| s.root == root && s.folders == folders && !s.report.partial)
+            {
+                saved.swap_remove(i).report
+            } else {
+                changed = true;
+                let container = (root == library || root == bases).then_some(root.as_path());
+                measure(folders.clone(), container, count, cancelled)
+            };
+            result.exclusive += report.exclusive;
+            result.shared += report.shared;
+            result.downloads += report.downloads;
+            result.other += report.other;
+            result.partial |= report.partial;
+            result.rows.extend(report.rows.clone());
+            if !report.partial {
+                sections.push(Snapshot { root, folders, report });
+            }
+        }
+        let writers = self.writers.lock().unwrap();
+        if changed && *writers == 0 && !cancelled() {
+            self.save(&sections);
+        }
+        result
+    }
+}
+
+pub(in crate::client) struct Change<'a>(&'a Cache);
+
+impl Drop for Change<'_> {
+    fn drop(&mut self) {
+        let mut writers = self.0.writers.lock().unwrap();
+        *writers -= 1;
+        self.0.revision.fetch_add(1, Ordering::Release);
+    }
+}
+
+#[cfg(target_os = "android")]
+static CACHE: std::sync::LazyLock<Arc<Cache>> =
+    std::sync::LazyLock::new(|| Arc::new(Cache::new(config::data_dir().join("installation-sizes-v1.json"))));
+
+#[cfg(target_os = "android")]
+pub(in crate::client) fn changing(root: &Path) -> Change<'static> {
+    CACHE.writing(root)
+}
+
 pub(super) struct Usage {
+    pub(super) cache: Arc<Cache>,
+    revision: usize,
     count: Arc<AtomicUsize>,
     worker: Option<JoinHandle<Report>>,
     report: Option<Report>,
 }
 
+impl Default for Usage {
+    fn default() -> Self {
+        #[cfg(target_os = "android")]
+        let cache = CACHE.clone();
+        #[cfg(not(target_os = "android"))]
+        let cache = Arc::new(Cache::new(PathBuf::new()));
+        let revision = cache.revision.load(Ordering::Acquire);
+        Self { cache, revision, count: Default::default(), worker: None, report: None }
+    }
+}
+
 impl Usage {
-    pub(super) fn update(&mut self, ctx: &egui::Context, folders: impl FnOnce() -> Vec<(String, PathBuf)>) {
+    pub(super) fn refresh(&mut self) {
+        let _lock = self.cache.writers.lock().unwrap();
+        self.cache.revision.fetch_add(1, Ordering::Release);
+        let _ = fs::remove_file(&self.cache.path);
+        self.report = None;
+    }
+
+    pub(super) fn changed(&self) -> bool {
+        self.revision != self.cache.revision.load(Ordering::Acquire)
+    }
+
+    pub(super) fn update(&mut self, ctx: &egui::Context, folders: impl FnOnce() -> Folders) {
+        let revision = self.cache.revision.load(Ordering::Acquire);
+        if self.revision != revision {
+            self.revision = revision;
+            self.worker = None;
+            self.report = None;
+        }
         if self.report.is_some() {
             return;
         }
         if self.worker.is_none() {
             let dirs = folders();
+            self.count = Default::default();
             let count = self.count.clone();
             let home = folder_pick::storage_root().join("Game/Vana");
-            self.worker =
-                std::thread::Builder::new().name("game-storage".into()).spawn(move || measure(dirs, &home, count)).ok();
+            let cache = self.cache.clone();
+            self.worker = std::thread::Builder::new()
+                .name("game-storage".into())
+                .spawn(move || cache.read(dirs, &home, &count))
+                .ok();
         }
         if self.worker.as_ref().is_some_and(|w| !w.is_finished()) {
             ctx.request_repaint_after(std::time::Duration::from_millis(250));

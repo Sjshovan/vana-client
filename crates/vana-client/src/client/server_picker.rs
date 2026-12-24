@@ -16,6 +16,8 @@ use std::{
     sync::Arc,
     thread::JoinHandle,
 };
+#[cfg(target_os = "android")]
+pub(super) use storage::changing as changing_files;
 
 pub(super) const HORIZON: &str = "play.horizonxi.com";
 const RETAIL: &str = "PlayOnline";
@@ -509,9 +511,6 @@ impl Picker {
         }
     }
     fn enter(&mut self, page: Page) {
-        if page == Page::Busy {
-            self.storage = Default::default();
-        }
         self.page = page;
         self.states.clear();
         self.meter = Default::default();
@@ -802,6 +801,24 @@ impl Picker {
         (complete || cfg.server_game_dirs.contains_key(&p.key())).then_some((dir, complete))
     }
 
+    fn update_sizes(&mut self, ctx: &egui::Context, cfg: &Config, installed: Option<&PathBuf>) {
+        self.storage.update(ctx, || {
+            let mut folders: Vec<_> = self
+                .private
+                .iter()
+                .chain(std::iter::once(&self.retail))
+                .filter_map(|p| Self::installation(cfg, p).map(|(dir, _)| (p.key(), dir)))
+                .collect();
+            // A completed install will be linked by Action::Use on the next frame.
+            if let Some(dir) = installed {
+                let key = self.chosen.key();
+                folders.retain(|(k, _)| *k != key);
+                folders.push((key, dir.clone()));
+            }
+            folders
+        });
+    }
+
     fn content(&mut self, ui: &mut Ui, u: f32, cfg: &Config) -> Action {
         match self.page {
             Page::Dashboard => unreachable!(),
@@ -850,7 +867,7 @@ impl Picker {
                     }
                 }
                 if !verify && self.storage.ready() && self.nav.button(ui, u, "Refresh sizes", "") {
-                    self.storage = Default::default();
+                    self.storage.refresh();
                 }
             }
             Page::Preferences => {
@@ -1380,6 +1397,13 @@ impl Picker {
                         .unwrap()
                         .join()
                         .unwrap_or_else(|_| Err(anyhow::anyhow!("Installation stopped.")));
+                    if self.storage.changed() {
+                        let installed = match &result {
+                            Ok(Finished::Ready(dir)) => Some(dir),
+                            _ => None,
+                        };
+                        self.update_sizes(ui.ctx(), cfg, installed);
+                    }
                     match result {
                         Ok(Finished::Profile(p, plan)) => {
                             self.chosen = p;
@@ -1986,6 +2010,40 @@ mod tests {
                 );
             }
         }
+    }
+
+    #[test]
+    fn installation_sizes_survive_reopening_on_another_server() -> anyhow::Result<()> {
+        let root = std::env::temp_dir().join(format!("vana-reopen-{}", std::process::id()));
+        let game = root.join("FINAL FANTASY XI");
+        std::fs::create_dir_all(&game)?;
+        for f in ["VTABLE.DAT", "FTABLE.DAT", "FFXiMain.dll"] {
+            std::fs::write(game.join(f), vec![1; 1024 * 1024])?;
+        }
+        let mut cfg = Config { game_dir: root.clone(), ..Default::default() };
+        let profile = horizon_profile();
+        cfg.server_game_dirs.insert(profile.key(), root.clone());
+        let open = |cfg: &Config| {
+            let mut picker = Picker::dashboard(cfg);
+            picker.storage.cache = Arc::new(storage::Cache::new(root.join("sizes.json")));
+            picker.enter(Page::Library);
+            let until = std::time::Instant::now() + std::time::Duration::from_secs(3);
+            loop {
+                let labels = screen_text(&mut picker, cfg);
+                if labels.iter().any(|t| t == "Refresh sizes") || std::time::Instant::now() >= until {
+                    break labels;
+                }
+                std::thread::sleep(std::time::Duration::from_millis(10));
+            }
+        };
+        assert!(open(&cfg).iter().any(|t| t == "3.0 MiB on disk"));
+        // An external change must wait for Refresh sizes, even across a server switch.
+        std::fs::write(game.join("extra.dat"), vec![0; 1024 * 1024])?;
+        cfg.select_connection(&profile, root.clone(), None);
+        let labels = open(&cfg);
+        std::fs::remove_dir_all(root)?;
+        assert!(labels.iter().any(|t| t == "3.0 MiB on disk"), "{labels:?}");
+        Ok(())
     }
 
     #[test]

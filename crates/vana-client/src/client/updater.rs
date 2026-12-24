@@ -562,6 +562,8 @@ impl UpdateUi {
                     let total_files = plan.todo.len();
                     let total_bytes: u64 = plan.todo.iter().map(|t| t.2).sum();
                     let version = plan.server.version.clone();
+                    #[cfg(target_os = "android")]
+                    let _storage = super::server_picker::changing_files(&root);
                     crate::patch::apply(&root, &plan, 4, &|f, b| {
                         set(Progress {
                             label: "Updating game files".into(),

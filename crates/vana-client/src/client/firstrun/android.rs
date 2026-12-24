@@ -91,6 +91,8 @@ pub fn wipe_install_dir(game_dir: &Path, allow_non_default: bool) -> std::io::Re
     if !game_dir.is_dir() {
         return Ok(());
     }
+    #[cfg(target_os = "android")]
+    let _storage = crate::client::server_picker::changing_files(game_dir);
     for entry in std::fs::read_dir(game_dir)? {
         let entry = entry?;
         let path = entry.path();

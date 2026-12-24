@@ -125,13 +125,7 @@ impl Picker {
                 p.text(point(left, 32.), Align2::LEFT_CENTER, section, FontId::proportional(18. * u), SKY);
                 let line = Stroke::new(0.8 * u, C::from_rgb(39, 63, 85));
                 if page == Page::Library {
-                    self.storage.update(ctx, || {
-                        self.private
-                            .iter()
-                            .chain(std::iter::once(&self.retail))
-                            .filter_map(|p| Self::installation(cfg, p).map(|(dir, _)| (p.key(), dir)))
-                            .collect()
-                    });
+                    self.update_sizes(ctx, cfg, None);
                     self.storage.draw(&p, Rect::from_min_max(point(20., 72.), point(split - 14., 230.)), u);
                 }
                 if page == Page::Busy

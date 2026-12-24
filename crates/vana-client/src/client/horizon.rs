@@ -229,6 +229,8 @@ fn restore_local(root: &Path, sources: &[PathBuf], progress: &Progress) -> Resul
     if missing.is_empty() {
         return Ok(false);
     }
+    #[cfg(target_os = "android")]
+    let _storage = super::server_picker::changing_files(root);
     progress.note("Checking for matching files on this device…".into());
     let candidates: Vec<_> = sources
         .iter()
@@ -777,6 +779,8 @@ pub(super) fn managed_install(
 ) -> Result<PathBuf> {
     let mut state = state(root, source)?;
     ensure!(matches_owner(&state, host), "Server folder in use");
+    #[cfg(target_os = "android")]
+    let _storage = super::server_picker::changing_files(root);
     fs::create_dir_all(root)?;
     state.server = host.into();
     state.pending = Some(1);
@@ -1106,6 +1110,8 @@ fn run_install(
                 || b <= plan.current.build && plan.current.source == DREAMS_SOURCE && first.build == 1),
         "Different pending update"
     );
+    #[cfg(target_os = "android")]
+    let _storage = super::server_picker::changing_files(root);
     fs::create_dir_all(root)?;
     progress.check()?;
     let total: u64 = plan.items.iter().map(|a| a.size).sum();
