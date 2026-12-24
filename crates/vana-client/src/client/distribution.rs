@@ -22,7 +22,7 @@ pub(super) const CAT: &str = crate::config::CATSEYE;
 pub(super) const EDEN: &str = crate::config::EDEN;
 const ORIGIN: &str = "https://launcher.catseyexi.com";
 const PARALLEL: usize = 4;
-const MAX_CHANGES: usize = 4096;
+const BASE_THRESHOLD: usize = 4096;
 const FFXI: &str = "SquareEnix/FINAL FANTASY XI";
 // Only the verified build 535 data pack is supported by the offline check.
 const EDEN_HASH: &str = "35e87170c5c344eff62e08a7b6a59f6b51cd6988353013e88b542103b1cd9722";
@@ -414,7 +414,16 @@ fn sync_assets(
         Ok(())
     })?;
     let missing = missing.into_inner().unwrap();
-    if missing.len() > MAX_CHANGES {
+    // A large difference justifies trying Square Enix once. Once a completed
+    // base has participated in this comparison, fetch the entire remainder
+    // through the same rate-limited client, regardless of how old the server is.
+    if missing.len() > BASE_THRESHOLD
+        && !sources.iter().any(|(game, _)| {
+            (game.parent().is_some_and(crate::dat::library::is_base)
+                || (!horizon::managed(game) && game.join(crate::patch::STAMP_FILE).is_file()))
+                && super::firstrun::install_complete(game)
+        })
+    {
         return Err(NeedBase(missing.len()).into());
     }
     let downloaded = AtomicUsize::new(0);
@@ -440,7 +449,7 @@ fn prepare_sources(
     base: Option<impl FnOnce() -> Result<PathBuf>>,
 ) -> Result<Vec<PathBuf>> {
     if sources.is_empty()
-        && count > MAX_CHANGES
+        && count > BASE_THRESHOLD
         && let Some(install) = base
     {
         sources.push(install()?);
@@ -453,7 +462,7 @@ struct NeedBase(usize);
 
 impl std::fmt::Display for NeedBase {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        write!(f, "{} files missing. Update the original game or choose a more recent base first.", self.0)
+        write!(f, "{} files missing. Finish or repair the Square Enix base to continue.", self.0)
     }
 }
 impl std::error::Error for NeedBase {}
@@ -935,6 +944,67 @@ mod tests {
     }
 
     #[test]
+    fn large_difference_continues_after_one_base_and_reuses_it_next_time() -> Result<()> {
+        use crate::dat::library;
+        let temp = std::env::temp_dir().join(format!("vana-large-diff-{}", std::process::id()));
+        let home = temp.join("Game/Vana");
+        let base = home.join("Bases").join(CAT);
+        let game = library::game_path(&base);
+        let dest = home.join("Library/profiles").join(CAT).join(FFXI);
+        let other = temp.join("other/FINAL FANTASY XI");
+        fs::create_dir_all(&dest)?;
+        fs::create_dir_all(&other)?;
+        let mut files = Assets::new();
+        for i in 0..4098 {
+            files.insert(
+                format!("ROM/{}/{}.DAT", i / 128, i % 128),
+                Asset { url: String::new(), tag: "a9993e".into(), verified: false },
+            );
+        }
+        let downloaded = AtomicUsize::new(0);
+        let compare = |local: &[PathBuf]| {
+            sync(&dest, local, &files, PARALLEL, &Progress::default(), |name, _, _| {
+                assert_ne!(name, "ROM/0/0.DAT");
+                downloaded.fetch_add(1, Ordering::Relaxed);
+                Ok(())
+            })
+        };
+        let mut bases = 0;
+        with_base(
+            vec![other],
+            Some(|| {
+                assert_eq!(downloaded.load(Ordering::Relaxed), 0);
+                bases += 1;
+                fs::create_dir_all(game.join("ROM/0"))?;
+                for file in ["VTABLE.DAT", "FTABLE.DAT", "FFXiMain.dll", crate::patch::STAMP_FILE, "ROM/0/0.DAT"] {
+                    fs::write(game.join(file), b"abc")?;
+                }
+                library::pool_base(&base, |_, _| Ok(()))?;
+                Ok(game.clone())
+            }),
+            compare,
+        )?;
+        assert_eq!(bases, 1);
+        assert_eq!(downloaded.swap(0, Ordering::Relaxed), 4097);
+        with_base(vec![game.clone()], Some(|| panic!("base already installed")), compare)?;
+        assert_eq!(downloaded.load(Ordering::Relaxed), 4097);
+        // An interrupted base must not authorise bulk downloads. A smaller
+        // remainder can still proceed directly, including exactly 4,096 files.
+        fs::write(base.join(".vana-installing"), b"unfinished")?;
+        assert!(compare(std::slice::from_ref(&game)).unwrap_err().is::<NeedBase>());
+        assert_eq!(downloaded.load(Ordering::Relaxed), 4097);
+        files.pop_last();
+        let direct = AtomicUsize::new(0);
+        sync(&dest, &[], &files, PARALLEL, &Progress::default(), |_, _, _| {
+            direct.fetch_add(1, Ordering::Relaxed);
+            Ok(())
+        })?;
+        assert_eq!(direct.load(Ordering::Relaxed), 4096);
+        fs::remove_dir_all(temp)?;
+        Ok(())
+    }
+
+    #[test]
     fn too_many_missing_files_trigger_one_base_then_retry() -> Result<()> {
         let mut attempts = 0;
         let other = PathBuf::from("other");
@@ -959,7 +1029,7 @@ mod tests {
         let unused = || -> Result<PathBuf> { panic!("unnecessary base download") };
         assert_eq!(prepare_sources(vec![], 66_109, Some(|| Ok(base.clone())))?, vec![base.clone()]);
         assert_eq!(prepare_sources(vec![base.clone()], 66_109, Some(unused))?, vec![base]);
-        assert!(prepare_sources(vec![], MAX_CHANGES, Some(unused))?.is_empty());
+        assert!(prepare_sources(vec![], BASE_THRESHOLD, Some(unused))?.is_empty());
         // A partial or complete target is resumable in place.
         assert!(prepare_sources(vec![], 66_109, None::<fn() -> Result<PathBuf>>)?.is_empty());
         Ok(())
