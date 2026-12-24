@@ -178,14 +178,16 @@ impl Picker {
                 let text_x = if self.logo.is_some() { 54. } else { 0. };
                 label(text_x, 22., left, "Vana Client", 24., C::WHITE);
                 label(text_x, 47., left, &VERSION, 14., MUTE);
-                label(
-                    w - 6.,
-                    33.,
+                let state = p.text(
+                    point(w - 6., 33.),
                     right,
                     if ready { "Ready to play" } else { "Setup required" },
-                    15.,
+                    FontId::proportional(15. * u),
                     if ready { SKY } else { GOLD },
                 );
+                if ready {
+                    status::ready_check(&p, state.left_center() - vec2(11., 0.) * u, 1.2 * u, SKY);
+                }
                 let big = w * 0.487;
                 let small = (w - big - 28.) * 0.5;
                 let hero = area(0., 65., big, 286.);
@@ -254,6 +256,53 @@ impl Picker {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn launcher_marks_only_ready_games_with_a_check_before_the_status() {
+        for size in [vec2(800., 400.), vec2(2340., 1080.)] {
+            for ready in [false, true] {
+                let ctx = egui::Context::default();
+                let cfg = Config::default();
+                let mut picker = Picker::dashboard(&cfg);
+                let mut draw = || {
+                    picker.ready_cache = Some((std::time::Instant::now(), ready));
+                    let input = egui::RawInput {
+                        screen_rect: Some(Rect::from_min_size(egui::Pos2::ZERO, size)),
+                        ..Default::default()
+                    };
+                    let mut frame = ctx.run_ui(input, |ui| {
+                        picker.home(ui.ctx(), &cfg);
+                    });
+                    frame.textures_delta.clear();
+                    frame.shapes
+                };
+                draw();
+                let shapes = draw();
+                let status = if ready { "Ready to play" } else { "Setup required" };
+                let rect = shapes
+                    .iter()
+                    .find_map(|s| match &s.shape {
+                        egui::Shape::Text(t) if t.galley.text() == status => Some(t.visual_bounding_rect()),
+                        _ => None,
+                    })
+                    .unwrap();
+                let has_check = shapes.iter().any(|s| match &s.shape {
+                    egui::Shape::Path(line) if line.points.len() == 3 => {
+                        let [a, b, c] = [line.points[0], line.points[1], line.points[2]];
+                        a.x < b.x
+                            && b.x < c.x
+                            && a.y < b.y
+                            && b.y > c.y
+                            && c.x < rect.left()
+                            && rect.left() - c.x < rect.height()
+                            && rect.y_range().contains(a.y)
+                    }
+                    _ => false,
+                });
+                assert_eq!(has_check, ready, "{status} at {size:?}");
+            }
+        }
+    }
 
     #[test]
     fn launcher_logo_sits_next_to_the_title_and_keeps_support_visible() {

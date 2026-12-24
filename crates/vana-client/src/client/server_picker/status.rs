@@ -1,6 +1,10 @@
 //! Local installation state only. No network traffic or full DAT scan while scrolling.
 use super::*;
 
+pub(super) fn ready_check(p: &egui::Painter, dot: egui::Pos2, u: f32, ink: C) {
+    p.line(vec![dot + vec2(-4., 0.) * u, dot + vec2(-1., 3.) * u, dot + vec2(4., -3.) * u], Stroke::new(1.8 * u, ink));
+}
+
 #[derive(Clone, Copy)]
 pub(super) enum FileState {
     Offline,
@@ -59,10 +63,7 @@ impl FileState {
         p.rect_filled(rect, 13. * u, bg);
         let dot = rect.left_center() + vec2(13., 0.) * u;
         if matches!(self, Self::Ready) {
-            p.line(
-                vec![dot + vec2(-4., 0.) * u, dot + vec2(-1., 3.) * u, dot + vec2(4., -3.) * u],
-                Stroke::new(1.8 * u, ink),
-            );
+            ready_check(p, dot, u, ink);
         } else {
             p.circle_filled(dot, 2.8 * u, ink);
         }
