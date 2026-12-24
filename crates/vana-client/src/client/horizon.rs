@@ -704,6 +704,7 @@ fn apply_overlays(root: &Path, writer: &mut Writer) -> Result<usize> {
 pub(super) enum Step {
     #[default]
     Idle,
+    Checking,
     Manifest,
     Compare,
     Changes,
@@ -733,6 +734,10 @@ pub(super) struct Progress {
     pub(super) message: Mutex<String>,
 }
 impl Progress {
+    pub(super) fn checking_updates(&self) -> bool {
+        self.transfer.lock().unwrap().step == Step::Checking
+    }
+
     pub(super) fn check(&self) -> Result<()> {
         ensure!(!self.cancel.load(Ordering::Relaxed), "Stopped. Check again to resume before playing.");
         Ok(())

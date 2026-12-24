@@ -190,7 +190,6 @@ fn add_manifest(map: &mut Assets, layer: &Layer, text: &str) -> Result<()> {
 }
 fn revisions(progress: &Progress) -> Result<Plan> {
     progress.check()?;
-    progress.report(Step::Manifest, 0, 0, "Checking CatsEyeXI updates".into());
     let bytes = CLIENT.fetch(&format!("{ORIGIN}/launcher/launcher.json"), &progress.cancel, |mut body| {
         Ok(body.with_config().limit(2 << 20).read_to_vec()?)
     })?;
@@ -199,10 +198,18 @@ fn revisions(progress: &Progress) -> Result<Plan> {
 
 fn lists(plan: &Plan, progress: &Progress) -> Result<Assets> {
     let mut map = Assets::new();
+    let checking = progress.checking_updates();
     for (index, layer) in plan.layers.iter().enumerate() {
         let group = layer.group;
         progress.check()?;
-        progress.report(Step::Manifest, index as u64, plan.layers.len() as u64, format!("Reading file list • {group}"));
+        if !checking {
+            progress.report(
+                Step::Manifest,
+                index as u64,
+                plan.layers.len() as u64,
+                format!("Reading file list • {group}"),
+            );
+        }
         let text = CLIENT.fetch(&layer.manifest_url(), &progress.cancel, |mut response| {
             let mut text = String::new();
             let size = flate2::read::GzDecoder::new(response.as_reader().take(8 << 20))
@@ -531,7 +538,10 @@ fn needs_changes(
     let index = Index::open(&game)?;
     let done = AtomicUsize::new(0);
     let total = work.len() as u64;
-    progress.report(Step::Compare, 0, total, "Checking installed files".into());
+    let checking = progress.checking_updates();
+    if !checking {
+        progress.report(Step::Compare, 0, total, "Checking installed files".into());
+    }
     parallel(&work, PARALLEL, progress, |_, (name, asset, checked)| {
         let rel = Path::new(name);
         let known = index.lookup(rel);
@@ -546,8 +556,10 @@ fn needs_changes(
             );
             checked.store(true, Ordering::Relaxed);
         }
-        let n = done.fetch_add(1, Ordering::Relaxed) + 1;
-        progress.report(Step::Compare, n as u64, total, format!("{n} / {total} files checked"));
+        if !checking {
+            let n = done.fetch_add(1, Ordering::Relaxed) + 1;
+            progress.report(Step::Compare, n as u64, total, format!("{n} / {total} files checked"));
+        }
         Ok(())
     })?;
     progress.check()?;

@@ -744,6 +744,20 @@ impl Picker {
         candidates
     }
 
+    fn begin_update_check(&mut self) {
+        self.progress = Default::default();
+        self.progress.report(horizon::Step::Checking, 0, 0, "Checking for updates…".into());
+    }
+
+    fn begin_catseye(&mut self, check: bool) {
+        if check {
+            self.begin_update_check();
+        } else {
+            self.progress = Default::default();
+            self.progress.report(horizon::Step::Manifest, 0, 0, "Checking CatsEyeXI updates".into());
+        }
+    }
+
     fn install_catseye(&mut self, cfg: &Config, dest: Option<PathBuf>, request: Request) {
         let root = dest.unwrap_or_else(|| self.catseye_update_root(cfg));
         let base = self.base_dir();
@@ -755,10 +769,9 @@ impl Picker {
                 || std::fs::read_dir(&base).is_ok_and(|mut d| d.next().is_none()));
         let installed = horizon::installed_source(&root.join("SquareEnix")).as_deref() == Some("catseye:main")
             && target.join("VTABLE.DAT").is_file();
-        self.progress = Default::default();
+        self.begin_catseye(installed && request != Request::Repair);
         let progress = self.progress.clone();
         let base_progress = Arc::new(crate::install::Progress::default());
-        progress.report(horizon::Step::Manifest, 0, 0, "Checking CatsEyeXI updates".into());
         if can_bootstrap {
             progress.deferred_base.store(installed || !sources.is_empty(), std::sync::atomic::Ordering::Relaxed);
             self.base = Some(base_progress.clone())
@@ -1875,6 +1888,24 @@ mod tests {
         assert!(finished.iter().any(|t| t == "Check for updates"), "{finished:?}");
         assert_eq!(cfg.server, distribution::CAT);
         Ok(())
+    }
+
+    #[test]
+    fn checking_installed_catseye_shows_no_installer_until_changes_are_needed() {
+        let cfg = Config::default();
+        let mut p = Picker::dashboard(&cfg);
+        p.chosen = preset("CatsEyeXI", distribution::CAT);
+        p.begin_catseye(true);
+        p.base = Some(Default::default());
+        p.progress.deferred_base.store(true, std::sync::atomic::Ordering::Relaxed);
+        p.enter(Page::Busy);
+        let labels = screen_text(&mut p, &cfg);
+        assert!(labels.iter().any(|t| t == "Checking for updates…"), "{labels:?}");
+        assert!(!labels.iter().any(|t| t.starts_with("Step ") || t == "Verify installation"));
+        assert!(labels.iter().any(|t| t == "Stop"));
+        p.progress.report(horizon::Step::Changes, 1, 3, "Downloading changes".into());
+        let labels = screen_text(&mut p, &cfg);
+        assert!(labels.iter().any(|t| t == "Download server changes"));
     }
 
     #[test]

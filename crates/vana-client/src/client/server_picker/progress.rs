@@ -164,7 +164,7 @@ impl Monitor {
             Step::Extract => (ZIP, 1),
             Step::Validate => (ZIP, 2),
             Step::Cleanup => (ZIP, 3),
-            Step::Idle => return None,
+            Step::Idle | Step::Checking => return None,
         };
         Some(Status {
             steps,

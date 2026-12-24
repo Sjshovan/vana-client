@@ -119,11 +119,10 @@ impl Picker {
 
     pub(super) fn check(&mut self, root: PathBuf, source: String, request: Request, sources: Vec<PathBuf>) {
         let host = self.chosen.host.clone();
-        self.progress = Default::default();
+        self.begin_update_check();
         let progress = self.progress.clone();
         self.go(Page::Busy);
         self.worker = Some(self.monitor().spawn(move || {
-            progress.note("Checking for updates…".into());
             let plan = horizon::plan_for(root, &source, request == Request::Repair, &sources, &progress)?;
             plan.check_host(&host)?;
             progress.check()?;
