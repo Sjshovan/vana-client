@@ -101,6 +101,9 @@ impl Picker {
         Action::Stay
     }
     pub(super) fn home(&mut self, ctx: &egui::Context, cfg: &Config) -> Action {
+        // The installed APK cannot change during this process. Read it once, off the frame loop.
+        static VERSION: std::sync::LazyLock<String> =
+            std::sync::LazyLock::new(|| format!("v{}", crate::client::updater::running_client_version()));
         if self.logo.is_none() {
             self.logo = texture(ctx, "Vana Client", include_bytes!("../../../assets/icon-256.png"));
         }
@@ -160,7 +163,9 @@ impl Picker {
                     let uv = Rect::from_min_max(pos2(0., 0.), pos2(1., 1.));
                     p.image(logo.id(), area(0., 10., 44., 44.), uv, C::WHITE);
                 }
-                label(if self.logo.is_some() { 54. } else { 0. }, 32., left, "Vana Client", 25., C::WHITE);
+                let text_x = if self.logo.is_some() { 54. } else { 0. };
+                label(text_x, 22., left, "Vana Client", 24., C::WHITE);
+                label(text_x, 47., left, &VERSION, 14., MUTE);
                 label(
                     w - 6.,
                     33.,
@@ -267,6 +272,10 @@ mod tests {
                     .expect("launcher label")
             };
             let title = label("Vana Client");
+            let version = label(&format!("v{}", crate::client::updater::running_client_version()));
+            assert!((version.left() - title.left()).abs() < 3. * size.y / 400.);
+            assert!(version.top() > title.bottom() && version.bottom() < 65. * size.y / 400.);
+            assert!(version.right() < label("Setup required").left());
             let support = label("Support on Ko-fi");
             let logo = shapes
                 .iter()

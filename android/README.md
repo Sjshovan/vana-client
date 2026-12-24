@@ -66,13 +66,15 @@ CI (`.github/workflows/android.yml`) builds a debug-signed APK unless the reposi
 
 `release/build-android-apk.sh` cross-compiles `libvana_client.so` (NDK 27, `cargo-ndk`) and packages the APK with Gradle as `target/assets/vana-client-android-aarch64.apk`; `VANA_ANDROID_APK_VARIANT=release` builds the signed release. Game files are never part of the APK.
 
-Set `VANA_ANDROID_RELEASE_TAG=android-v1.0.14-rc4` when packaging locally so the APK's `versionName` matches the GitHub tag (the title **Update** window compares against those tags).
+The launcher shows the installed APK's `versionName` under **Vana Client**. In [gradle.properties](gradle.properties), `vanaVersionBase` sets the Android version line and `vanaVersionCode` sets the fork build number. For example, base `1.0.17` and build `41` produce `1.0.17-sj41` with Android version code `41`. Increase the build number for each new distributed APK, including when changing the base version.
+
+For a tagged build, set `VANA_ANDROID_RELEASE_TAG=android-v1.0.17-sj41`. The APK uses the tag without `android-v` as its version name. A trailing `-sj<number>` also sets the numeric version code. Other tag formats use the configured build number. Keep the same application ID and signing key for in-place updates.
 
 ### GitHub Actions
 
 **Actions → Android → Run workflow** (default branch `android`):
 
-- **release_tag** — required. Use `android-v1.0.15-rc5`, or just `1.0.15-rc5` (the workflow adds the `android-v` prefix). Sets `versionName` to match and titles the release **Android 1.0.15-rc5**.
+- **release_tag** — required. Use `android-v1.0.17-sj41`, or just `1.0.17-sj41` (the workflow adds the `android-v` prefix). Sets `versionName` to match and titles the release **Android 1.0.17-sj41**.
 - **publish** — creates or updates a GitHub Release and attaches the APK (re-upload replaces the file on an existing tag).
 - **prerelease** — leave on for release candidates.
 

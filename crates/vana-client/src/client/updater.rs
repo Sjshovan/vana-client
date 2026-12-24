@@ -1096,6 +1096,9 @@ mod tests {
 
     #[test]
     fn android_release_tags_compare() {
+        assert!(newer_client("android-v1.0.17-sj41", "1.0.17-sj40"));
+        assert!(!newer_client("android-v1.0.17-sj40", "1.0.17-sj41"));
+        assert!(newer_client("android-v1.0.17-sj100", "1.0.17-sj99"));
         assert_eq!(release_tag_version("android-v1.0.14-rc4"), "1.0.14-rc4");
         assert!(newer_client("android-v1.0.14-rc4", "1.0.14-rc3"));
         assert!(!newer_client("android-v1.0.14-rc3", "1.0.14-rc4"));
