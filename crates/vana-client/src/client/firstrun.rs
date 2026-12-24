@@ -622,7 +622,18 @@ pub(super) fn spawn_install<T: Send + 'static>(
 pub(super) fn run(game_dir: &Path, p: &Arc<Progress>) -> Result<()> {
     #[cfg(target_os = "android")]
     let _storage = super::server_picker::changing_files(game_dir);
-    run_steps(game_dir, || install_base(game_dir, p), |root| update_base(root, p))
+    run_steps(
+        game_dir,
+        || install_base(game_dir, p),
+        |root| update_base(root, p),
+        |done, total| {
+            if done == 0 {
+                p.begin(crate::install::BaseStep::Share, "Sharing game files", total as u64);
+            }
+            set(p, format!("Sharing game files ({done} of {total})"), done as u64, total as u64);
+            Ok(())
+        },
+    )
 }
 
 pub(super) fn ready_to_patch(game_dir: &Path) -> bool {
@@ -651,11 +662,16 @@ fn run_steps(
     game_dir: &Path,
     install: impl FnOnce() -> Result<()>,
     update: impl FnOnce(&Path) -> Result<()>,
+    progress: impl FnMut(usize, usize) -> Result<()>,
 ) -> Result<()> {
     let dl = game_dir.join(".download");
     std::fs::create_dir_all(&dl).with_context(|| dl.display().to_string())?;
     let marker = game_dir.join(MARKER);
+    let patched = dl.join(".vana-patched");
     if !ready_to_patch(game_dir) {
+        if patched.try_exists()? {
+            std::fs::remove_file(&patched)?;
+        }
         std::fs::write(&marker, b"")?;
         install()?;
     }
@@ -663,7 +679,15 @@ fn run_steps(
     if std::fs::metadata(&marker)?.len() == 0 {
         std::fs::write(&marker, BASE_VERIFIED)?;
     }
-    update(&game_dir.join("FINAL FANTASY XI"))?;
+    if !patched.is_file() {
+        update(&game_dir.join("FINAL FANTASY XI"))?;
+    }
+    if crate::dat::library::is_base(game_dir) {
+        if !patched.is_file() {
+            std::fs::File::create_new(patched)?;
+        }
+        crate::dat::library::pool_base(game_dir, progress)?;
+    }
     std::fs::remove_dir_all(&dl).with_context(|| format!("removing {}", dl.display()))?;
     let _ = std::fs::remove_dir_all(game_dir.join(".staging"));
     std::fs::remove_file(marker)?;
@@ -707,6 +731,86 @@ mod tests {
     use super::*;
 
     #[test]
+    fn square_enix_base_and_server_share_only_matching_rom_files() -> Result<()> {
+        use crate::dat::{DatIndex, library};
+        use std::fs;
+        let home = std::env::temp_dir().join(format!("vana-first-{}", std::process::id())).join("Game/Vana");
+        let base = home.join("Bases/server.catseyexi.com");
+        let game = base.join("FINAL FANTASY XI");
+        let profile = home.join("Library/profiles/horizon");
+        fs::create_dir_all(profile.join("SquareEnix/FINAL FANTASY XI"))?;
+        let mut server = library::Writer::open(&profile)?;
+        let shared = Path::new("ROM/0/1.DAT");
+        let distinct = Path::new("ROM/0/2.DAT");
+        server.put(shared, &mut &b"common"[..])?;
+        server.put(distinct, &mut &b"private"[..])?;
+        server.commit()?;
+        run_steps(
+            &base,
+            || {
+                fs::create_dir_all(game.join("ROM/0"))?;
+                fs::write(game.join("VTABLE.DAT"), [1, 1])?;
+                fs::write(game.join("FTABLE.DAT"), [1, 0, 2, 0])?;
+                fs::write(game.join("FFXiMain.dll"), b"se")?;
+                fs::write(game.join(shared), b"old")?;
+                fs::write(game.join(distinct), b"retail")?;
+                fs::write(game.join("ROM/0/custom.DAT"), b"keep")?;
+                Ok(())
+            },
+            |root| Ok(fs::write(root.join(shared), b"common")?),
+            |_, _| Ok(()),
+        )?;
+        let retail = DatIndex::open_stock(&game)?;
+        assert_eq!(retail.path(0), server.lookup(shared));
+        assert_ne!(retail.path(1), server.lookup(distinct));
+        assert_eq!(retail.read(1)?, b"retail");
+        assert_eq!(fs::read(game.join("FFXiMain.dll"))?, b"se");
+        assert_eq!(fs::read(game.join("ROM/0/custom.DAT"))?, b"keep");
+        assert!(!game.join(shared).exists() && !game.join(distinct).exists());
+        assert!(install_complete(&game));
+        fs::remove_dir_all(home.parent().unwrap().parent().unwrap())?;
+        Ok(())
+    }
+
+    #[test]
+    fn stopped_sharing_resumes_without_another_extract_or_patch() -> Result<()> {
+        use crate::dat::library;
+        use std::fs;
+        let temp = std::env::temp_dir().join(format!("vana-checkpoint-{}", std::process::id()));
+        let dir = temp.join("Game/Vana/Bases/retail");
+        let game = library::game_path(&dir);
+        let name = Path::new("ROM/0/1.DAT");
+        let stopped = run_steps(
+            &dir,
+            || {
+                fs::create_dir_all(game.join("ROM/0"))?;
+                for file in ["VTABLE.DAT", "FTABLE.DAT", "FFXiMain.dll", "ROM/0/1.DAT"] {
+                    fs::write(game.join(file), b"file")?;
+                }
+                Ok(())
+            },
+            |_| Ok(()),
+            |_, _| anyhow::bail!("paused"),
+        );
+        assert_eq!(stopped.unwrap_err().to_string(), "paused");
+        assert!(ready_to_patch(&dir));
+        let retry = || run_steps(&dir, || panic!("unpacked twice"), |_| panic!("patched twice"), |_, _| Ok(()));
+        // Simulate a failed index write, then restart from disk.
+        let block = dir.join(".vana-rom.tmp");
+        fs::create_dir(&block)?;
+        assert!(retry().is_err());
+        assert_eq!(fs::read(game.join(name))?, b"file");
+        fs::remove_dir(block)?;
+        retry()?;
+        let object = library::Index::open(&game)?.lookup(name).unwrap();
+        assert_eq!(fs::read(object)?, b"file");
+        assert!(install_complete(&game));
+        assert!(!game.join(name).exists() && !library::needs_pooling(&dir));
+        fs::remove_dir_all(temp)?;
+        Ok(())
+    }
+
+    #[test]
     fn resumes_legacy_staged_patch_but_retries_incomplete_extraction() -> Result<()> {
         let dir = std::env::temp_dir().join(format!("vana-legacy-resume-{}", std::process::id()));
         let root = dir.join("FINAL FANTASY XI");
@@ -715,7 +819,7 @@ mod tests {
             std::fs::write(root.join(f), b"base")?;
         }
         std::fs::write(dir.join(MARKER), b"")?;
-        let retry = || run_steps(&dir, || anyhow::bail!("needs install"), |_| Ok(()));
+        let retry = || run_steps(&dir, || anyhow::bail!("needs install"), |_| Ok(()), |_, _| Ok(()));
         assert_eq!(retry().unwrap_err().to_string(), "needs install");
         std::fs::write(root.join("VTABLE.DAT.tmp2"), b"pending")?;
         std::fs::create_dir_all(dir.join(".staging"))?;
@@ -739,7 +843,7 @@ mod tests {
             std::fs::write(dir.join(".download").join(volume(1)), b"archive")?;
             Ok(())
         };
-        let stopped = run_steps(&dir, install, |_| anyhow::bail!("connection lost"));
+        let stopped = run_steps(&dir, install, |_| anyhow::bail!("connection lost"), |_, _| Ok(()));
         assert_eq!(stopped.unwrap_err().to_string(), "connection lost");
         assert!(incomplete(&root));
         assert!(dir.join(".download").join(volume(1)).is_file());
@@ -750,6 +854,7 @@ mod tests {
                 assert_eq!(path, root);
                 Ok(())
             },
+            |_, _| Ok(()),
         );
         let complete = install_complete(&root);
         std::fs::remove_dir_all(&dir)?;

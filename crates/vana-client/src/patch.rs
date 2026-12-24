@@ -14,6 +14,7 @@
 //! used; every new file is staged as `<name>.tmp2` and all of them are renamed into place at the end, so a
 //! stopped update leaves the old files whole and is picked up from the staged ones.
 
+use crate::dat::library;
 use anyhow::{Context, Result, anyhow, bail};
 use md5::{Digest, Md5};
 use std::io::{Read, Write};
@@ -707,6 +708,11 @@ fn source(root: &Path, p: &str) -> Result<PathBuf> {
     if is_ffximain(p) { Ok(crate::dat::ffximain(root)) } else { local(root, p) }
 }
 
+fn installed_file(root: &Path, index: &library::Index, p: &str) -> Result<PathBuf> {
+    let loose = source(root, p)?;
+    Ok(index.lookup(Path::new(p)).unwrap_or(loose))
+}
+
 /// Where an entry is written under `root`: FFXiMain.dll to the client's copy (dat::OWN_FFXIMAIN), the rest at its path.
 fn target(root: &Path, p: &str) -> Result<PathBuf> {
     writable(root, if is_ffximain(p) { crate::dat::OWN_FFXIMAIN } else { p })
@@ -934,7 +940,18 @@ pub fn plan(root: &Path, code: bool, full: bool) -> Result<Plan> {
 /// What one manifest file needs, in retail's order (states 0x385 .. 0x44c): with a version applied, a file with
 /// no newer line is taken as current unread; else the staged `.tmp2` is tried, then the file itself. Also the
 /// staged file when it matches nothing. `lags`: FFXiMain.dll is read anyway (`code_lags`, not retail).
+#[cfg(test)]
 fn check(root: &Path, e: &Entry, applied: Option<&str>, lags: bool) -> Result<((Action, u64), Option<PathBuf>)> {
+    check_indexed(root, &library::Index::open(root)?, e, applied, lags)
+}
+
+fn check_indexed(
+    root: &Path,
+    index: &library::Index,
+    e: &Entry,
+    applied: Option<&str>,
+    lags: bool,
+) -> Result<((Action, u64), Option<PathBuf>)> {
     let cur = e.versions.last().expect("entries have versions");
     if let Some(a) = applied
         && !(lags && is_ffximain(&e.path))
@@ -954,7 +971,7 @@ fn check(root: &Path, e: &Entry, applied: Option<&str>, lags: bool) -> Result<((
             _ => stale = target(root, &e.path).is_ok().then_some(tmp2),
         }
     }
-    let have = sig_of_path(&source(root, &e.path)?)?;
+    let have = sig_of_path(&installed_file(root, index, &e.path)?)?;
     if have.is_none() && e.attr == Attr::Option {
         return Ok(((Action::Current, 0), stale));
     }
@@ -966,6 +983,7 @@ fn plan_for(service: Service, root: &Path, code: bool, server: ServerVersion) ->
     let manifest = Session::open(service, server.host.as_deref(), applied)?.manifest()?;
     let entries = parse_manifest(&String::from_utf8_lossy(&manifest))?;
     let lags = !service.code && code && code_lags(root);
+    let index = library::Index::open(root)?;
     let next = std::sync::atomic::AtomicUsize::new(0);
     let found: std::sync::Mutex<Vec<(usize, Action, u64)>> = Default::default();
     let stale: std::sync::Mutex<Vec<PathBuf>> = Default::default();
@@ -977,7 +995,7 @@ fn plan_for(service: Service, root: &Path, code: bool, server: ServerVersion) ->
                     loop {
                         let i = next.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
                         let Some(e) = entries.get(i) else { return Ok(()) };
-                        let (d, old) = check(root, e, applied, lags)?;
+                        let (d, old) = check_indexed(root, &index, e, applied, lags)?;
                         found.lock().unwrap().push((i, d.0, d.1));
                         stale.lock().unwrap().extend(old);
                     }
@@ -1019,14 +1037,18 @@ fn write_atomic(path: &Path, data: &[u8]) -> Result<()> {
 }
 
 /// The new content of one file, checked against its manifest signature at every step.
-fn produce(s: &mut Session, root: &Path, e: &Entry, a: Action) -> Result<Vec<u8>> {
+fn produce(s: &mut Session, root: &Path, index: &library::Index, e: &Entry, a: Action) -> Result<Vec<u8>> {
     let cur = e.versions.last().unwrap();
     let data = match a {
         Action::Current | Action::Staged => unreachable!(),
         Action::Direct => direct(&s.fetch(&cur.direct.0, cur.direct.1)?).with_context(|| cur.direct.0.clone())?,
         Action::Deltas(from) | Action::StagedDeltas(from) => {
             // The first delta builds on the file, or on the staged one a stopped run left (state 0x649).
-            let base = if a == Action::Deltas(from) { source(root, &e.path)? } else { staged_at(root, &e.path)? };
+            let base = if a == Action::Deltas(from) {
+                installed_file(root, index, &e.path)?
+            } else {
+                staged_at(root, &e.path)?
+            };
             let mut d = std::fs::read(base)?;
             for v in &e.versions[from..] {
                 let (p, n) = v.delta.as_ref().unwrap();
@@ -1052,7 +1074,7 @@ pub fn fetch_one(path: &str, dir: &Path) -> Result<(PathBuf, String)> {
         .iter()
         .find(|e| e.path.eq_ignore_ascii_case(path))
         .ok_or_else(|| anyhow!("{path} is not in the manifest"))?;
-    let data = produce(&mut Session::connect()?, dir, e, Action::Direct)?;
+    let data = produce(&mut Session::connect()?, dir, &library::Index::default(), e, Action::Direct)?;
     let out = writable(dir, &e.path)?;
     write_atomic(&out, &data)?;
     Ok((out, e.versions.last().map(|v| v.stamp.clone()).unwrap_or_default()))
@@ -1062,6 +1084,14 @@ pub fn fetch_one(path: &str, dir: &Path) -> Result<(PathBuf, String)> {
 /// and records the manifest (retail's download pass, then its rename pass: a run stopped before the end leaves
 /// the game's files as they were). `progress` gets (files done, bytes done).
 pub fn apply(root: &Path, plan: &Plan, connections: usize, progress: &(dyn Fn(usize, u64) + Sync)) -> Result<()> {
+    let base =
+        root.parent().filter(|p| root.ends_with("FINAL FANTASY XI") && library::is_base(p) && library::has_index(p));
+    if let Some(base) = base
+        && library::needs_pooling(base)
+    {
+        library::pool_base(base, |_, _| Ok(()))?;
+    }
+    let index = library::Index::open(root)?;
     for old in &plan.stale {
         log::info!("updater: {} matches no version, removed", old.display());
         let _ = std::fs::remove_file(old);
@@ -1088,7 +1118,7 @@ pub fn apply(root: &Path, plan: &Plan, connections: usize, progress: &(dyn Fn(us
                                 let (host, asked) = (plan.server.host.as_deref(), plan.server.asked.as_deref());
                                 sess = Some(Session::open(plan.service, host, asked)?);
                             }
-                            let d = produce(sess.as_mut().unwrap(), root, e, a)?;
+                            let d = produce(sess.as_mut().unwrap(), root, &index, e, a)?;
                             stage(&target(root, &e.path)?, &d)
                         })(),
                     };
@@ -1107,13 +1137,37 @@ pub fn apply(root: &Path, plan: &Plan, connections: usize, progress: &(dyn Fn(us
     if let Some(e) = failed.into_inner().unwrap() {
         return Err(e);
     }
+    drop(index);
+    // Never rename a staged update over a shared object. Publish a new base
+    // index before releasing the staged files and advancing the version stamp.
+    let mut writer = None;
+    let mut pooled = Vec::new();
     let (mut reset, mut reset2) = (0, 0);
     for &(ei, ..) in &plan.todo {
         let e = &plan.entries[ei];
         let to = target(root, &e.path)?;
-        std::fs::rename(staged(&to), &to).with_context(|| to.display().to_string())?;
+        let rel = Path::new(&e.path);
+        if let Some(base) = base
+            && library::numbered(rel)
+        {
+            let w = match &mut writer {
+                Some(w) => w,
+                None => writer.insert(library::Writer::open(base)?),
+            };
+            let part = staged(&to);
+            anyhow::ensure!(w.put(rel, &mut std::fs::File::open(&part)?)?, "Invalid base DAT");
+            pooled.push(part);
+        } else {
+            std::fs::rename(staged(&to), &to).with_context(|| to.display().to_string())?;
+        }
         reset += (e.attr == Attr::Reset) as usize;
         reset2 += (e.attr == Attr::Reset2) as usize;
+    }
+    if let Some(writer) = writer {
+        writer.finish()?;
+        for part in pooled {
+            std::fs::remove_file(part)?;
+        }
     }
     if reset + reset2 > 0 {
         // The Viewer restarts itself here (results 2 and 4); nothing of this client runs from those files.
@@ -1442,6 +1496,42 @@ mod tests {
     }
 
     /// FFXiMain.dll goes to that install's copy, never over the game folder's.
+    #[test]
+    fn retail_patch_switches_only_the_base_reference() -> Result<()> {
+        use std::fs;
+        let dir = std::env::temp_dir().join(format!("vana-patch-shared-{}", std::process::id()));
+        let home = dir.join("Game/Vana");
+        let base = home.join("Bases/retail");
+        let profile = home.join("Library/profiles/private");
+        let root = library::game_path(&base);
+        let rel = Path::new("ROM/1/2.DAT");
+        for owner in [&base, &profile] {
+            fs::create_dir_all(library::game_path(owner))?;
+            let mut writer = library::Writer::open(owner)?;
+            writer.put(rel, &mut &b"old"[..])?;
+            writer.commit()?;
+        }
+        let sig = Sig::of(b"new");
+        let text = format!(
+            "file ROM/1/2.DAT {{\n30261102_0 {} {} {} 30261102_0/Direct/ROM/1/2.DAT.slc 90\n}}\nend\n",
+            sig.len, sig.sum, sig.md5
+        );
+        stage(&root.join(rel), b"new")?;
+        let plan = Plan {
+            entries: parse_manifest(&text)?,
+            manifest: text.into_bytes(),
+            todo: vec![(0, Action::Staged, 0)],
+            ..Default::default()
+        };
+        apply(&root, &plan, 1, &|_, _| {})?;
+        assert_eq!(fs::read(library::Index::open(&root)?.lookup(rel).unwrap())?, b"new");
+        assert_eq!(fs::read(library::Index::open(&library::game_path(&profile))?.lookup(rel).unwrap())?, b"old");
+        assert!(!root.join(rel).exists());
+        assert_eq!(check(&root, &plan.entries[0], None, false)?.0, (Action::Current, 0));
+        fs::remove_dir_all(dir)?;
+        Ok(())
+    }
+
     #[test]
     fn ffximain_to_the_install_copy() {
         let root = Path::new("/games/FINAL FANTASY XI");

@@ -57,13 +57,13 @@ fn allocated(m: &fs::Metadata) -> u64 {
     }
 }
 
-fn measure(installs: Folders, container: Option<&Path>, count: &AtomicUsize, cancelled: impl Fn() -> bool) -> Report {
+fn measure(installs: Folders, containers: &[PathBuf], count: &AtomicUsize, cancelled: impl Fn() -> bool) -> Report {
     let mut report = Report::default();
     let mut keys = Vec::new();
     let mut roots = HashMap::<PathBuf, Vec<usize>>::new();
     let mut objects = HashMap::<PathBuf, Vec<usize>>::new();
     // Retained bases, incomplete profiles and unused objects also occupy disk space.
-    if let Some(path) = container {
+    for path in containers {
         if path.is_dir() && !path.is_symlink() {
             if let Ok(dir) = path.canonicalize() {
                 roots.entry(dir).or_default();
@@ -81,10 +81,16 @@ fn measure(installs: Folders, container: Option<&Path>, count: &AtomicUsize, can
         let i = keys.len();
         report.rows.insert(key.clone(), Share::default());
         keys.push(key);
-        if let Some(root) = dir.parent().filter(|_| horizon::managed(&game)) {
+        let managed =
+            if library::is_base(&dir) { Some(dir.as_path()) } else { dir.parent().filter(|_| horizon::managed(&game)) };
+        if let Some(root) = managed {
             roots.entry(root.to_owned()).or_default().push(i);
-            if library::is_profile(root) {
-                roots.entry(root.ancestors().nth(2).unwrap().to_owned()).or_default();
+            if library::is_profile(root) || library::is_base(root) {
+                let home = root.ancestors().nth(2).unwrap();
+                let pool = if library::is_base(root) { home.join("Library") } else { home.to_owned() };
+                if pool.is_dir() {
+                    roots.entry(pool).or_default();
+                }
                 match library::Index::open(&game) {
                     Ok(index) => {
                         for object in index.objects() {
@@ -171,7 +177,7 @@ fn pooled_objects_are_shared_between_installations_only_and_downloads_stay_separ
     let scan = || {
         measure(
             vec![("a".into(), a.join("SquareEnix")), ("b".into(), b.join("SquareEnix"))],
-            Some(&home.join("Library")),
+            &[home.join("Library")],
             &count,
             || false,
         )
@@ -210,6 +216,136 @@ fn pooled_objects_are_shared_between_installations_only_and_downloads_stay_separ
 }
 
 type Folders = Vec<(String, PathBuf)>;
+
+pub(super) fn base_key(dir: &Path) -> String {
+    format!("base/{}", dir.file_name().unwrap_or_default().to_string_lossy())
+}
+
+impl Picker {
+    // Run once in the launcher's normal install slot. Do not move files
+    // underneath a live DatIndex or race another installation or deletion.
+    pub(super) fn share_existing_bases(&mut self, storage: &Path) {
+        self.checked_bases = true;
+        let Ok(home) = horizon::checked(storage, Path::new("Game/Vana/Bases")) else { return };
+        let Ok(entries) = fs::read_dir(home) else { return };
+        let mut bases = Vec::new();
+        for entry in entries.flatten() {
+            let base = entry.path();
+            let game = library::game_path(&base);
+            if entry.file_type().is_ok_and(|t| t.is_dir())
+                && !game.is_symlink()
+                && library::needs_pooling(&base)
+                && game.join(crate::patch::STAMP_FILE).is_file()
+                && firstrun::install_complete(&game)
+            {
+                bases.push(base);
+            }
+        }
+        if bases.is_empty() {
+            return;
+        }
+        self.go(Page::Busy);
+        self.base = None;
+        self.progress = Default::default();
+        let progress = self.progress.clone();
+        self.worker = Some(self.monitor().spawn(move || {
+            for (i, base) in bases.iter().enumerate() {
+                progress.check()?;
+                #[cfg(target_os = "android")]
+                let _change = changing(base);
+                progress.report(horizon::Step::Idle, 0, 0, String::new());
+                let label = format!("Organising local files · base {} of {}", i + 1, bases.len());
+                progress.report(horizon::Step::ShareBase, 0, 0, label.clone());
+                library::pool_base(base, |done, total| {
+                    progress.check()?;
+                    progress.report(horizon::Step::ShareBase, done as u64, total as u64, label.clone());
+                    Ok(())
+                })?;
+            }
+            Ok(Finished::BasesShared)
+        }));
+    }
+}
+
+#[test]
+fn launcher_migrates_only_completed_managed_bases_once() -> anyhow::Result<()> {
+    let temp = std::env::temp_dir().join(format!("vana-auto-base-{}", std::process::id()));
+    let bases = temp.join("Game/Vana/Bases");
+    let ready = bases.join(distribution::CAT);
+    let pending = bases.join("pending");
+    let imported = temp.join("SquareEnix");
+    let unstamped = bases.join("other");
+    for root in [&ready, &pending, &imported, &unstamped] {
+        let game = root.join("FINAL FANTASY XI");
+        fs::create_dir_all(game.join("ROM/0"))?;
+        for name in ["VTABLE.DAT", "FTABLE.DAT", "FFXiMain.dll", "ROM/0/1.DAT"] {
+            fs::write(game.join(name), b"local")?;
+        }
+        if root != &unstamped {
+            fs::write(game.join(crate::patch::STAMP_FILE), b"installed")?;
+        }
+    }
+    fs::write(pending.join(".vana-installing"), b"")?;
+    let mut cfg = Config::default();
+    cfg.game_dir = imported.clone();
+    let mut picker = Picker::dashboard(&cfg);
+    picker.share_existing_bases(&temp);
+    assert_eq!(picker.page, Page::Busy);
+    assert!(matches!(picker.worker.take().unwrap().join().unwrap()?, Finished::BasesShared));
+    assert!(library::has_index(&ready));
+    for root in [&pending, &imported, &unstamped] {
+        assert!(!library::has_index(root));
+        assert_eq!(fs::read(root.join("FINAL FANTASY XI/ROM/0/1.DAT"))?, b"local");
+    }
+    let mut next = Picker::dashboard(&cfg);
+    next.share_existing_bases(&temp);
+    assert!(next.worker.is_none());
+    fs::remove_dir_all(temp)?;
+    Ok(())
+}
+
+#[test]
+fn retained_base_counts_as_an_owner_once_and_invalidates_the_library_cache() -> anyhow::Result<()> {
+    let temp = std::env::temp_dir().join(format!("vana-retained-{}", std::process::id()));
+    let home = temp.join("Game/Vana");
+    let base = home.join("Bases/cat");
+    let server = home.join("Library/profiles/cat");
+    let cache = Cache::new(temp.join("sizes.json"));
+    let count = AtomicUsize::new(0);
+    let shared = vec![2; 1 << 20];
+    let name = Path::new("ROM/0/1.DAT");
+    let folders = vec![("cat".into(), server.join("SquareEnix"))];
+    let read = || cache.read(folders.clone(), &home, &count, cache.revision.load(Ordering::Acquire));
+    fs::create_dir_all(library::game_path(&server))?;
+    let mut profile = library::Writer::open(&server)?;
+    profile.put(name, &mut shared.as_slice())?;
+    profile.commit()?;
+    assert_eq!(read().shared, 0);
+    {
+        let _change = cache.writing(&base);
+        let game = library::game_path(&base);
+        fs::create_dir_all(game.join("ROM/0"))?;
+        fs::write(game.join(name), &shared)?;
+        fs::write(game.join("ROM/0/2.DAT"), vec![1; 2 << 20])?;
+        library::pool_base(&base, |_, _| Ok(()))?;
+    }
+    let pooled = read();
+    assert!(!pooled.partial);
+    assert_eq!(size(pooled.total()), "3.0 MiB");
+    assert_eq!(size(pooled.shared), "1.0 MiB");
+    assert_eq!(size(pooled.rows["cat"].shared), "1.0 MiB");
+    let measured = count.load(Ordering::Relaxed);
+    assert_eq!(read().total(), pooled.total());
+    assert_eq!(count.load(Ordering::Relaxed), measured);
+    let mut linked = folders.clone();
+    linked.push(("retail".into(), base.clone()));
+    let report = cache.read(linked, &home, &count, cache.revision.load(Ordering::Acquire));
+    assert_eq!(size(report.rows["retail"].exclusive), "2.0 MiB");
+    assert_eq!(size(report.shared), "1.0 MiB");
+    assert_eq!(report.total(), pooled.total());
+    fs::remove_dir_all(temp)?;
+    Ok(())
+}
 
 #[test]
 fn interrupted_download_only_recounts_the_affected_installation() -> anyhow::Result<()> {
@@ -356,7 +492,10 @@ impl Cache {
         let mut writers = self.writers.lock().unwrap();
         *writers += 1;
         self.revision.fetch_add(1, Ordering::Release);
-        let root = changed.canonicalize().unwrap_or_else(|_| changed.to_owned());
+        // A new base may not exist yet. Invalidate the same section as the
+        // library it shares with, even before the first directory is made.
+        let root = changed.ancestors().find(|path| path.ends_with("Game/Vana")).unwrap_or(changed);
+        let root = root.canonicalize().unwrap_or_else(|_| root.to_owned());
         let mut sections = self.load();
         sections.retain(|s| !root.starts_with(&s.root) && !s.root.starts_with(&root));
         self.save(&sections);
@@ -374,21 +513,33 @@ impl Cache {
         let mut sections = Vec::new();
         let mut result = Report::default();
         let full = |path: PathBuf| path.canonicalize().unwrap_or(path);
+        let home = full(home.to_owned());
         let library = home.join("Library");
         let bases = home.join("Bases");
         let mut groups = BTreeMap::<PathBuf, Folders>::new();
-        for root in [&library, &bases] {
-            if root.is_dir() && !root.is_symlink() {
-                groups.entry(full(root.clone())).or_default();
+        if library.is_dir() || bases.is_dir() {
+            groups.entry(home.clone()).or_default();
+        }
+        // A retained base is an owner even when no server points directly at
+        // it. A linked base already has a row and must not count twice.
+        if !bases.is_symlink()
+            && let Ok(entries) = fs::read_dir(&bases)
+        {
+            for entry in entries.flatten() {
+                let path = entry.path();
+                if entry.file_type().is_ok_and(|t| t.is_dir())
+                    && library::has_index(&path)
+                    && !folders.iter().any(|(_, p)| full(p.clone()) == path)
+                {
+                    folders.push((base_key(&path), path));
+                }
             }
         }
-        let library = full(library);
-        let bases = full(bases);
         folders.sort_unstable();
         for (key, path) in folders {
             let dir = full(path);
-            let root = if dir.starts_with(&bases) {
-                &bases
+            let root = if dir.starts_with(&bases) || dir.starts_with(&library) {
+                &home
             } else if let Some(parent) = dir.parent().filter(|_| horizon::managed(&dir.join("FINAL FANTASY XI"))) {
                 if library::is_profile(parent) { parent.ancestors().nth(2).unwrap() } else { parent }
             } else {
@@ -407,8 +558,8 @@ impl Cache {
                 saved.swap_remove(i).report
             } else {
                 changed = true;
-                let container = (root == library || root == bases).then_some(root.as_path());
-                measure(folders.clone(), container, count, cancelled)
+                let containers = [library.clone(), bases.clone()];
+                measure(folders.clone(), if root == home { &containers } else { &[] }, count, cancelled)
             };
             result.exclusive += report.exclusive;
             result.shared += report.shared;

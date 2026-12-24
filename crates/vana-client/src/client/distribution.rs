@@ -343,11 +343,11 @@ fn sync(
     let mut completed = writer.into_inner().unwrap();
     if result.is_ok() {
         completed.retain(files.keys().map(Path::new));
-    }
-    if result.is_ok() {
         progress.report(Step::Verify, 0, 0, "Saving the shared file index".into());
+        completed.finish()?;
+    } else {
+        completed.commit()?;
     }
-    completed.commit()?;
     result
 }
 
@@ -962,6 +962,42 @@ mod tests {
         assert!(prepare_sources(vec![], MAX_CHANGES, Some(unused))?.is_empty());
         // A partial or complete target is resumable in place.
         assert!(prepare_sources(vec![], 66_109, None::<fn() -> Result<PathBuf>>)?.is_empty());
+        Ok(())
+    }
+
+    #[test]
+    fn base_first_downloads_only_catseye_changes_and_keeps_the_base_version() -> Result<()> {
+        use crate::dat::library;
+        let temp = std::env::temp_dir().join(format!("vana-base-sync-{}", std::process::id()));
+        let home = temp.join("Game/Vana");
+        let base = home.join("Bases").join(CAT);
+        let src = library::game_path(&base);
+        let dest = home.join("Library/profiles").join(CAT).join(FFXI);
+        let same = Path::new("ROM/0/1.DAT");
+        let changed = Path::new("ROM/0/2.DAT");
+        fs::create_dir_all(src.join("ROM/0"))?;
+        fs::create_dir_all(&dest)?;
+        fs::write(src.join(same), b"abc")?;
+        fs::write(src.join(changed), b"se")?;
+        library::pool_base(&base, |_, _| Ok(()))?;
+        let mut files = Assets::new();
+        add_manifest(
+            &mut files,
+            &Layer::new("game", 100).unwrap(),
+            "FINAL FANTASY XI/ROM/0/1.DAT=a9993e\nFINAL FANTASY XI/ROM/0/2.DAT=589c22",
+        )?;
+        let p = Progress::default();
+        sync(&dest, std::slice::from_ref(&src), &files, PARALLEL, &p, |file, asset, writer| {
+            assert_eq!(file, "ROM/0/2.DAT");
+            receive(&dest, file, &mut &b"def"[..], &asset.tag, &p, writer)
+        })?;
+        let server = Index::open(&dest)?;
+        let se = Index::open(&src)?;
+        assert_eq!(se.lookup(same), server.lookup(same));
+        assert_eq!(fs::read(server.lookup(changed).unwrap())?, b"def");
+        assert_eq!(fs::read(se.lookup(changed).unwrap())?, b"se");
+        assert!(!dest.join(same).exists() && !src.join(same).exists());
+        fs::remove_dir_all(temp)?;
         Ok(())
     }
 

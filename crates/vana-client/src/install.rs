@@ -96,6 +96,7 @@ pub(crate) enum BaseStep {
     Unpack,
     Install,
     Update,
+    Share,
 }
 
 #[derive(Default)]

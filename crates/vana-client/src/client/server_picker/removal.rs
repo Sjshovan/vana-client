@@ -29,27 +29,12 @@ fn checked(storage: &Path, target: &Path) -> anyhow::Result<(u64, u64)> {
 }
 
 impl Removal {
-    // Limit reclamation to this profile's objects. If another index cannot be
-    // checked, keep the pool intact, including profiles absent from this app.
     fn exclusive_objects(&self) -> anyhow::Result<std::collections::HashSet<PathBuf>> {
-        let mut candidates = std::collections::HashSet::new();
-        if !library::is_profile(&self.target) {
-            return Ok(candidates);
+        if !library::is_profile(&self.target) && !library::is_base(&self.target) {
+            return Ok(Default::default());
         }
-        let game = Path::new("SquareEnix/FINAL FANTASY XI");
-        candidates.extend(library::Index::open(&self.target.join(game))?.objects());
-        for item in fs::read_dir(self.target.parent().unwrap())? {
-            let item = item?;
-            let path = item.path();
-            ensure!(!item.file_type()?.is_symlink(), "Linked profile");
-            if path == self.target || !item.file_type()?.is_dir() {
-                continue;
-            }
-            for object in library::Index::open(&path.join(game))?.objects() {
-                candidates.remove(&object);
-            }
-        }
-        Ok(candidates)
+        let index = library::Index::open(&library::game_path(&self.target))?;
+        library::exclusive_objects(&self.target, index.objects().collect())
     }
 
     fn delete(self) -> anyhow::Result<Vec<ServerProfile>> {
@@ -81,7 +66,7 @@ impl Picker {
         let imported = plan.imported;
         let warning = C::from_rgb(255, 170, 163);
         if plan.spare_base {
-            ui.label("Delete the Square Enix base and any saved installer parts? Completed independent installs keep their own files. A later installation may download the base again.");
+            ui.label("Delete the Square Enix base and its installer files? Other installations keep their shared files. A later installation may download the base again.");
         } else if last {
             ui.label(RichText::new("Permanently delete imported files?").size(18. * u).color(warning));
             ui.label("This folder came from outside Vana. All files inside it, including local settings and mods, will be lost. This cannot be undone.");
@@ -180,7 +165,9 @@ impl Picker {
             {
                 continue;
             }
-            if self.nav.button(ui, u, "Square Enix base", &format!("CatsEyeXI  /  Review removal  /  {name}")) {
+            let detail =
+                self.storage.detail(&storage::base_key(&base)).unwrap_or_else(|| format!("Review removal  /  {name}"));
+            if self.nav.button(ui, u, "Square Enix base", &detail) {
                 match self.review_folder(cfg, &storage, Some(base)) {
                     Ok(plan) => {
                         self.removal = Some(plan);
@@ -239,6 +226,41 @@ impl Picker {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn last_owner_can_be_a_base_or_a_profile() -> anyhow::Result<()> {
+        let storage = std::env::temp_dir().join(format!("vana-base-remove-{}", std::process::id()));
+        let home = storage.join("Game/Vana");
+        let base = home.join("Bases").join(distribution::CAT);
+        let server = home.join("Library/profiles").join(distribution::CAT);
+        for base_first in [false, true] {
+            let name = Path::new("ROM/0/1.DAT");
+            for owner in [&base, &server] {
+                fs::create_dir_all(library::game_path(owner))?;
+                let mut writer = library::Writer::open(owner)?;
+                writer.put(name, &mut &b"common"[..])?;
+                writer.commit()?;
+            }
+            fs::write(
+                server.join(".vana-install.json"),
+                br#"{"format":"vana-zip-1","build":1,"source":"catseye:main"}"#,
+            )?;
+            let mut cfg = Config::default();
+            let p = preset("CatsEyeXI", distribution::CAT);
+            cfg.select_profile(&p, server.join("SquareEnix"));
+            let mut picker = Picker::dashboard(&cfg);
+            picker.chosen = p;
+            let obj = library::Index::open(&library::game_path(&base))?.lookup(name).unwrap();
+            let remove =
+                |base_only: bool| picker.review_folder(&cfg, &storage, base_only.then(|| base.clone()))?.delete();
+            remove(base_first)?;
+            assert_eq!(fs::read(&obj)?, b"common");
+            remove(!base_first)?;
+            assert!(!obj.exists());
+        }
+        fs::remove_dir_all(storage)?;
+        Ok(())
+    }
 
     #[test]
     fn removing_a_library_profile_keeps_other_profiles_and_their_dats() -> anyhow::Result<()> {

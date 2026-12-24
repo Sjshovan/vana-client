@@ -15,6 +15,7 @@ const CAT: &[&str] =
 const FULL: &[&str] = &[CAT[0], BASE[0], BASE[1], BASE[2], BASE[3], CAT[1], CAT[2], CAT[3]];
 const ZIP: &[&str] = &["Download packages", "Install game files", "Verify installation", "Clean up"];
 const MINT: C = C::from_rgb(126, 232, 195);
+const SHARE: &[&str] = &["Share Square Enix game files"];
 
 pub(super) struct Status {
     steps: &'static [&'static str],
@@ -97,6 +98,7 @@ impl Monitor {
         let speed = self.meter.lock().unwrap().sample(&step, now);
         // Never expose custom hosts, local paths or filenames on the lock screen.
         let name = match self.host {
+            _ if step.steps == SHARE => "FFXI",
             HORIZON => "HorizonXI",
             horizon::DREAMS => "VanaDreams",
             distribution::CAT => "CatsEyeXI",
@@ -128,7 +130,7 @@ impl Monitor {
                 BaseStep::Download => 0,
                 BaseStep::Unpack => 1,
                 BaseStep::Install => 2,
-                BaseStep::Update => 3,
+                BaseStep::Update | BaseStep::Share => 3,
             };
             let mut detail = p.phase.lock().unwrap().clone();
             if detail.is_empty() {
@@ -142,7 +144,7 @@ impl Monitor {
                 detail,
                 done: p.done.load(Ordering::Relaxed),
                 total: p.total.load(Ordering::Relaxed),
-                bytes: true,
+                bytes: *step != BaseStep::Share,
                 can_stop: false,
             });
         }
@@ -164,6 +166,7 @@ impl Monitor {
             Step::Extract => (ZIP, 1),
             Step::Validate => (ZIP, 2),
             Step::Cleanup => (ZIP, 3),
+            Step::ShareBase => (SHARE, 0),
             Step::Idle | Step::Checking => return None,
         };
         Some(Status {

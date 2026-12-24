@@ -1,20 +1,29 @@
-//! A profile owns its file tables and DLL. Only numbered ROM data can be shared.
+//! Each base and profile owns its file tables and DLL. Only numbered ROM data can be shared.
 //! Paths come from the selected install and SHA-256, never from a downloaded manifest.
 use anyhow::{Result, ensure};
 use std::{
-    collections::BTreeMap,
+    collections::{BTreeMap, HashSet},
     fs,
     path::{Path, PathBuf},
 };
 
 const MANIFEST: &str = ".vana-rom-v1.json";
+// A missing index is only valid for a base which has never released loose files.
+const INDEXED_BASE: &str = ".vana-base-indexed";
 const GAME: &str = "SquareEnix/FINAL FANTASY XI";
 
 pub(crate) fn is_profile(root: &Path) -> bool {
     root.parent().is_some_and(|p| p.ends_with("Library/profiles"))
 }
 
-#[cfg(any(target_os = "android", test))]
+pub(crate) fn is_base(root: &Path) -> bool {
+    root.parent().is_some_and(|p| p.ends_with("Game/Vana/Bases"))
+}
+
+pub(crate) fn game_path(root: &Path) -> PathBuf {
+    root.join(if is_base(root) { "FINAL FANTASY XI" } else { GAME })
+}
+
 pub(crate) fn has_index(root: &Path) -> bool {
     root.join(MANIFEST).is_file()
 }
@@ -35,7 +44,16 @@ pub(crate) struct Index {
 
 impl Index {
     pub(crate) fn open(game: &Path) -> Result<Self> {
-        let Some(root) = game.ancestors().nth(2).filter(|r| is_profile(r) && game.ends_with(GAME)) else {
+        let root = if let Some(base) = game.parent().filter(|p| is_base(p) && game.ends_with("FINAL FANTASY XI")) {
+            // A base stays readable during its initial extraction and before migration.
+            if !base.join(MANIFEST).try_exists()? {
+                ensure!(!base.join(INDEXED_BASE).try_exists()?, "Missing Square Enix file index");
+                return Ok(Self::default());
+            }
+            base
+        } else if let Some(profile) = game.ancestors().nth(2).filter(|r| is_profile(r) && game.ends_with(GAME)) {
+            profile
+        } else {
             return Ok(Self::default());
         };
         let path = root.join(MANIFEST);
@@ -55,20 +73,57 @@ impl Index {
 }
 
 fn pool(root: &Path) -> Result<PathBuf> {
-    let library = root.ancestors().nth(2).unwrap();
+    let parent = root.ancestors().nth(2).unwrap();
+    let library = if is_base(root) { parent.join("Library") } else { parent.to_owned() };
     let pool = library.join("objects");
-    ensure!(root.ancestors().take(3).all(|p| !p.is_symlink()) && !pool.is_symlink(), "Linked library directory");
+    ensure!(
+        root.ancestors().take(3).all(|p| !p.is_symlink()) && !library.is_symlink() && !pool.is_symlink(),
+        "Linked library directory"
+    );
     Ok(pool)
 }
 
-#[cfg(any(target_os = "android", test))]
+/// Only reclaim objects released by this operation. Include unlisted installs
+/// and fail closed when another owner's index cannot be inspected.
+pub(crate) fn exclusive_objects(root: &Path, mut candidates: HashSet<PathBuf>) -> Result<HashSet<PathBuf>> {
+    if candidates.is_empty() {
+        return Ok(candidates);
+    }
+    let pool = pool(root)?;
+    let home = pool.ancestors().nth(2).unwrap();
+    for folder in [home.join("Library/profiles"), home.join("Bases")] {
+        ensure!(!folder.is_symlink(), "Linked installation directory");
+        if !folder.try_exists()? {
+            continue;
+        }
+        for entry in fs::read_dir(folder)? {
+            let entry = entry?;
+            let path = entry.path();
+            let kind = entry.file_type()?;
+            ensure!(!kind.is_symlink(), "Linked installation");
+            if !kind.is_dir() || path == root {
+                continue;
+            }
+            for path in Index::open(&game_path(&path))?.objects() {
+                candidates.remove(&path);
+            }
+            if candidates.is_empty() {
+                return Ok(candidates);
+            }
+        }
+    }
+    Ok(candidates)
+}
+
 pub(crate) use write::*;
 
-#[cfg(any(target_os = "android", test))]
+mod base;
+pub(crate) use base::{needs_pooling, pool_base};
+
 mod write {
     use super::*;
     use ring::digest::{Context, SHA256};
-    use std::io::{self, Read, Write};
+    use std::io::{self, Read, Seek, Write};
 
     pub(crate) const BUFFERED_DAT: u64 = 1024 * 1024;
 
@@ -161,18 +216,27 @@ mod write {
         root: PathBuf,
         index: Index,
         buffer: Vec<u8>,
+        replaced: HashSet<String>,
     }
 
     impl Writer {
         pub(crate) fn open(root: &Path) -> Result<Self> {
-            let index = if !is_profile(root) {
+            let index = if !is_profile(root) && !is_base(root) {
                 Index::default()
-            } else if root.join(MANIFEST).try_exists()? {
-                Index::open(&root.join(GAME))?
+            } else if root.join(MANIFEST).try_exists()? || (is_base(root) && root.join(INDEXED_BASE).try_exists()?) {
+                Index::open(&game_path(root))?
             } else {
                 Index { pool: pool(root)?, ..Default::default() }
             };
-            Ok(Self { root: root.to_owned(), index, buffer: Vec::new() })
+            Ok(Self { root: root.to_owned(), index, buffer: Vec::new(), replaced: HashSet::new() })
+        }
+
+        fn assign(&mut self, id: u32, hash: String) {
+            if self.index.files.get(&id) != Some(&hash)
+                && let Some(old) = self.index.files.insert(id, hash)
+            {
+                self.replaced.insert(old);
+            }
         }
 
         pub(crate) fn lookup(&self, rel: &Path) -> Option<PathBuf> {
@@ -218,13 +282,13 @@ mod write {
                 return Ok(false);
             }
             ensure!(!path.is_symlink() && !path.parent().unwrap().is_symlink(), "Linked shared DAT");
-            self.index.files.insert(id, hash);
+            self.assign(id, hash);
             Ok(true)
         }
 
         pub(crate) fn forget(&mut self, rel: &Path) {
             if let Some(id) = number(rel) {
-                self.index.files.remove(&id);
+                self.replaced.extend(self.index.files.remove(&id));
             }
         }
 
@@ -234,7 +298,13 @@ mod write {
                 return;
             }
             let keys: std::collections::HashSet<_> = paths.filter_map(number).collect();
-            self.index.files.retain(|id, _| keys.contains(id));
+            self.index.files.retain(|id, hash| {
+                if keys.contains(id) {
+                    return true;
+                }
+                self.replaced.insert(hash.clone());
+                false
+            });
         }
 
         /// Take a verified staging file. Never overwrite a shared file in place.
@@ -266,7 +336,7 @@ mod write {
                     fs::rename(part, &dest)?;
                 }
             }
-            self.index.files.insert(id, hash.to_owned());
+            self.assign(id, hash.to_owned());
             Ok(())
         }
 
@@ -274,6 +344,23 @@ mod write {
             let part = self.root.join(".vana-object.tmp");
             ensure!(!part.is_symlink(), "Linked library staging file");
             Ok(part)
+        }
+
+        // Unlike a network stream the base can be rewound. Check large
+        // duplicates without first writing a multi-megabyte temporary copy.
+        pub(crate) fn import_file(&mut self, rel: &Path, file: &mut fs::File, len: u64) -> Result<()> {
+            if len > BUFFERED_DAT {
+                let hash = copy_hash(file, io::sink())?;
+                let object = self.index.object(&hash);
+                if object.try_exists()? {
+                    ensure!(self.reuse(rel, &object, hash.clone())?, "Invalid base reference");
+                    ensure!(copy_hash(&mut fs::File::open(object)?, io::sink())? == hash, "Damaged shared DAT {hash}");
+                    return Ok(());
+                }
+                file.rewind()?;
+            }
+            ensure!(self.put(rel, file)?, "Unexpected base file");
+            Ok(())
         }
 
         pub(crate) fn put(&mut self, rel: &Path, input: &mut impl Read) -> Result<bool> {
@@ -292,6 +379,26 @@ mod write {
             Ok(true)
         }
 
+        /// Run once after an install/update, never between extraction passes.
+        pub(crate) fn finish(mut self) -> Result<()> {
+            self.commit()?;
+            if self.replaced.is_empty() {
+                return Ok(());
+            }
+            for hash in self.index.files.values() {
+                self.replaced.remove(hash);
+            }
+            let candidates = self.replaced.iter().map(|h| self.index.object(h)).collect();
+            if let Ok(objects) = exclusive_objects(&self.root, candidates) {
+                for object in objects {
+                    if !object.is_symlink() && !object.parent().unwrap().is_symlink() {
+                        let _ = fs::remove_file(object);
+                    }
+                }
+            }
+            Ok(())
+        }
+
         pub(crate) fn commit(&self) -> Result<()> {
             if self.index.pool.as_os_str().is_empty() {
                 return Ok(());
@@ -304,6 +411,9 @@ mod write {
             output.get_ref().sync_all()?;
             drop(output);
             fs::rename(part, self.root.join(MANIFEST))?;
+            if is_base(&self.root) && !self.root.join(INDEXED_BASE).try_exists()? {
+                fs::File::create_new(self.root.join(INDEXED_BASE))?.sync_all()?;
+            }
             Ok(())
         }
     }

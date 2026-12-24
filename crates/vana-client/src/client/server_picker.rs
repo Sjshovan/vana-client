@@ -194,6 +194,7 @@ fn inspect(dir: &Path, progress: &horizon::Progress) -> anyhow::Result<Inspectio
 }
 
 enum Finished {
+    BasesShared,
     ConfirmScan { play: bool },
     Removed(Vec<ServerProfile>),
     Play(bool),
@@ -204,6 +205,7 @@ enum Finished {
 }
 
 pub struct Picker {
+    checked_bases: bool,
     removal: Option<removal::Removal>,
     launcher: bool,
     inspecting: bool,
@@ -449,6 +451,7 @@ impl Picker {
             chosen: current.map_or_else(|| retail.clone(), |i| private[i].clone()),
             removal: None,
             launcher: false,
+            checked_bases: false,
             inspecting: false,
             ready_cache: None,
             states: Vec::new(),
@@ -813,6 +816,13 @@ impl Picker {
     pub fn show(&mut self, ctx: &egui::Context, cfg: &Config) -> Action {
         if self.art.is_none() {
             self.art = dashboard::art(ctx)
+        }
+        #[cfg(target_os = "android")]
+        if self.page == Page::Dashboard
+            && !self.checked_bases
+            && crate::android_fs::poll_all_files_access() == Some(true)
+        {
+            self.share_existing_bases(&folder_pick::storage_root());
         }
         let before = self.page;
         let result = if self.page == Page::Dashboard { self.home(ctx, cfg) } else { self.subpage(ctx, cfg) };
@@ -1486,6 +1496,10 @@ impl Picker {
                         .join()
                         .unwrap_or_else(|_| Err(anyhow::anyhow!("Installation stopped.")));
                     match result {
+                        Ok(Finished::BasesShared) => {
+                            self.storage = Default::default();
+                            return self.previous();
+                        }
                         Ok(Finished::ConfirmScan { play }) => self.go(Page::ConfirmScan { play }),
                         Ok(Finished::Removed(profiles)) => return Action::Removed(profiles),
                         Ok(Finished::Profile(p, plan)) => {

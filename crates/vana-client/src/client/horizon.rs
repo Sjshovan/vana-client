@@ -705,6 +705,7 @@ pub(super) enum Step {
     #[default]
     Idle,
     Checking,
+    ShareBase,
     Manifest,
     Compare,
     Changes,
@@ -967,7 +968,7 @@ fn install_packages(root: &Path, packages: Vec<Package>, total: u64, progress: &
     progress.check()?;
     progress.note("Applying server overlays".into());
     apply_overlays(root, &mut writer)?;
-    writer.commit()?;
+    writer.finish()?;
     progress.check()?;
     progress.report(Step::Validate, 0, 0, "Checking file tables and game resources".into());
     for key in ["VTABLE.DAT", "FTABLE.DAT", "FFXiMain.dll"] {
