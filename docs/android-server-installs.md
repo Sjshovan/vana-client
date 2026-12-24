@@ -30,7 +30,7 @@ Only use files you have permission to use. Confirm that the server allows this c
 
 ## Login methods
 
-Vana chooses the login method separately from the file installer. Existing settings work as before. HorizonXI, CatsEyeXI, VanaDreams and custom private servers default to Vana's native sign-in. Retail uses PlayOnline. Eden supports offline file checks only.
+Vana chooses the login method separately from the file installer. Retail uses PlayOnline. Private servers default to Vana's native sign-in, including the Eden preset. A selectable profile confirms only that Vana can open the local files. Each server determines which clients it accepts.
 
 For an explicit choice, add a `server_login_adapters` object to the local `config.json`. This example keeps the regular server online and disables login for a test server on the same host.
 
@@ -67,7 +67,7 @@ On Android, allow notifications when you start an installation to see its progre
 | --- | --- | --- |
 | HorizonXI | **Install HorizonXI** downloads a complete copy. You can start here on a new device. | **Check for updates** on a managed copy uses the [install feed](https://api.horizonxi.com/api/v1/launcher/install-game) and the update feed for the installed build. |
 | [CatsEyeXI](https://catseyexi.com/download) | **Install CatsEyeXI** reuses matching local files and downloads changes from the game and overlay lists. Vana can install a base first. Allow about 35 GB for a new setup. | **Check for updates** compares the lists and downloads the changes. Vana automatically tries a Square Enix base for large downloads. |
-| [Eden](https://edenxi.com/install) | **Offline** checks an installed game folder or the official `Eden535.zip` in Downloads. Build 535 uses incompatible IDs for `/heal`, `/yes`, `/no` and `/wave`. | Use Eden's official installer and bootloader to play. [Eden's rules](https://edenxi.com/rules) require the unmodified Eden bootloader. |
+| [Eden](https://edenxi.com/install) | Select a local installation or check `Eden535.zip` in Downloads. Build 535 uses incompatible IDs for `/heal`, `/yes`, `/no` and `/wave`. | Direct Vana sign-in is unverified. [Eden's rules](https://edenxi.com/rules) require the unmodified Eden bootloader. |
 | [VanaDreams](https://vanadreams.org/download) | **Install VanaDreams** downloads the game directly from VanaDreams. Allow about 25 GB for the initial install. | **Check for updates** compares the installed packages with the current manifest. |
 | Retail | Choose an existing Square Enix folder or **Download Square Enix files**. | Use Vana’s usual game and Viewer update flow. Retail sign-in was not tested for this preview. |
 | Custom or LAN | Import compatible files, download a separate Square Enix base, or use **Install from server URL** with the JSON format below. | Managed ZIP installs use their saved feed. The base downloader patches at setup. Check with the operator before updating a separate base or imported folder. |
@@ -76,11 +76,13 @@ For a server on your computer, use the PC’s LAN address on the same Wi-Fi netw
 
 The picker separates profiles by host and the three ports. It remembers each profile’s game folder, saved accounts, trust choices and enabled DAT packs. Use **Account → Game files** to reassign an existing login or **Config → Game data** to change the default.
 
-### Eden file check
+### Eden profile and file check
 
-For registration, **Servers → Eden → Account setup guide** opens [Eden’s instructions](https://edenxi.com/install). Choose **Create New Account** in the official Eden bootloader. Vana’s **Create account** button uses its native private-server login method, which is unavailable for Eden.
+**Servers → Eden → Account setup guide** opens [Eden’s instructions](https://edenxi.com/install). Register through **Create New Account** in the official Eden bootloader. Vana uses its standard private-server login method and does not run the Windows loader.
 
-Choose **Servers → Eden → Check game files**. With the original `Eden535.zip` in Android's Downloads folder, choose **Check Eden535.zip**. Vana checks the SHA-256 of the enclosed `data.pak` before reading the command table in `FFXiMain.dll`. This reads the archive in place and leaves the selected installation unchanged. For an unpacked installation, choose **Choose existing folder**. The Eden preset has no Play action.
+If a clean Square Enix installation is available, **Try this server** can reuse it. To select a different installation, open **Set up game files → Choose existing folder**. Review the file and command checks before selecting the folder. Vana keeps folders managed by other servers separate.
+
+With the original `Eden535.zip` in Android's Downloads folder, choose **Check Eden535.zip** on the game files page. Vana checks the SHA-256 of the enclosed `data.pak` before reading the command table in `FFXiMain.dll`. This reads the archive in place and leaves the selected installation unchanged.
 
 ### VanaDreams
 

@@ -78,13 +78,13 @@ impl FileState {
 }
 
 impl Picker {
-    /// A custom connection can try the existing clean base without editing it or downloading again.
+    /// A manual connection can try the existing clean base without editing it or downloading again.
     pub(super) fn try_folder(&self, cfg: &Config) -> Option<PathBuf> {
         let p = &self.chosen;
         if let Some(folder) = self.dir(cfg) {
             return checked_folder(&folder, p).ok();
         }
-        if guide(&p.host).is_some() {
+        if guide(&p.host).is_some() && p.host != distribution::EDEN {
             return None;
         }
         let bases = folder_pick::storage_root().join("Game/Vana/Bases");

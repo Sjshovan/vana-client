@@ -69,7 +69,7 @@ fn guide(host: &str) -> Option<(&'static str, &'static str)> {
             "https://catseyexi.com/download",
         )),
         distribution::EDEN => Some((
-            "Offline file checks only. To register, choose Create New Account in Eden's official bootloader.",
+            "Eden requires its official bootloader. Choose Create New Account there to register.",
             "https://edenxi.com/install",
         )),
         HORIZON => Some(("HorizonXI includes the full game.", "https://horizonxi.com/play-now")),
@@ -506,7 +506,6 @@ impl Picker {
             Page::Library => "Game files",
             Page::Remove | Page::ConfirmDelete => "Remove files",
             Page::Verify => "Verify",
-            Page::Files if self.chosen.key() == distribution::EDEN => "Check Eden files",
             Page::Files => "Installation",
             Page::Install => "Install CatsEyeXI",
             Page::ConfirmScan { .. } => "Check game files",
@@ -1185,17 +1184,17 @@ impl Picker {
                         .size(18. * u)
                         .color(dashboard::SKY),
                 );
-                if !retail && p.key() != distribution::EDEN {
+                if !retail {
                     ui.label(format!("Login {}     Data {}     View {}", login.auth, login.data, login.view));
                 }
                 ui.add_space(5. * u);
-                let offline = p.key() == distribution::EDEN;
+                let eden = p.key() == distribution::EDEN;
                 let adapter = cfg.login_adapter_for(p);
                 let dreams_signup = p.key() == horizon::DREAMS && login.host == horizon::DREAMS && adapter.is_ok();
-                if !offline && let Err(message) = adapter {
+                if let Err(message) = adapter {
                     ui.colored_label(dashboard::GOLD, message);
                 }
-                let ready = !offline && dir.as_deref().is_some_and(|dir| checked_folder(dir, p).is_ok());
+                let ready = dir.as_deref().is_some_and(|dir| checked_folder(dir, p).is_ok());
                 if !ready && self.download_button(ui, u, cfg, dir.as_deref(), true) {
                     return Action::Stay;
                 }
@@ -1207,9 +1206,15 @@ impl Picker {
                 {
                     return self.select(dir);
                 }
-                let files = if offline {
-                    "Check game files"
-                } else if ready {
+                if eden
+                    && dir.is_none()
+                    && adapter.is_ok()
+                    && let Some(base) = self.try_folder(cfg)
+                    && self.nav.button(ui, u, "Try this server", "Use existing Square Enix files and continue to login")
+                {
+                    return self.select(&base);
+                }
+                let files = if ready {
                     "Manage game files"
                 } else if matches!(p.key().as_str(), HORIZON | distribution::CAT | horizon::DREAMS) {
                     "Other setup options"
@@ -1230,7 +1235,7 @@ impl Picker {
                     if dreams_signup {
                         ui.label(DREAMS_SIGNUP);
                     }
-                    let label = if offline { "Account setup guide" } else { "Setup guide" };
+                    let label = if eden { "Account setup guide" } else { "Setup guide" };
                     if self.nav.button(ui, u, label, url) {
                         #[cfg(target_os = "android")]
                         crate::android_fs::open_url(url);
@@ -1250,8 +1255,7 @@ impl Picker {
                     ui.label(msg);
                 }
                 let source = dir.as_deref().and_then(horizon::installed_source);
-                let offline = p.key() == distribution::EDEN;
-                if offline {
+                if p.key() == distribution::EDEN {
                     let archive = folder_pick::storage_root().join("Download/Eden535.zip");
                     if archive.is_file() {
                         if self.nav.button(ui, u, "Check Eden535.zip", "Read the command table without installing") {
@@ -1274,16 +1278,7 @@ impl Picker {
                 if self.download_button(ui, u, cfg, dir.as_deref(), false) {
                     return Action::Stay;
                 }
-                if self.nav.button(
-                    ui,
-                    u,
-                    "Choose existing folder",
-                    if offline {
-                        "Check an installed game folder"
-                    } else {
-                        "Use a complete installation on this device"
-                    },
-                ) {
+                if self.nav.button(ui, u, "Choose existing folder", "Use a complete installation on this device") {
                     self.cwd = folder_pick::storage_root();
                     self.go(Page::Folders);
                     return Action::Stay;
@@ -1325,9 +1320,7 @@ impl Picker {
             }
             Page::Folders => {
                 ui.label(self.cwd.display().to_string());
-                let choose =
-                    if self.chosen.key() == distribution::EDEN { "Check this folder" } else { "Use this folder" };
-                if self.nav.button(ui, u, choose, "") {
+                if self.nav.button(ui, u, "Use this folder", "") {
                     self.inspect_folder(&self.cwd.clone());
                     return Action::Stay;
                 }
@@ -1429,7 +1422,7 @@ impl Picker {
                     Report::EdenArchive(commands) => {
                         ui.label("Eden 535 game archive verified");
                         ui.label(commands.as_ref().err().map(String::as_str).unwrap_or("Basic commands recognized"));
-                        ui.label("Use Eden's official bootloader to play.");
+                        ui.label("To use these files, choose an extracted game folder.");
                         if self.nav.button(ui, u, "Done", "") {
                             return self.back();
                         }
@@ -1448,7 +1441,7 @@ impl Picker {
                 }
                 ui.label(report.commands.as_ref().err().map(String::as_str).unwrap_or("Basic commands recognized"));
                 ui.label(if report.emotes { "English emote file found" } else { "English emote file not found" });
-                if self.chosen.key() == distribution::EDEN || !matches!(self.history.last(), Some((Page::Folders, _))) {
+                if !matches!(self.history.last(), Some((Page::Folders, _))) {
                     if (report.present != report.total || self.chosen.key() == distribution::CAT)
                         && Provider::registered(&self.chosen, &report.dir).is_some()
                     {
@@ -1623,7 +1616,7 @@ mod tests {
     }
 
     #[test]
-    fn eden_setup_explains_the_bootloader_and_only_offers_offline_checks() {
+    fn eden_keeps_archive_checks_and_allows_selecting_installed_files() {
         let cfg = Config::default();
         let mut picker = Picker::new(&cfg);
         picker.chosen = preset("Eden", distribution::EDEN);
@@ -1632,8 +1625,8 @@ mod tests {
         assert!(labels.iter().any(|l| l.contains("bootloader")), "{labels:?}");
         assert!(labels.iter().any(|l| l.contains("Create New Account")), "{labels:?}");
         assert!(labels.iter().any(|l| l == "Account setup guide"));
-        assert!(labels.iter().any(|l| l == "Check game files"));
-        assert!(!labels.iter().any(|l| l == "Use this server" || l == "Set up game files"));
+        assert!(!labels.iter().any(|l| l == "Offline"), "{labels:?}");
+        assert!(labels.iter().any(|l| l == "Set up game files"), "{labels:?}");
         picker.enter(Page::Files);
         let labels = screen_text(&mut picker, &cfg);
         assert!(labels.iter().any(|l| l.contains("Eden535.zip")), "{labels:?}");
@@ -1649,14 +1642,45 @@ mod tests {
         picker.go(Page::Inspect);
         let labels = screen_text(&mut picker, &cfg);
         assert!(labels.iter().any(|l| l.contains("/wave")), "{labels:?}");
-        assert!(!labels.iter().any(|l| l.starts_with("Use ")));
+        assert!(labels.iter().any(|l| l == "Use anyway"), "{labels:?}");
         assert!(matches!(picker.back(), Action::Stay));
         assert_eq!(picker.page, Page::Folders);
         picker.enter(Page::Custom);
         picker.form.host = distribution::EDEN.into();
         let labels = screen_text(&mut picker, &cfg);
-        assert!(labels.iter().any(|l| l.contains("official bootloader")), "{labels:?}");
-        assert!(!labels.iter().any(|l| l == "Try this server"));
+        assert!(labels.iter().any(|l| l == "Try this server"), "{labels:?}");
+    }
+
+    #[test]
+    fn eden_can_use_a_clean_base_and_play_after_profile_reload() -> anyhow::Result<()> {
+        let dir = std::env::temp_dir().join(format!("vana-eden-profile-{}", std::process::id()));
+        let game = dir.join("FINAL FANTASY XI");
+        std::fs::create_dir_all(&game)?;
+        for name in ["VTABLE.DAT", "FTABLE.DAT", "FFXiMain.dll"] {
+            std::fs::write(game.join(name), b"base")?;
+        }
+        let mut cfg = Config { game_dir: dir.clone(), installed: true, ..Default::default() };
+        let mut picker = Picker::new(&cfg);
+        picker.chosen = preset("Eden", distribution::EDEN);
+        picker.enter(Page::Details);
+        let details = screen_text(&mut picker, &cfg);
+        assert!(details.iter().any(|t| t == "Try this server"), "{details:?}");
+        let folder = picker.try_folder(&cfg).expect("use an existing clean base");
+        let Action::Use(profile, path, None) = picker.select(&folder) else { panic!("expected a usable profile") };
+        assert_eq!(profile.host, distribution::EDEN);
+        cfg.select_profile(&profile, path);
+        let saved: Config = serde_json::from_slice(&serde_json::to_vec(&cfg)?)?;
+        let mut launcher = Picker::dashboard(&saved);
+        assert_eq!(saved.ffxi_dir(), game);
+        assert!(matches!(launcher.primary(&saved), Action::Play));
+        assert!(launcher.worker.is_none());
+        launcher.chosen = profile;
+        launcher.enter(Page::Details);
+        let ready = screen_text(&mut launcher, &saved);
+        std::fs::remove_dir_all(dir)?;
+        assert!(ready.iter().any(|t| t == "Use this server"), "{ready:?}");
+        assert!(ready.iter().any(|t| t == "Edit connection"), "{ready:?}");
+        Ok(())
     }
 
     #[test]
@@ -2153,8 +2177,8 @@ mod tests {
                         ["Retail", "Custom server", "Private servers", "HorizonXI", "CatsEyeXI", "Eden", "VanaDreams"];
                     let rows: Vec<_> = labels.iter().copied().filter(|s| choices.contains(s)).collect();
                     assert_eq!(rows, choices, "{labels:?}");
-                    assert_eq!(labels.iter().filter(|&&s| s == "Set up").count(), 4);
-                    assert!(labels.contains(&"Offline"));
+                    assert_eq!(labels.iter().filter(|&&s| s == "Set up").count(), 5);
+                    assert!(!labels.contains(&"Offline"), "{labels:?}");
                 }
                 assert!(
                     !labels.iter().any(|s| s.contains("controller") || s.contains("D-pad")),

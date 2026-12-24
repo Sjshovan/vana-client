@@ -80,10 +80,6 @@ fn endpoint(host: &str, auth: u16, data: u16, view: u16) -> String {
 impl Config {
     pub(crate) fn resolve_login(&self, profile: &ServerProfile, host: &str) -> Result<LoginAdapter, &'static str> {
         let retail = |s: &str| same_server(s, "PlayOnline");
-        let eden = |s: &str| same_server(s.trim().trim_end_matches('.'), EDEN);
-        if eden(&profile.host) || eden(host) {
-            return Err("Eden requires its official bootloader.");
-        }
         let method = self.server_login_adapters.get(&profile.key()).map(String::as_str).unwrap_or("default");
         match (method, retail(&profile.host), retail(host)) {
             ("offline", _, _) => Err("Login is disabled for this server."),
@@ -227,7 +223,7 @@ mod tests {
     #[test]
     fn server_login_methods_are_local_and_scoped_to_the_profile() {
         let mut cfg: Config = serde_json::from_str("{}").unwrap();
-        for host in ["play.horizonxi.com", CATSEYE, "vanadreams.online", "localhost"] {
+        for host in ["play.horizonxi.com", CATSEYE, EDEN, "vanadreams.online", "localhost"] {
             let p = ServerProfile::new(host, host, 54231, 54230, 54001).unwrap();
             cfg.select_profile(&p, "game".into());
             assert_eq!(cfg.login_adapter(), Ok(LoginAdapter::Native));
@@ -253,15 +249,15 @@ mod tests {
     }
 
     #[test]
-    fn offline_provider_stays_offline_for_overrides_and_nonstandard_ports() {
+    fn explicit_offline_profile_stays_offline_with_custom_ports_and_an_override() {
         let mut cfg = Config::default();
         let restricted = ServerProfile::new("Offline", EDEN, 55231, 55230, 55001).unwrap();
         let local = ServerProfile::new("Local", "localhost", 54231, 54230, 54001).unwrap();
-        cfg.server_login_adapters.insert(restricted.key(), "native".into());
+        cfg.server_login_adapters.insert(restricted.key(), "offline".into());
         cfg.select_profile(&restricted, "offline".into());
         assert!(cfg.require_native_login().is_err());
-        cfg.select_connection(&local, "local".into(), Some(restricted));
-        assert!(cfg.login_adapter_for(&local).is_err());
+        cfg.select_connection(&restricted, "local".into(), Some(local));
+        assert!(cfg.login_adapter_for(&restricted).is_err());
         assert!(cfg.require_native_login().is_err());
     }
 
