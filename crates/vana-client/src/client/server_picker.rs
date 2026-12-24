@@ -21,6 +21,7 @@ use std::{
 pub(super) use storage::changing as changing_files;
 
 pub(super) const HORIZON: &str = "play.horizonxi.com";
+pub(super) const DREAMS_SIGNUP: &str = "New to VanaDreams? Enter a username and password, then tap Create account.";
 const RETAIL: &str = "PlayOnline";
 
 fn profiles() -> PathBuf {
@@ -1190,6 +1191,7 @@ impl Picker {
                 ui.add_space(5. * u);
                 let offline = p.key() == distribution::EDEN;
                 let adapter = cfg.login_adapter_for(p);
+                let dreams_signup = p.key() == horizon::DREAMS && login.host == horizon::DREAMS && adapter.is_ok();
                 if !offline && let Err(message) = adapter {
                     ui.colored_label(dashboard::GOLD, message);
                 }
@@ -1225,6 +1227,9 @@ impl Picker {
                 }
                 if let Some((msg, url)) = guide(&p.host) {
                     ui.label(msg);
+                    if dreams_signup {
+                        ui.label(DREAMS_SIGNUP);
+                    }
                     let label = if offline { "Account setup guide" } else { "Setup guide" };
                     if self.nav.button(ui, u, label, url) {
                         #[cfg(target_os = "android")]
@@ -1662,6 +1667,9 @@ mod tests {
         assert_eq!(server.host, "vanadreams.online");
         assert_eq!(guide(&server.host).unwrap().1, "https://vanadreams.org/download");
         picker.chosen = server.clone();
+        picker.enter(Page::Details);
+        let labels = screen_text(&mut picker, &cfg);
+        assert!(labels.iter().any(|s| s.contains("password") && s.contains("Create account")), "{labels:?}");
         picker.enter(Page::Files);
         let labels = screen_text(&mut picker, &cfg);
         assert!(labels.iter().any(|s| s == "Install VanaDreams"), "{labels:?}");

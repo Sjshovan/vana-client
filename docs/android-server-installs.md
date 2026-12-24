@@ -86,6 +86,8 @@ Choose **Servers → Eden → Check game files**. With the original `Eden535.zip
 
 Choose **Servers → VanaDreams → Install VanaDreams**. Allow about 25 GB. No other game installation is required. The preset uses `vanadreams.online`.
 
+For a new account, choose **Play**, enter the username you want in **Account** and enter a new password. Leave **One-time code** blank. Tap **Create account** at the bottom. If the server confirms creation, tap **Log in**. The separate **Account** button opens settings for an existing account. Both buttons need a username and password first.
+
 Vana reads the [server version](https://vanadreams.org/api/public/vanadreams/status) and requests the corresponding [launcher manifest](https://github.com/VanaDreams/vanadreams-ashita/blob/main/launcher/VanadreamsLauncher/Services/ClientInstall.cs). It installs the game packages and PlayOnline dictionary, skipping the Windows viewer and Ashita packages. Each ZIP is checked against its declared size and SHA-256. The first changed ZIP and any later packages are reapplied in order so a later DAT patch keeps precedence. Completed package hashes are recorded only after verification. This integration is experimental. File checks alone do not establish login compatibility.
 
 ### CatsEyeXI updates

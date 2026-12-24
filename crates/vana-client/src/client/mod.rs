@@ -16955,6 +16955,11 @@ impl App {
                             fields[1].label = "Host";
                             fields[1].read_only = true;
                             fields[1].help = "Select Server to change the host or game files.";
+                            if fields[1].text.eq_ignore_ascii_case(horizon::DREAMS) && login_blocked.is_none() {
+                                fields[account_field].hint = "New? Fill in both fields and tap Create account.";
+                                fields[account_field].help = server_picker::DREAMS_SIGNUP;
+                                fields[account_field + 1].help = server_picker::DREAMS_SIGNUP;
+                            }
                         }
                     }
                     fields[account_field].options = accounts.clone();
