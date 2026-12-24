@@ -649,8 +649,7 @@ impl Overlay {
                     regular(mid + vec2(158. * u, 0.), Align2::RIGHT_CENTER, &format!("{value}{unit}"), 14., gold);
                 }
                 action => {
-                    let danger = (action == Mini(MiniAction::Power)
-                        && self.mini_draft.unwrap_or(self.settings.mini_map).enabled)
+                    let danger = (action == Mini(MiniAction::Power) && self.settings.mini_map.enabled)
                         || matches!(action, Reset | MapPower(false))
                         || action == Power && self.settings.enabled;
                     let (top, bottom, line) = if danger {

@@ -510,13 +510,10 @@ impl Overlay {
             bars.push(Bar { area, action, label });
         };
         let title = if self.mini_draft.is_some() { "Mini Map" } else { "Gamepad" };
-        add(-167., if self.editor_collapsed { 134. } else { 48. }, MovePanel, title);
-        if !self.editor_collapsed {
-            if let Some(d) = self.mini_draft {
-                add(51., 135., Mini(MiniAction::Power), if d.enabled { "Disable" } else { "Enable" });
-            } else {
-                add(51., 135., AskReset, "Reset");
-            }
+        let show_reset = self.mini_draft.is_none() && !self.editor_collapsed;
+        add(-167., if show_reset { 48. } else { 134. }, MovePanel, title);
+        if show_reset {
+            add(51., 135., AskReset, "Reset");
         }
         add(137., 173., TogglePanel, if self.editor_collapsed { "Expand" } else { "Collapse" });
     }

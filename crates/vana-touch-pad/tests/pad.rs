@@ -300,6 +300,35 @@ fn mini_map_edits_survive_reload_and_do_not_toggle_other_tools() {
 }
 
 #[test]
+fn mini_map_power_is_only_in_the_drawer() {
+    use egui::{Color32, Context, Shape};
+    let mut pad = screen();
+    let ctx = Context::default();
+    for enabled in [true, false] {
+        tap(&mut pad, 20., 328.);
+        tap(&mut pad, 328., 349.); // Toggle in the drawer.
+        assert!(pad.take_changed());
+        assert_eq!(pad.wants_mini_map(), enabled);
+        tap(&mut pad, 20., 328.);
+        tap(&mut pad, 328., 307.); // Edit
+        let mut frame = ctx.run_ui(egui::RawInput::default(), |ui| pad.paint(ui.ctx(), |_| Color32::WHITE));
+        frame.textures_delta.clear();
+        let has_label =
+            |label: &str| frame.shapes.iter().any(|s| matches!(&s.shape, Shape::Text(t) if t.galley.text() == label));
+        assert!(has_label("Mini Map"));
+        assert!(!has_label("Enable") && !has_label("Disable"));
+        // The former power button is now part of the draggable title.
+        assert!(pad.touch(1, Down, [315., 40.]));
+        pad.touch(1, Move, [495., 40.]);
+        pad.touch(1, Up, [495., 40.]);
+        tap(&mut pad, 461., 351.); // Save at the new position.
+        assert!(pad.take_changed());
+        assert_eq!(pad.settings().mini_map.enabled, enabled);
+        assert_eq!(pad.wants_mini_map(), enabled);
+    }
+}
+
+#[test]
 fn old_settings_and_pad_reset_keep_map_independent() {
     let mut old = serde_json::to_value(vana_touch_pad::Settings::default()).unwrap();
     old.as_object_mut().unwrap().remove("mini_map");
@@ -310,8 +339,9 @@ fn old_settings_and_pad_reset_keep_map_independent() {
     assert!(!pad.wants_mini_map() && !pad.settings().classic);
     assert_eq!(pad.settings().opacity, 57);
     tap(&mut pad, 20., 328.);
+    tap(&mut pad, 328., 349.); // Enable from the drawer.
+    tap(&mut pad, 20., 328.);
     tap(&mut pad, 328., 307.);
-    tap(&mut pad, 315., 40.);
     for x in [130., 196., 262., 338.] {
         tap(&mut pad, x, 283.);
     }

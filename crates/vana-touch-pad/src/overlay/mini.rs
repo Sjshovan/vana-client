@@ -137,7 +137,6 @@ impl Overlay {
             self.mini_draft = Some(self.settings.mini_map);
         } else if let Some(d) = &mut self.mini_draft {
             match action {
-                Power => d.enabled = !d.enabled,
                 Shape(round) => d.round = round,
                 Filter(marker) => {
                     let field = match marker {
@@ -156,7 +155,7 @@ impl Overlay {
                     self.mini_draft = None;
                 }
                 Cancel => self.mini_draft = None,
-                Edit => {}
+                Edit | Power => {}
             }
         } else if action == Power {
             self.settings.mini_map.enabled = !self.settings.mini_map.enabled;
