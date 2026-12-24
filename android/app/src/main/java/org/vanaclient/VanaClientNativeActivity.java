@@ -33,14 +33,27 @@ public class VanaClientNativeActivity extends NativeActivity {
 
     private static native void nativeAfterUiActivity();
     private static native void nativePause();
+    private static final int INSTALL_NOTIFICATIONS = 704;
 
     /** The install worker owns this notification, including while the activity is paused. */
     public void updateInstall(boolean active) {
         runOnUiThread(() -> {
             if (!active || (!isDestroyed() && !isFinishing())) {
                 InstallService.update(this, active);
+                if (active && Build.VERSION.SDK_INT >= 33
+                        && checkSelfPermission(android.Manifest.permission.POST_NOTIFICATIONS)
+                                != PackageManager.PERMISSION_GRANTED
+                        && !getPreferences(MODE_PRIVATE).getBoolean("askedInstallNotifications", false)) {
+                    getPreferences(MODE_PRIVATE).edit().putBoolean("askedInstallNotifications", true).apply();
+                    requestPermissions(new String[]{android.Manifest.permission.POST_NOTIFICATIONS},
+                            INSTALL_NOTIFICATIONS);
+                }
             }
         });
+    }
+
+    public void updateInstallProgress(String title, String detail, int percent) {
+        runOnUiThread(() -> InstallService.progress(title, detail, percent));
     }
 
     /** Called from the native event loop on world entry, renewal and logout. */

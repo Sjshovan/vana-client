@@ -26,7 +26,9 @@ Only use files you have permission to use. Confirm that the server allows this c
 
 ## Files and updates
 
-The setup screen shows completed steps, the current step and what comes next. The graph measures recent throughput in MB/s or files/s. The time estimate covers the current step and appears once enough progress has been measured. Later downloads depend on which files match the server's file list.
+The setup screen shows completed steps, the current step and what comes next. The graph measures recent throughput in MB/s or files/s. Its history continues while you switch apps and resets when the step or package changes. The time estimate covers the current step. Later downloads depend on which files match the server's file list.
+
+On Android, allow notifications when you start an installation to see its progress outside Vana. Tap the ongoing **Game files** notification to return. You can still install with notifications off. To enable them later, open Android Settings → Apps → Vana → Notifications.
 
 | Choice | How to get the files | How to update |
 | --- | --- | --- |
@@ -85,7 +87,7 @@ A scheduled workflow can compare public server manifests against a pinned base a
 
 Review the destination, version and size before downloading. The older folder controls under **Config → Game data** also allow a custom installation location.
 
-**HorizonXI** reads the install and update feeds directly. Existing managed installations can still update in **Game/HorizonXI-Vana**. The download uses BitTorrent with uploading disabled. Peers can see your IP address. Allow about 30 GB free for a fresh installation of the verified release, including temporary files. Use Wi-Fi and keep the app open. If a download stops, choose the same source and destination to retry. Keep other updaters and clients closed. Server updates are user-initiated. No game assets are in this repository.
+**HorizonXI** reads the install and update feeds directly. Existing managed installations can still update in **Game/HorizonXI-Vana**. The download uses BitTorrent with uploading disabled. Peers can see your IP address. Allow about 30 GB free for a fresh installation of the verified release, including temporary files. Use Wi-Fi. You can switch apps during installation. Leave Vana in Recents and avoid force-stopping it. If a download stops, choose the same source and destination to retry. Keep other updaters and clients closed. Server updates are user-initiated. No game assets are in this repository.
 
 The server install is separate from the Square Enix downloader, APK updates and optional mod catalogues. A managed folder is excluded from the retail game updater. A pending write blocks using that folder until a retry succeeds. File replacement is per file. There is no complete snapshot rollback. Stock DAT and music files underneath Pivot replacements are retained in the destination so that an update can restore the stock layer before applying new overlays.
 

@@ -14,6 +14,25 @@ const FIRSTRUN_FRAME_VPAD: f32 = 24.0;
 
 pub(super) struct InstallGuard;
 
+pub(in crate::client) fn notify_progress(title: &str, text: &str, percent: i32) {
+    use jni::objects::JValue;
+    if let Err(e) = crate::android_fs::with_activity(|env, activity| {
+        env.with_local_frame(4, |env| {
+            let title = env.new_string(title)?;
+            let text = env.new_string(text)?;
+            env.call_method(
+                activity,
+                "updateInstallProgress",
+                "(Ljava/lang/String;Ljava/lang/String;I)V",
+                &[JValue::Object(&title), JValue::Object(&text), JValue::Int(percent)],
+            )?;
+            Ok(())
+        })
+    }) {
+        log::warn!("updating Android install progress: {e}");
+    }
+}
+
 impl InstallGuard {
     pub(super) fn start() -> Self {
         Self::update(true);
@@ -284,7 +303,7 @@ impl FirstRun {
         set(&self.progress, "Starting…", 0, 0);
         *self.stage.lock().unwrap() = Stage::Working;
         let (game_dir, stage, progress) = (self.game_dir.clone(), self.stage.clone(), self.progress.clone());
-        super::spawn_install(move || {
+        crate::client::server_picker::progress::Monitor::base(progress.clone()).spawn(move || {
             // A panic would leave the window on its progress bar for good.
             let r = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
                 crate::android_fs::clear_setup_done();

@@ -2,7 +2,11 @@
 use super::horizon::Step;
 use super::*;
 use crate::install::BaseStep;
-use std::{collections::VecDeque, sync::atomic::Ordering};
+use std::{
+    collections::VecDeque,
+    sync::{Mutex, atomic::Ordering, mpsc},
+    time::{Duration, Instant},
+};
 
 const BASE: &[&str] =
     &["Download the FFXI installer", "Unpack the archive", "Install game files", "Update the base game"];
@@ -25,9 +29,96 @@ pub(super) struct Status {
 }
 
 impl Picker {
+    pub(super) fn monitor(&self) -> Monitor {
+        let host = match self.chosen.host.as_str() {
+            HORIZON => HORIZON,
+            distribution::CAT => distribution::CAT,
+            _ => "",
+        };
+        Monitor { host, progress: self.progress.clone(), base: self.base.clone(), meter: self.meter.clone() }
+    }
+
     pub(super) fn install_status(&self) -> Option<Status> {
+        self.monitor().status()
+    }
+}
+
+/// A running install owns the clock. No UI frames are needed while Android is paused.
+pub(in crate::client) struct Monitor {
+    host: &'static str,
+    progress: Arc<horizon::Progress>,
+    base: Option<Arc<crate::install::Progress>>,
+    meter: Arc<Mutex<Meter>>,
+}
+
+impl Monitor {
+    #[cfg(target_os = "android")]
+    pub(in crate::client) fn base(base: Arc<crate::install::Progress>) -> Self {
+        Self { host: "", progress: Default::default(), base: Some(base), meter: Default::default() }
+    }
+
+    #[cfg(target_os = "android")]
+    pub(in crate::client) fn archive(progress: Arc<horizon::Progress>, official: bool) -> Self {
+        Self { host: if official { HORIZON } else { "" }, progress, base: None, meter: Default::default() }
+    }
+
+    pub(in crate::client) fn spawn<T: Send + 'static>(
+        self,
+        work: impl FnOnce() -> T + Send + 'static,
+    ) -> JoinHandle<T> {
+        firstrun::spawn_install(move || {
+            std::thread::scope(|scope| {
+                let (finished, stop) = mpsc::channel::<()>();
+                let clock = Instant::now();
+                scope.spawn(move || {
+                    loop {
+                        if let Some((title, text, percent)) = self.tick(clock.elapsed().as_secs_f64()) {
+                            #[cfg(target_os = "android")]
+                            firstrun::notify_progress(&title, &text, percent);
+                            #[cfg(not(target_os = "android"))]
+                            let _ = (title, text, percent);
+                        }
+                        if !matches!(stop.recv_timeout(Duration::from_secs(1)), Err(mpsc::RecvTimeoutError::Timeout)) {
+                            break;
+                        }
+                    }
+                });
+                let result = work();
+                // Also dropped on unwind. The sampler exits before the foreground service stops.
+                drop(finished);
+                result
+            })
+        })
+    }
+
+    fn tick(&self, now: f64) -> Option<(String, String, i32)> {
+        let step = self.status()?;
+        let speed = self.meter.lock().unwrap().sample(&step, now);
+        // Never expose custom hosts, local paths or filenames on the lock screen.
+        let name = match self.host {
+            HORIZON => "HorizonXI",
+            distribution::CAT => "CatsEyeXI",
+            _ => "FFXI",
+        };
+        let title = format!("{name} · {}", step.label());
+        let mut text = format!("Step {}/{}", step.ordinal() + 1, step.packages * step.steps.len());
+        let mut percent = -1;
+        if step.total > 0 {
+            percent = (100. * step.fraction()).floor() as i32;
+            text.push_str(&format!(" · {percent}% · {}", step.count()));
+            if !step.bytes {
+                text.push_str(" files");
+            }
+            if let Some(v) = speed.filter(|v| *v > 0. && step.done < step.total) {
+                text.push_str(&format!(" · {} left in step", duration((step.total - step.done) as f64 / v)));
+            }
+        }
+        Some((title, text, percent))
+    }
+
+    fn status(&self) -> Option<Status> {
         let t = self.progress.transfer.lock().unwrap();
-        let cat = self.chosen.host == distribution::CAT;
+        let cat = self.host == distribution::CAT;
         if t.step == Step::Idle {
             let p = self.base.as_ref()?;
             let step = p.step.lock().unwrap();
@@ -92,6 +183,22 @@ impl Status {
     }
     fn fraction(&self) -> f32 {
         if self.total == 0 { 0. } else { (self.done as f32 / self.total as f32).min(1.) }
+    }
+    fn count(&self) -> String {
+        if self.total == 0 {
+            String::new()
+        } else if self.bytes {
+            let (scale, unit) = if self.total >= 1_000_000_000 {
+                (1e9, "GB")
+            } else if self.total >= 1_000_000 {
+                (1e6, "MB")
+            } else {
+                (1e3, "KB")
+            };
+            format!("{:.1} / {:.1} {unit}", self.done as f64 / scale, self.total as f64 / scale)
+        } else {
+            format!("{} / {}", self.done, self.total)
+        }
     }
     pub(super) fn draw(&self, ui: &mut Ui, u: f32) {
         let width = ui.available_width();
@@ -205,7 +312,7 @@ impl Status {
     }
 }
 
-#[derive(Default)]
+#[derive(Clone, Default)]
 pub(super) struct Meter {
     key: Option<(usize, u64, bool)>,
     samples: VecDeque<(f64, u64)>,
@@ -214,7 +321,7 @@ pub(super) struct Meter {
 impl Meter {
     fn sample(&mut self, step: &Status, now: f64) -> Option<f64> {
         let key = (step.ordinal(), step.total, step.bytes);
-        if self.key != Some(key) || self.samples.back().is_some_and(|&(time, _)| now - time > 5.0 || now < time) {
+        if self.key != Some(key) || self.samples.back().is_some_and(|&(time, _)| now < time) {
             self.samples.clear();
             self.key = Some(key);
         }
@@ -225,13 +332,36 @@ impl Meter {
                 self.samples.pop_front();
             }
         }
-        let (t, n) = *self.samples.back()?;
-        let (start, count) = self.samples[self.samples.len().saturating_sub(10)];
-        (t - start >= 2. && step.total > 0).then(|| (n - count) as f64 / (t - start))
+        self.speed(step)
     }
 
-    pub(super) fn draw(&mut self, step: &Status, p: &egui::Painter, r: Rect, u: f32, now: f64) {
-        let speed = self.sample(step, now);
+    fn current(&self, step: &Status) -> bool {
+        self.key == Some((step.ordinal(), step.total, step.bytes)) && step.total > 0
+    }
+
+    fn speed(&self, step: &Status) -> Option<f64> {
+        let (t, n) = *self.samples.back()?;
+        let (start, count) = self.samples[self.samples.len().saturating_sub(10)];
+        (t - start >= 2. && self.current(step)).then(|| (n - count) as f64 / (t - start))
+    }
+
+    // Average three intervals per point. The ETA uses a longer window to avoid jumping.
+    fn speeds(&self, step: &Status) -> Vec<f32> {
+        if !self.current(step) {
+            return Vec::new();
+        }
+        (1..self.samples.len())
+            .map(|i| {
+                let (a, x) = self.samples[i.saturating_sub(3)];
+                let (b, y) = self.samples[i];
+                ((y - x) as f64 / (b - a)) as f32
+            })
+            .collect()
+    }
+
+    pub(super) fn draw(&self, step: &Status, p: &egui::Painter, r: Rect, u: f32) {
+        let speed = self.speed(step);
+        let speeds = self.speeds(step);
         let eta = match speed {
             Some(v) if v > 0. => duration(step.total.saturating_sub(step.done) as f64 / v),
             Some(_) => "Waiting for data".into(),
@@ -239,7 +369,9 @@ impl Meter {
             None => "Measuring…".into(),
         };
         let unit = if step.bytes { "MB/s" } else { "files/s" };
-        let rate = speed
+        let rate = speeds
+            .last()
+            .copied()
             .map(|v| format!("{:.1} {unit}", if step.bytes { v / 1e6 } else { v }))
             .unwrap_or_else(|| format!("— {unit}"));
         let point = |x: f32, y: f32| r.min + vec2(x, y) * u;
@@ -260,12 +392,6 @@ impl Meter {
             let at = chart.left_top() + vec2(0., chart.height() * y);
             p.line_segment([at, at + vec2(chart.width(), 0.)], Stroke::new(u, C::from_rgb(34, 58, 78)));
         }
-        let speeds: Vec<_> = self
-            .samples
-            .iter()
-            .zip(self.samples.iter().skip(1))
-            .map(|(&(a, x), &(b, y))| ((y - x) as f64 / (b - a)) as f32)
-            .collect();
         let peak = speeds.iter().copied().fold(1.0_f32, f32::max);
         if step.total > 0 && !speeds.is_empty() {
             let points: Vec<_> = speeds
@@ -296,21 +422,7 @@ impl Meter {
             p.circle_filled(last, 2.8 * u, dashboard::SKY);
         }
         text(15., 151., Align2::LEFT_CENTER, &rate, 14.5, dashboard::SKY);
-        let count = if step.total == 0 {
-            String::new()
-        } else if step.bytes {
-            let (scale, unit) = if step.total >= 1_000_000_000 {
-                (1e9, "GB")
-            } else if step.total >= 1_000_000 {
-                (1e6, "MB")
-            } else {
-                (1e3, "KB")
-            };
-            format!("{:.1} / {:.1} {unit}", step.done as f64 / scale, step.total as f64 / scale)
-        } else {
-            format!("{} / {}", step.done, step.total)
-        };
-        text(w - 15., 151., Align2::RIGHT_CENTER, &count, 13., dashboard::MUTE);
+        text(w - 15., 151., Align2::RIGHT_CENTER, &step.count(), 13., dashboard::MUTE);
     }
 }
 
@@ -330,8 +442,44 @@ fn duration(seconds: f64) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+
     #[test]
-    fn estimates_only_the_current_step_and_discards_old_samples() {
+    fn background_install_tracks_throughput_and_notification_without_frames() {
+        let mut picker = Picker::new(&Config::default());
+        picker.chosen = horizon_profile();
+        picker.enter(Page::Busy);
+        picker.progress.transfer.lock().unwrap().packages = 7;
+        let monitor = picker.monitor();
+        for second in 0..=20 {
+            picker.progress.report(Step::Extract, second * 40, 1200, String::new());
+            let (title, text, percent) = monitor.tick(second as f64).unwrap();
+            if second == 15 {
+                assert!(title.contains("HorizonXI") && title.contains("Install game files"));
+                assert!(text.contains("2/28") && text.contains("600 / 1200") && text.contains("~15 sec"));
+                assert_eq!(percent, 50);
+            }
+        }
+        let step = picker.install_status().unwrap();
+        let meter = picker.meter.lock().unwrap().clone();
+        assert_eq!(meter.speeds(&step), vec![40.; 20]);
+        assert_eq!(meter.speed(&step), Some(40.));
+        // A real stall should still reach zero, with no render needed.
+        for second in 21..=32 {
+            monitor.tick(second as f64);
+        }
+        let meter = picker.meter.lock().unwrap().clone();
+        assert_eq!(meter.speeds(&step).len(), 24);
+        assert_eq!(meter.speed(&step), Some(0.));
+        assert_eq!(meter.speeds(&step).last(), Some(&0.));
+        picker.progress.report(Step::Overlay, 0, 0, String::new());
+        let (_, text, percent) = monitor.tick(33.).unwrap();
+        assert_eq!(percent, -1);
+        assert!(!text.contains("1200"));
+        assert!(picker.meter.lock().unwrap().speeds(&step).is_empty());
+    }
+
+    #[test]
+    fn estimates_only_the_current_step_and_keeps_history_across_app_switches() {
         let mut meter = Meter::default();
         let mut s = Status {
             steps: FULL,
@@ -352,6 +500,9 @@ mod tests {
         s.done = 0;
         assert_eq!(meter.sample(&s, 3.), None);
         assert_eq!(meter.sample(&s, 6.), Some(0.));
-        assert_eq!(meter.sample(&s, 15.), None);
+        s.done = 120;
+        assert_eq!(meter.sample(&s, 15.), Some(10.));
+        s.package = 1;
+        assert_eq!(meter.sample(&s, 16.), None);
     }
 }

@@ -1,7 +1,7 @@
 //! Touch pages for Android setup and server selection.
 mod dashboard;
 mod pages;
-mod progress;
+pub(super) mod progress;
 mod status;
 use super::{distribution, firstrun, folder_pick, horizon, modern};
 use crate::config::{self, Config, ServerProfile};
@@ -196,7 +196,7 @@ pub struct Picker {
     inspecting: bool,
     ready_cache: Option<(std::time::Instant, bool)>,
     states: Vec<FileState>,
-    meter: progress::Meter,
+    meter: Arc<std::sync::Mutex<progress::Meter>>,
     resume_update: bool,
     art: Option<egui::TextureHandle>,
     logo: Option<egui::TextureHandle>,
@@ -636,7 +636,7 @@ impl Picker {
         }
         self.base = Some(progress.clone());
         self.go(Page::Busy);
-        self.worker = Some(firstrun::spawn_install(move || {
+        self.worker = Some(self.monitor().spawn(move || {
             anyhow::ensure!(
                 !dir.is_symlink() && !horizon::managed(&dir.join("FINAL FANTASY XI")),
                 "Use a separate folder."
@@ -707,7 +707,7 @@ impl Picker {
             self.base = Some(base_progress.clone())
         }
         self.go(Page::Busy);
-        self.worker = Some(firstrun::spawn_install(move || {
+        self.worker = Some(self.monitor().spawn(move || {
             let source = if let Some(p) = source {
                 p
             } else {
@@ -1248,12 +1248,12 @@ impl Picker {
                         {
                             let plan = self.plan.take().unwrap();
                             let progress = self.progress.clone();
-                            self.worker = Some(firstrun::spawn_install(move || {
+                            // A new job gets a new meter, shared with the installer.
+                            self.enter(Page::Busy);
+                            self.worker = Some(self.monitor().spawn(move || {
                                 let plan = horizon::install(plan, &progress)?;
                                 Ok(Finished::Ready(plan.folder()))
                             }));
-                            // The worker owns this plan. Return to its source if installation fails.
-                            self.enter(Page::Busy);
                         }
                     }
                 } else if self.nav.button(ui, u, "Use these files", "Up to date") {

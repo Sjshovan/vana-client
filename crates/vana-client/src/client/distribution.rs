@@ -348,9 +348,7 @@ fn sync_assets(
             }
         }
         let n = done.fetch_add(1, Ordering::Relaxed) + 1;
-        if n % 100 == 0 {
-            progress.report(Step::Compare, n as u64, tasks.len() as u64, format!("{n} / {} files checked", tasks.len()))
-        }
+        progress.report(Step::Compare, n as u64, tasks.len() as u64, format!("{n} / {} files checked", tasks.len()));
         Ok(())
     })?;
     let missing = missing.into_inner().unwrap();

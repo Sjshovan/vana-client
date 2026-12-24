@@ -123,13 +123,8 @@ impl Picker {
                     && let Some(status) = self.install_status()
                 {
                     status.header(&p, Rect::from_min_max(point(left, 32.), point(right, 57.)), u);
-                    self.meter.draw(
-                        &status,
-                        &p,
-                        Rect::from_min_max(point(20., 28.), point(split - 14., 201.)),
-                        u,
-                        ctx.input(|i| i.time),
-                    );
+                    let meter = self.meter.lock().unwrap().clone();
+                    meter.draw(&status, &p, Rect::from_min_max(point(20., 28.), point(split - 14., 201.)), u);
                 } else {
                     p.line_segment([point(left, 62.), point(right, 62.)], line);
                 }

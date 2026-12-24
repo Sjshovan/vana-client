@@ -697,6 +697,8 @@ fn update_base(root: &Path, p: &Progress) -> Result<()> {
 mod android;
 #[cfg(target_os = "android")]
 pub use android::FirstRun;
+#[cfg(target_os = "android")]
+pub(super) use android::notify_progress;
 
 #[cfg(test)]
 mod tests {

@@ -1102,7 +1102,11 @@ mod view {
                         let job = self.ready.take().unwrap();
                         self.progress = Default::default();
                         let progress = self.progress.clone();
-                        self.task = Some(std::thread::spawn(move || install(job, &progress)));
+                        let monitor = crate::client::server_picker::progress::Monitor::archive(
+                            progress.clone(),
+                            job.current.source.is_empty(),
+                        );
+                        self.task = Some(monitor.spawn(move || install(job, &progress)));
                         return Choice::Stay;
                     }
                 } else if !incomplete(&p.root.join(GAME)) {
