@@ -14,6 +14,8 @@ const CAT: &[&str] =
     &["Read CatsEyeXI file lists", "Check and reuse local files", "Download server changes", "Verify installation"];
 const FULL: &[&str] = &[CAT[0], BASE[0], BASE[1], BASE[2], BASE[3], CAT[1], CAT[2], CAT[3]];
 const ZIP: &[&str] = &["Download packages", "Install game files", "Verify installation", "Clean up"];
+const EDEN: &[&str] =
+    &["Get Eden535.zip", "Verify game archive", "Install game files", "Verify installation", "Clean up"];
 const MINT: C = C::from_rgb(126, 232, 195);
 const SHARE: &[&str] = &["Share Square Enix game files"];
 
@@ -35,6 +37,7 @@ impl Picker {
             HORIZON => HORIZON,
             horizon::DREAMS => horizon::DREAMS,
             distribution::CAT => distribution::CAT,
+            distribution::EDEN => distribution::EDEN,
             _ => "",
         };
         Monitor { host, progress: self.progress.clone(), base: self.base.clone(), meter: self.meter.clone() }
@@ -102,6 +105,7 @@ impl Monitor {
             HORIZON => "HorizonXI",
             horizon::DREAMS => "VanaDreams",
             distribution::CAT => "CatsEyeXI",
+            distribution::EDEN => "Eden",
             _ => "FFXI",
         };
         let title = format!("{name} · {}", step.label());
@@ -148,7 +152,13 @@ impl Monitor {
                 can_stop: false,
             });
         }
+        let eden = self.host == distribution::EDEN;
         let (steps, index) = match t.step {
+            Step::Archive if eden => (EDEN, 0),
+            Step::Compare if eden => (EDEN, 1),
+            Step::Extract if eden => (EDEN, 2),
+            Step::Validate if eden => (EDEN, 3),
+            Step::Cleanup if eden => (EDEN, 4),
             Step::Manifest | Step::Compare | Step::Changes | Step::Verify => {
                 let i = match t.step {
                     Step::Manifest => 0,
@@ -177,7 +187,7 @@ impl Monitor {
             detail: self.progress.message.lock().unwrap().clone(),
             done: t.done,
             total: t.total,
-            bytes: t.step == Step::Archive,
+            bytes: t.step == Step::Archive || eden && t.step == Step::Compare,
             can_stop: !matches!(t.step, Step::Verify | Step::Validate | Step::Cleanup),
         })
     }

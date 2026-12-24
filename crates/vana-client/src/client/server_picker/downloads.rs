@@ -11,6 +11,7 @@ pub(super) enum Request {
 
 pub(super) enum Provider {
     CatsEye,
+    Eden,
     Archive(String),
 }
 
@@ -36,12 +37,14 @@ impl Provider {
             HORIZON => Some(Self::Archive(String::new())),
             horizon::DREAMS => Some(Self::Archive(horizon::DREAMS_SOURCE.into())),
             distribution::CAT => Some(Self::CatsEye),
+            distribution::EDEN => Some(Self::Eden),
             _ => None,
         }
     }
 
     fn detail(&self) -> &str {
         match self {
+            Self::Eden => "Eden 535  /  Uses Eden535.zip in Downloads or downloads 5.8 GB",
             Self::CatsEye => "Download missing files  /  Up to 35 GB for setup",
             Self::Archive(s) if s.is_empty() => "BitTorrent  /  Peers can see your IP",
             Self::Archive(s) if s == horizon::DREAMS_SOURCE => "Download from vanadreams.org",
@@ -61,12 +64,18 @@ impl Picker {
         repair: bool,
     ) -> bool {
         let saved = dir.and_then(|d| Provider::registered(&self.chosen, d));
-        let linked = saved.is_some();
+        let registered = saved.is_some();
         let Some(provider) = saved.or_else(|| Provider::preset(&self.chosen)) else { return false };
+        let eden = matches!(provider, Provider::Eden);
+        // A fixed release is repaired explicitly. Play never initiates a reinstall.
+        let managed = if eden { Some(profile_root(&self.chosen).join("SquareEnix")) } else { None };
+        let dir = managed.as_deref().or(dir);
+        let linked =
+            registered || eden && dir.and_then(horizon::installed_source).as_deref() == Some(distribution::EDEN_SOURCE);
         let resume = linked && dir.is_some_and(horizon::pending);
         let label = if resume {
             "Resume installation".into()
-        } else if repair && linked {
+        } else if (repair || eden) && linked {
             "Repair game files".into()
         } else if linked {
             "Check for updates".into()
@@ -92,6 +101,8 @@ impl Picker {
 
     pub(super) fn start_download(&mut self, cfg: &Config, provider: Provider, dest: Option<PathBuf>, request: Request) {
         match provider {
+            Provider::Eden if request == Request::Review => self.go(Page::Install),
+            Provider::Eden => self.install_eden(),
             Provider::CatsEye
                 if request != Request::Repair
                     && dest.as_ref().is_some_and(|root| horizon::pending(&root.join("SquareEnix"))) =>
@@ -115,6 +126,20 @@ impl Picker {
                 self.check(root, source, request, sources);
             }
         }
+    }
+
+    pub(super) fn install_eden(&mut self) {
+        let root = profile_root(&self.chosen);
+        let zip = folder_pick::storage_root().join("Download/Eden535.zip");
+        self.base = None;
+        self.progress = Default::default();
+        self.progress.report(horizon::Step::Archive, 0, 0, "Looking for Eden535.zip".into());
+        let progress = self.progress.clone();
+        self.go(Page::Busy);
+        self.worker = Some(self.monitor().spawn(move || {
+            let dir = distribution::eden(&root, &zip, &progress)?;
+            Ok(Finished::Ready(dir))
+        }));
     }
 
     pub(super) fn check(&mut self, root: PathBuf, source: String, request: Request, sources: Vec<PathBuf>) {

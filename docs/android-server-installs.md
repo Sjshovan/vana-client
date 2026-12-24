@@ -67,7 +67,7 @@ On Android, allow notifications when you start an installation to see its progre
 | --- | --- | --- |
 | HorizonXI | **Install HorizonXI** downloads a complete copy. You can start here on a new device. | **Check for updates** on a managed copy uses the [install feed](https://api.horizonxi.com/api/v1/launcher/install-game) and the update feed for the installed build. |
 | [CatsEyeXI](https://catseyexi.com/download) | **Install CatsEyeXI** reuses matching local files and downloads changes from the game and overlay lists. Vana can install a base first. Allow about 35 GB for a new setup. | **Check for updates** compares the lists and downloads the changes. Vana automatically tries a Square Enix base for large downloads. |
-| [Eden](https://edenxi.com/install) | Select a local installation or check `Eden535.zip` in Downloads. Build 535 uses incompatible IDs for `/heal`, `/yes`, `/no` and `/wave`. | Direct Vana sign-in is unverified. [Eden's rules](https://edenxi.com/rules) require the unmodified Eden bootloader. |
+| [Eden](https://edenxi.com/install) | **Install Eden** uses the 5.8 GB build 535 archive. Allow 21 GB for setup. | **Repair game files** reinstalls the pinned build. There is no automatic patch feed. |
 | [VanaDreams](https://vanadreams.org/download) | **Install VanaDreams** downloads the game directly from VanaDreams. Allow about 25 GB for the initial install. | **Check for updates** compares the installed packages with the current manifest. |
 | Retail | Choose an existing Square Enix folder or **Download Square Enix files**. | Use Vana’s usual game and Viewer update flow. Retail sign-in was not tested for this preview. |
 | Custom or LAN | Import compatible files, download a separate Square Enix base, or use **Install from server URL** with the JSON format below. | Managed ZIP installs use their saved feed. The base downloader patches at setup. Check with the operator before updating a separate base or imported folder. |
@@ -76,13 +76,19 @@ For a server on your computer, use the PC’s LAN address on the same Wi-Fi netw
 
 The picker separates profiles by host and the three ports. It remembers each profile’s game folder, saved accounts, trust choices and enabled DAT packs. Use **Account → Game files** to reassign an existing login or **Config → Game data** to change the default.
 
-### Eden profile and file check
+### Eden
+
+Choose **Servers → Eden → Install Eden**. Vana uses `Eden535.zip` in Android’s Downloads folder if present. Otherwise it downloads the archive from [Eden’s published mirrors](https://edenxi.com/api/v1/misc/config). An interrupted in-app download resumes on retry. If you supplied an incomplete ZIP, finish downloading it or move it out of Downloads first.
+
+Vana verifies the SHA-256 of the enclosed game pack before extraction. It shares identical DATs with other installations and keeps Eden’s DLL and file tables in the Eden profile. Stopping during extraction requires reading the pack again. Vana reuses matching files already in the library.
+
+File verification does not confirm login or command compatibility. Direct sign-in failed during the TLS handshake in testing. Build 535 uses different command IDs for `/heal`, `/yes`, `/no` and `/wave`. [Eden’s rules](https://edenxi.com/rules) require the unmodified Eden bootloader.
 
 **Servers → Eden → Account setup guide** opens [Eden’s instructions](https://edenxi.com/install). Register through **Create New Account** in the official Eden bootloader. Vana uses its standard private-server login method and does not run the Windows loader.
 
 If a clean Square Enix installation is available, **Try this server** can reuse it. To select a different installation, open **Set up game files → Choose existing folder**. Review the file and command checks before selecting the folder. Vana keeps folders managed by other servers separate.
 
-With the original `Eden535.zip` in Android's Downloads folder, choose **Check Eden535.zip** on the game files page. Vana checks the SHA-256 of the enclosed `data.pak` before reading the command table in `FFXiMain.dll`. This reads the archive in place and leaves the selected installation unchanged.
+To inspect a local archive without installing, choose **Check Eden535.zip** on the game files page. Vana reads the command table in `FFXiMain.dll` after verifying the pack and leaves the selected installation unchanged.
 
 ### VanaDreams
 

@@ -14,6 +14,7 @@ use std::{
     },
 };
 
+mod eden_download;
 mod transport;
 static CLIENT: LazyLock<transport::Client> = LazyLock::new(transport::Client::new);
 
@@ -24,7 +25,8 @@ const ORIGIN: &str = "https://launcher.catseyexi.com";
 const PARALLEL: usize = 4;
 const BASE_THRESHOLD: usize = 4096;
 const FFXI: &str = "SquareEnix/FINAL FANTASY XI";
-// Only the verified build 535 data pack is supported by the offline check.
+pub(super) const EDEN_SOURCE: &str = "eden:535";
+// The install and the independent archive check accept the same verified game pack.
 const EDEN_HASH: &str = "35e87170c5c344eff62e08a7b6a59f6b51cd6988353013e88b542103b1cd9722";
 
 #[derive(Debug)]
@@ -633,10 +635,23 @@ fn apply_catseye(
     Ok((result, true))
 }
 
-#[cfg(test)]
 fn unpack_eden<R: Read + io::Seek>(pak: R, root: &Path, progress: &Progress) -> Result<()> {
     let mut archive =
         sevenz_rust2::ArchiveReader::new(pak, sevenz_rust2::Password::empty()).map_err(|e| anyhow::anyhow!("{e}"))?;
+    // The solid LZMA2 pack otherwise allocates decoder buffers for every CPU.
+    archive.set_thread_count(2);
+    let mut writer = Writer::open(root)?;
+    let mut total = 0;
+    for entry in &archive.archive().files {
+        if !entry.is_directory()
+            && let Some(p) = entry.name().replace('\\', "/").strip_prefix("SquareEnix/FINAL FANTASY XI/")
+            && asset_path(p)?.is_some()
+        {
+            total += 1;
+        }
+    }
+    ensure!(total > 45_000, "Incomplete Eden game archive");
+    progress.report(Step::Extract, 0, total, "Installing Eden files".into());
     let mut count = 0;
     let mut failed = None;
     archive
@@ -649,12 +664,11 @@ fn unpack_eden<R: Read + io::Seek>(pak: R, root: &Path, progress: &Progress) -> 
                     && let Some(path) = asset_path(p)?
                 {
                     let rel = Path::new(FFXI).join(path);
-                    horizon::atomic(root, &rel, rd)?;
-                    ensure!(root.join(rel).metadata()?.len() == entry.size(), "Incomplete Eden asset");
+                    let mut data = rd.take(entry.size());
+                    horizon::install_file(root, &rel, &mut data, &mut writer)?;
+                    ensure!(data.limit() == 0, "Incomplete Eden asset");
                     count += 1;
-                    if count % 100 == 0 {
-                        progress.note(format!("Installing Eden  •  {count} files"));
-                    }
+                    progress.report(Step::Extract, count, total, format!("Eden 535  •  {count} / {total} files"));
                 } else {
                     io::copy(rd, &mut io::sink())?;
                 }
@@ -670,7 +684,10 @@ fn unpack_eden<R: Read + io::Seek>(pak: R, root: &Path, progress: &Progress) -> 
     if let Some(e) = failed {
         return Err(e);
     }
-    ensure!(count > 45000, "Incomplete Eden game archive");
+    ensure!(count == total, "Incomplete Eden game archive");
+    progress.check()?;
+    progress.report(Step::Validate, 0, 0, "Checking Eden file tables and shared data".into());
+    writer.finish()?;
     Ok(())
 }
 
@@ -678,10 +695,27 @@ fn eden_pack<'a, R: Read + io::Seek>(
     archive: &'a mut zip::ZipArchive<R>,
     progress: &Progress,
 ) -> Result<impl Read + io::Seek + 'a> {
-    progress.note("Checking Eden535.zip…".into());
     let mut pak = archive.by_name_seek("data.pak")?;
-    let (_, sha) = stream(&mut pak, io::sink(), 5_615_519_352, progress)?;
-    ensure!(sha == EDEN_HASH, "This file does not match Eden build 535. Use the original archive.");
+    let mut hash = digest::Context::new(&SHA256);
+    let mut buffer = vec![0; 512 * 1024];
+    let mut done = 0;
+    const SIZE: u64 = 5_615_519_352;
+    progress.report(Step::Compare, 0, SIZE, "Verifying Eden535.zip".into());
+    loop {
+        progress.check()?;
+        let n = pak.read(&mut buffer)?;
+        if n == 0 {
+            break;
+        }
+        done += n as u64;
+        ensure!(done <= SIZE, "Unexpected Eden archive size");
+        hash.update(&buffer[..n]);
+        progress.report(Step::Compare, done, SIZE, "Verifying Eden535.zip".into());
+    }
+    ensure!(
+        done == SIZE && hex::encode(hash.finish()) == EDEN_HASH,
+        "This file does not match Eden build 535. Use the original archive."
+    );
     io::Seek::rewind(&mut pak)?;
     Ok(pak)
 }
@@ -694,6 +728,7 @@ pub(super) fn check_eden_archive(zip: &Path, progress: &Progress) -> Result<Vec<
     progress.note("Reading the Eden command table…".into());
     let mut data =
         sevenz_rust2::ArchiveReader::new(pak, sevenz_rust2::Password::empty()).map_err(|e| anyhow::anyhow!("{e}"))?;
+    data.set_thread_count(2);
     let file = data
         .archive()
         .files
@@ -707,11 +742,63 @@ pub(super) fn check_eden_archive(zip: &Path, progress: &Progress) -> Result<Vec<
     Ok(dll)
 }
 
-#[cfg(test)]
-fn eden(root: &Path, zip: &Path, progress: &Progress) -> Result<PathBuf> {
-    let mut archive = zip::ZipArchive::new(io::BufReader::new(fs::File::open(zip)?))?;
-    let pak = eden_pack(&mut archive, progress)?;
-    horizon::managed_install(root, EDEN, "eden:535", "535", || unpack_eden(pak, root, progress))
+pub(super) fn validate_eden(root: &Path) -> Result<()> {
+    let game = root.join(FFXI);
+    crate::dat::DatIndex::open_stock(&game)?;
+    let dll = fs::read(crate::dat::ffximain(&game))?;
+    ensure!(
+        hex::encode(digest::digest(&SHA256, &dll))
+            == "37017b73bc824bf4a98e5c3faf2baa32c248f8b8c79a30c4e55470d88df3b479",
+        "Unexpected Eden 535 command table"
+    );
+    ensure!(!horizon::missing_resources(root)?, "Missing Eden game files");
+    Ok(())
+}
+
+pub(super) fn eden(root: &Path, zip: &Path, progress: &Progress) -> Result<PathBuf> {
+    let cached = horizon::checked(root, Path::new(".downloads/eden535.zip.part"))?;
+    let local = zip.is_file();
+    let installed = horizon::managed_install(root, EDEN, EDEN_SOURCE, "535", || {
+        #[cfg(target_os = "android")]
+        {
+            let remaining =
+                if local { 0 } else { eden_download::SIZE.saturating_sub(cached.metadata().map_or(0, |m| m.len())) };
+            horizon::require_space(crate::android_fs::usable_space(root)?, remaining + 15_000_000_000)?;
+        }
+        let source = if local {
+            ensure!(!zip.is_symlink(), "Choose the original Eden535.zip");
+            ensure!(
+                zip.metadata()?.len() == eden_download::SIZE,
+                "Incomplete Eden535.zip in Downloads. Finish the download or move it and retry."
+            );
+            zip
+        } else {
+            fs::create_dir_all(cached.parent().context("Missing Eden download folder")?)?;
+            eden_download::fetch(&cached, progress)?;
+            &cached
+        };
+        progress.report(Step::Compare, 0, 0, "Opening Eden535.zip".into());
+        let mut archive = zip::ZipArchive::new(io::BufReader::new(fs::File::open(source)?))
+            .context("Cannot open Eden535.zip. Check the download")?;
+        let pak = eden_pack(&mut archive, progress)?;
+        unpack_eden(pak, root, progress)
+    });
+    if installed.is_err()
+        && !local
+        && !progress.cancel.load(Ordering::Relaxed)
+        && cached.metadata().is_ok_and(|m| m.len() == eden_download::SIZE)
+        && progress.transfer.lock().unwrap().step == Step::Compare
+    {
+        // A complete but invalid mirror file cannot be resumed. Keep the
+        // user's archive and any interrupted download or valid installer.
+        let _ = fs::remove_file(&cached);
+    }
+    let installed = installed?;
+    progress.report(Step::Cleanup, 0, 0, "Cleaning up Eden setup".into());
+    if cached.is_file() && !cached.is_symlink() {
+        let _ = fs::remove_file(cached);
+    }
+    Ok(installed)
 }
 
 #[cfg(test)]
@@ -1255,16 +1342,26 @@ mod tests {
 
     #[test]
     #[ignore = "requires the official Eden535.zip and space for a temporary install"]
-    fn incompatible_eden535_is_never_marked_ready() -> Result<()> {
+    fn verified_eden535_installs_into_the_shared_library_with_command_warnings() -> Result<()> {
         let file = PathBuf::from(std::env::var("VANA_EDEN_ARCHIVE")?);
-        let root = std::env::temp_dir().join(format!("vana-eden-test-{}", std::process::id()));
-        fs::create_dir(&root)?;
-        let result = eden(&root, &file, &Progress::default());
-        let blocked = horizon::incomplete(&root.join(FFXI));
-        fs::remove_dir_all(&root)?;
-        assert!(blocked);
-        assert!(result.unwrap_err().to_string().contains("Unrecognized command layout"));
-        Ok(())
+        let temp = std::env::temp_dir().join(format!("vana-eden-test-{}", std::process::id()));
+        fs::create_dir(&temp)?;
+        let root = temp.join("Library/profiles").join(EDEN);
+        let result = (|| -> Result<()> {
+            let dir = eden(&root, &file, &Progress::default())?;
+            let game = dir.join("FINAL FANTASY XI");
+            ensure!(!horizon::incomplete(&game), "Eden installation unfinished");
+            ensure!(crate::dat::library::has_index(&root), "No shared DAT index");
+            ensure!(!horizon::missing_resources(&root)?, "Missing shared DATs");
+            ensure!(horizon::check_owner(&dir, CAT).is_err(), "Lost server isolation");
+            ensure!(horizon::installed_source(&dir).as_deref() == Some("eden:535"));
+            let dll = fs::read(crate::dat::ffximain(&game))?;
+            ensure!(super::super::textcmd::check_basic_commands(&dll).is_err());
+            ensure!(!root.join("Installer.exe").exists() && !root.join("Ashita").exists());
+            Ok(())
+        })();
+        fs::remove_dir_all(&temp)?;
+        result
     }
     #[test]
     fn server_assets_use_the_game_path_and_isolate_the_pack() {

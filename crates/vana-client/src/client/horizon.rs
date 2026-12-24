@@ -546,7 +546,7 @@ pub(super) fn atomic(root: &Path, rel: &Path, input: &mut (impl Read + ?Sized)) 
     Ok(())
 }
 
-fn agent() -> ureq::Agent {
+pub(super) fn agent() -> ureq::Agent {
     ureq::Agent::config_builder()
         .https_only(true)
         .timeout_connect(Some(Duration::from_secs(20)))
@@ -644,7 +644,7 @@ fn restore(root: &Path, writer: &mut Writer) -> Result<()> {
     Ok(())
 }
 
-fn install_file(root: &Path, rel: &Path, input: &mut impl Read, writer: &mut Writer) -> Result<()> {
+pub(super) fn install_file(root: &Path, rel: &Path, input: &mut impl Read, writer: &mut Writer) -> Result<()> {
     if let Ok(name) = rel.strip_prefix(GAME)
         && writer.put(name, input)?
     {
@@ -800,7 +800,13 @@ pub(super) fn managed_install(
     state.pending = Some(1);
     save(root, &state)?;
     write()?;
-    validate_game(root, false)?;
+    if host == super::distribution::EDEN && source == super::distribution::EDEN_SOURCE {
+        // The pinned 535 DLL uses an older command table. Verify its exact
+        // contents separately from support for individual in-game commands.
+        super::distribution::validate_eden(root)?;
+    } else {
+        validate_game(root, false)?;
+    }
     state.pending = None;
     state.build = 1;
     state.version = version.to_owned();
@@ -1116,7 +1122,7 @@ impl Archive {
     }
 }
 
-fn require_space(free: u64, needed: u64) -> Result<()> {
+pub(super) fn require_space(free: u64, needed: u64) -> Result<()> {
     ensure!(free >= needed, "Not enough space. Free at least {} MB and retry.", (needed - free).div_ceil(1_000_000));
     Ok(())
 }

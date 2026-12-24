@@ -507,6 +507,7 @@ impl Picker {
             Page::Remove | Page::ConfirmDelete => "Remove files",
             Page::Verify => "Verify",
             Page::Files => "Installation",
+            Page::Install if self.chosen.key() == distribution::EDEN => "Install Eden",
             Page::Install => "Install CatsEyeXI",
             Page::ConfirmScan { .. } => "Check game files",
             Page::Storage => "Set up Vana",
@@ -979,6 +980,13 @@ impl Picker {
                     return self.back();
                 }
             }
+            Page::Install if self.chosen.key() == distribution::EDEN => {
+                ui.label("Use Eden535.zip in Downloads or download 5.8 GB. Allow 21 GB for setup.");
+                ui.label("Eden 535 uses older command tables. Installing files does not confirm login support.");
+                if self.nav.button(ui, u, "Install Eden", "Keep other server installations separate") {
+                    self.install_eden();
+                }
+            }
             Page::Install => {
                 let existing = self.catseye_update_root(cfg).join("SquareEnix");
                 let managed = horizon::installed_source(&existing).as_deref() == Some("catseye:main");
@@ -1195,7 +1203,9 @@ impl Picker {
                     ui.colored_label(dashboard::GOLD, message);
                 }
                 let ready = dir.as_deref().is_some_and(|dir| checked_folder(dir, p).is_ok());
-                if !ready && self.download_button(ui, u, cfg, dir.as_deref(), true) {
+                let other_files = eden
+                    && dir.as_deref().and_then(horizon::installed_source).as_deref() != Some(distribution::EDEN_SOURCE);
+                if (!ready || other_files) && self.download_button(ui, u, cfg, dir.as_deref(), true) {
                     return Action::Stay;
                 }
                 let p = &self.chosen;
@@ -1263,7 +1273,7 @@ impl Picker {
                             return Action::Stay;
                         }
                     } else {
-                        ui.label("To check Eden535.zip, save it in Downloads or choose an installed folder below.");
+                        ui.label("You can also put Eden535.zip in Downloads to install without downloading again.");
                     }
                 }
                 if let Some(d) = &dir
@@ -1422,7 +1432,7 @@ impl Picker {
                     Report::EdenArchive(commands) => {
                         ui.label("Eden 535 game archive verified");
                         ui.label(commands.as_ref().err().map(String::as_str).unwrap_or("Basic commands recognized"));
-                        ui.label("To use these files, choose an extracted game folder.");
+                        ui.label("Choose Install Eden on the game files page to use this archive.");
                         if self.nav.button(ui, u, "Done", "") {
                             return self.back();
                         }
@@ -1613,6 +1623,22 @@ mod tests {
         assert!(!labels.iter().any(|t| t == "Use this server"), "{labels:?}");
         assert!(labels.iter().any(|t| t == "Manage game files"), "{labels:?}");
         Ok(())
+    }
+
+    #[test]
+    fn eden_offers_install_for_its_profile_and_not_an_unrelated_host() {
+        let cfg = Config::default();
+        let mut picker = Picker::new(&cfg);
+        picker.chosen = preset("Eden", distribution::EDEN);
+        for page in [Page::Details, Page::Files] {
+            picker.enter(page);
+            let labels = screen_text(&mut picker, &cfg);
+            assert!(labels.iter().any(|s| s == "Install Eden"), "{labels:?}");
+            assert!(picker.worker.is_none());
+        }
+        picker.chosen = preset("Eden", "other.example");
+        picker.enter(Page::Files);
+        assert!(!screen_text(&mut picker, &cfg).iter().any(|s| s == "Install Eden"));
     }
 
     #[test]
