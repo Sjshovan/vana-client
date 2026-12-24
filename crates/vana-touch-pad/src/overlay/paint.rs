@@ -141,7 +141,14 @@ impl Overlay {
             (INK, KEY, RIM)
         };
         if self.visible() {
+            // Keep disabled controls easy to find in the editor, even at minimum pad opacity.
+            let disabled = |i, b| self.draft.as_ref().is_some_and(|d| d.disabled[control_key(i, b)]);
+            let tint = C::from_rgba_unmultiplied(255, 93, 111, 64);
+            let red = Stroke::new(1.8 * u, C::from_rgb(255, 105, 121));
             for i in self.groups() {
+                if i >= 2 && !self.shown(i, None) {
+                    continue;
+                }
                 let at = centre(i);
                 p.set_opacity(self.layout().opacity_for(i, None) as f32 / 100.);
                 let s = u * self.scale(i);
@@ -176,7 +183,7 @@ impl Overlay {
                 }
                 match i {
                     0 => {
-                        if classic {
+                        if classic && (4..8).all(|n| self.shown(0, Some(n))) {
                             p.set_opacity(self.layout().opacity as f32 / 100.);
                             p.circle(at, 62. * s, ink, edge(key));
                         }
@@ -184,6 +191,9 @@ impl Overlay {
                             let pressed = active(4 + j as u8);
                             let v = d.rot90();
                             let b = Some(4 + j as u8);
+                            if !self.shown(i, b) {
+                                continue;
+                            }
                             p.set_opacity(self.layout().opacity_for(i, b) as f32 / 100.);
                             let scale = self.button_scale(i, b) * u;
                             if classic {
@@ -203,6 +213,9 @@ impl Overlay {
                                     if pressed { DOWN } else { key },
                                     edge(if pressed { ICE } else { rim }),
                                 ));
+                                if disabled(i, b) {
+                                    ui.add(Shape::convex_polygon(path.map(|(x, y)| point(x, y)).to_vec(), tint, red));
+                                }
                                 p.add(Shape::convex_polygon(
                                     vec![point(45., 0.), point(33., 8.), point(33., -8.)],
                                     if pressed { ICE } else { WHITE },
@@ -219,6 +232,9 @@ impl Overlay {
                                     StrokeKind::Middle,
                                 );
                                 let point = |x: f32, y: f32| centre + (d * x + v * y) * scale;
+                                if disabled(i, b) {
+                                    ui.rect(tile, 8. * scale, tint, red, StrokeKind::Middle);
+                                }
                                 p.add(Shape::convex_polygon(
                                     vec![point(6., 0.), point(-5., 7.5), point(-5., -7.5)],
                                     if pressed { ICE } else { WHITE },
@@ -231,6 +247,9 @@ impl Overlay {
                         for (j, d) in DIRS.iter().enumerate() {
                             let a = at + *d * (42. * s);
                             let b = Some(j as u8);
+                            if !self.shown(i, b) {
+                                continue;
+                            }
                             let s = self.button_scale(i, b) * u;
                             p.set_opacity(self.layout().opacity_for(i, b) as f32 / 100.);
                             let pressed = active(j as u8);
@@ -244,6 +263,9 @@ impl Overlay {
                                 if pressed { DOWN } else { key },
                                 edge(if pressed { col } else { rim }),
                             );
+                            if disabled(i, b) {
+                                ui.circle(a, if classic { 21. } else { 19. } * s, tint, red);
+                            }
                             let line = Stroke::new(if classic { 2.9 } else { 1.95 } * s, col);
                             let point = |x, y| a + vec2(x, y) * s;
                             match j {
@@ -321,10 +343,16 @@ impl Overlay {
                                 );
                             }
                         }
+                        if disabled(i, None) {
+                            ui.circle(at, if classic { 53. } else { 50. } * s, tint, red);
+                        }
                     }
                     KEYBOARD => {
                         let lit = self.contacts.values().any(|v| matches!(v, Touch::Keyboard));
                         p.circle(at, 15.5 * s, if lit { DOWN } else { ink }, Stroke::new(s, ICE));
+                        if disabled(i, None) {
+                            ui.circle(at, 15.5 * s, tint, red);
+                        }
                         p.rect_stroke(
                             Rect::from_center_size(at, vec2(20., 13.) * s),
                             2. * s,
@@ -357,6 +385,9 @@ impl Overlay {
                             p.rect_filled(rect, 9. * s, if pressed { DOWN } else { key });
                             p.rect_stroke(rect, 9. * s, edge(if pressed { ICE } else { rim }), StrokeKind::Inside);
                             p.text(at, Align2::CENTER_CENTER, GROUPS[i], FontId::new(14.5 * s, strong.clone()), WHITE);
+                        }
+                        if disabled(i, None) {
+                            ui.rect(rect, if classic { 11. } else { 9. } * s, tint, red, StrokeKind::Inside);
                         }
                     }
                 }
@@ -420,7 +451,7 @@ impl Overlay {
                     if let Some(button) = self.button {
                         let action = d.bindings[button as usize];
                         label(
-                            at(-28., 55.),
+                            at(6., 55.),
                             &format!("{}   /   {}", LABELS[button as usize], ACTIONS[action as usize]),
                             13.,
                             gold,
@@ -434,11 +465,11 @@ impl Overlay {
                     note(170., "Use the D-pad to select and Cross to run a macro.");
                 }
                 Page::Reset => {
-                    note(46., "Restore default positions, sizes, opacity and actions?");
+                    note(46., "Restore all controls and their default settings?");
                     note(68., "Changes take effect when you save.");
                 }
             }
-            if !d.bindings.contains(&3) {
+            if !d.bindings.iter().enumerate().any(|(i, &action)| action == 3 && !d.disabled[i]) {
                 label(at(23., -24.), "No Confirm", 12., FACES[0]);
             }
         }
@@ -576,7 +607,7 @@ impl Overlay {
                 Mode(hold) => self.layout().hold == hold,
                 Mini(MiniAction::Shape(round)) => self.mini_draft.is_some_and(|d| d.round == round),
                 Mini(MiniAction::Filter(m)) => self.mini_draft.is_some_and(|d| d.shown(m)),
-                Save | Edit | OpenMap | Mini(MiniAction::Edit | MiniAction::Save) => true,
+                Disable(false) | Save | Edit | OpenMap | Mini(MiniAction::Edit | MiniAction::Save) => true,
                 _ => false,
             };
             match b.action {
@@ -650,7 +681,7 @@ impl Overlay {
                 }
                 action => {
                     let danger = (action == Mini(MiniAction::Power) && self.settings.mini_map.enabled)
-                        || matches!(action, Reset | MapPower(false))
+                        || matches!(action, Disable(true) | Reset | MapPower(false))
                         || action == Power && self.settings.enabled;
                     let (top, bottom, line) = if danger {
                         (C::from_rgb(182, 54, 80), C::from_rgb(131, 30, 54), C::from_rgb(255, 120, 137))

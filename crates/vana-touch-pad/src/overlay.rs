@@ -94,6 +94,8 @@ pub struct Settings {
     pub opacity: u8,
     size: u8,
     adjust: [Adjustment; 19],
+    // Indexed by the physical control, independently of its assigned action.
+    disabled: [bool; 19],
     pub bindings: [u8; 16],
     places: [Place; 12],
     // Keep the original fixed-length array readable in saved layouts.
@@ -116,6 +118,7 @@ impl Default for Settings {
             opacity: 75,
             size: 100,
             adjust: [Adjustment::default(); 19],
+            disabled: [false; 19],
             bindings: std::array::from_fn(|i| i as u8),
             tools_opacity: 100,
             all_maps: false,
@@ -217,6 +220,7 @@ enum Action {
     Edit,
     Tab(Page),
     All(bool),
+    Disable(bool),
     MovePanel,
     TogglePanel,
     Slide(Slider),
@@ -420,6 +424,14 @@ impl Overlay {
         0..if self.world || self.lobby_field || self.draft.is_some() { GROUPS.len() } else { KEYBOARD }
     }
 
+    fn shown(&self, group: usize, button: Option<u8>) -> bool {
+        self.draft.is_some() || !self.settings.disabled[control_key(group, button)]
+    }
+
+    fn dpad_direction(&self, v: Vec2) -> Option<u8> {
+        direction(v).filter(|&b| self.shown(0, Some(b)))
+    }
+
     fn scale(&self, i: usize) -> f32 {
         if i < 2 { self.layout().base_size(i) / 100. } else { self.button_scale(i, None) }
     }
@@ -445,10 +457,16 @@ impl Overlay {
 
     fn hit(&self, point: Pos2) -> Option<(usize, Option<u8>)> {
         for i in self.groups().rev() {
+            if i >= 2 && !self.shown(i, None) {
+                continue;
+            }
             let v = (point - self.centre(i)) / self.scale(i);
             match i {
                 0 => {
                     let b = direction(v);
+                    if !b.map_or_else(|| (4..8).any(|n| self.shown(0, Some(n))), |n| self.shown(0, Some(n))) {
+                        continue;
+                    }
                     let reach = (40. + 29. * self.button_scale(0, b) / self.scale(0)).max(52.);
                     if v.length() <= reach {
                         return Some((0, b));
@@ -456,7 +474,9 @@ impl Overlay {
                 }
                 1 => {
                     for (b, d) in DIRS.into_iter().enumerate() {
-                        if (v - d * 42.).length() * self.scale(i) <= 25. * self.button_scale(i, Some(b as u8)) {
+                        if self.shown(i, Some(b as u8))
+                            && (v - d * 42.).length() * self.scale(i) <= 25. * self.button_scale(i, Some(b as u8))
+                        {
                             return Some((1, Some(b as u8)));
                         }
                     }
@@ -482,7 +502,7 @@ impl Overlay {
         if i == 2 || i == 3 {
             return Control::Stick { right: i == 3, x: delta.x / 32., y: -delta.y / 32. };
         }
-        let button = if i == 0 { direction(delta) } else { b };
+        let button = if i == 0 { self.dpad_direction(delta) } else { b };
         button.map_or(Control::Neutral, |n| Control::Button {
             index: self.settings.bindings[n as usize],
             hold: self.settings.hold,
@@ -534,15 +554,26 @@ impl Overlay {
         {
             add((i as f32 - 1.) * 112., 20., 111., 32., Tab(page), title);
         }
+        let disabled = self.layout().disabled[control_key(self.selected, self.button)];
+        let toggle = Disable(!disabled);
+        let label = if disabled { "Enable" } else { "Disable" };
         match self.page {
             Page::Layout => {
-                add(-85., 57., 164., 34., All(true), "All controls");
-                add(85., 57., 164., 34., All(false), self.button.map_or(GROUPS[self.selected], |b| LABELS[b as usize]));
+                let name = self.button.map_or(GROUPS[self.selected], |b| LABELS[b as usize]);
+                if self.all {
+                    add(-85., 57., 164., 34., All(true), "All controls");
+                    add(85., 57., 164., 34., All(false), name);
+                } else {
+                    add(-110., 57., 114., 34., All(true), "All controls");
+                    add(12., 57., 118., 34., All(false), name);
+                    add(122., 57., 90., 34., toggle, label);
+                }
                 add(9., 97., 190., 36., Slide(Slider::Size), "Size");
                 add(9., 135., 190., 36., Slide(Slider::Opacity), "Opacity");
             }
             Page::Buttons => {
                 if self.button.is_some() {
+                    add(-129., 55., 76., 30., toggle, label);
                     add(136., 55., 68., 32., Restore, "Default");
                     let order = [3, 0, 1, 2, 6, 7, 5, 4, 8, 11, 9, 12, 10, 13, 15, 14];
                     for (i, b) in order.into_iter().enumerate() {
@@ -754,6 +785,7 @@ impl Overlay {
                         }
                         AskReset => self.page = Page::Reset,
                         All(all) => self.all = all,
+                        Disable(disabled) => d.disabled[control_key(self.selected, self.button)] = disabled,
                         Classic(on) => d.classic = on,
                         Mode(hold) => d.hold = hold,
                         Bind(value) => {
@@ -902,7 +934,8 @@ impl Overlay {
                 Touch::Play(i, b) => {
                     self.fingers.update(id, self.control(i, b, point));
                     if i == 0 {
-                        self.contacts.insert(id, Touch::Play(i, direction((point - self.centre(i)) / self.scale(i))));
+                        self.contacts
+                            .insert(id, Touch::Play(i, self.dpad_direction((point - self.centre(i)) / self.scale(i))));
                     }
                 }
                 Touch::Drag { group: i, offset, start, moved } => {

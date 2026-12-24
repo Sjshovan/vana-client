@@ -735,6 +735,83 @@ fn tap(pad: &mut Overlay, x: f32, y: f32) {
     assert!(pad.touch(10, Up, [x, y]));
 }
 
+fn edit_pad(pad: &mut Overlay) {
+    tap(pad, 20., 328.);
+    tap(pad, 96., 307.);
+}
+
+fn painted(pad: &Overlay) -> Vec<egui::Shape> {
+    let input = egui::RawInput {
+        screen_rect: Some(egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(800., 400.))),
+        ..Default::default()
+    };
+    let mut frame = egui::Context::default().run_ui(input, |ui| pad.paint(ui.ctx(), |_| egui::Color32::WHITE));
+    frame.textures_delta.clear();
+    frame.shapes.into_iter().map(|s| s.shape).collect()
+}
+
+#[test]
+fn disabling_cross_tints_it_only_in_edit_and_preserves_the_binding_on_reenable() {
+    for classic in [false, true] {
+        let mut settings = vana_touch_pad::Settings::default();
+        settings.classic = classic;
+        settings.bindings[3] = 0;
+        let mut pad = Overlay::new(settings);
+        pad.viewport([800, 400], true);
+        edit_pad(&mut pad);
+        tap(&mut pad, 710., 250.);
+        tap(&mut pad, 523., 111.); // Disable
+        let cross = egui::pos2(710., 250.);
+        assert!(painted(&pad).iter().any(|s| matches!(s, egui::Shape::Circle(c)
+            if c.center == cross && c.stroke.color.r() > 220 && c.stroke.color.g() < 150
+                && c.fill.r() > c.fill.g() && (20..130).contains(&c.fill.a()))));
+        tap(&mut pad, 528., 258.); // Save
+        assert!(pad.settings().enabled);
+        let saved = serde_json::to_vec(pad.settings()).unwrap();
+        let mut again = Overlay::new(serde_json::from_slice(&saved).unwrap());
+        for world in [false, true] {
+            again.viewport([800, 400], world);
+            assert!(!again.touch(2, Down, [710., 250.]));
+            assert!(!painted(&again).iter().any(|s| matches!(s, egui::Shape::Circle(c) if c.center == cross)));
+            tap(&mut again, 752., 208.); // Circle, same action
+            assert_eq!(again.poll().buttons, 1);
+        }
+        edit_pad(&mut again);
+        tap(&mut again, 710., 250.);
+        tap(&mut again, 523., 111.); // Enable
+        tap(&mut again, 528., 258.);
+        tap(&mut again, 710., 250.);
+        assert_eq!(again.poll().buttons, 1);
+    }
+}
+
+#[test]
+fn hidden_directions_ignore_slides_and_other_disabled_controls_pass_through() {
+    let mut pad = screen();
+    edit_pad(&mut pad);
+    let hide = [[90., 170.], [90., 51.], [400., 295.], [210., 310.]];
+    for [x, y] in hide {
+        tap(&mut pad, x, y);
+        tap(&mut pad, 523., 111.);
+    }
+    tap(&mut pad, 528., 258.);
+    for point in hide {
+        assert!(!pad.touch(1, Down, point), "{point:?}");
+    }
+    assert!(pad.touch(1, Down, [130., 208.]));
+    assert_eq!(pad.poll().buttons, 1 << 4);
+    pad.touch(1, Move, [90., 170.]);
+    assert_eq!(pad.poll().buttons, 0);
+    pad.touch(1, Move, [90., 250.]);
+    assert_eq!(pad.poll().buttons, 1 << 7);
+    pad.touch(1, Up, [90., 250.]);
+    edit_pad(&mut pad);
+    tap(&mut pad, 90., 51.);
+    tap(&mut pad, 523., 111.);
+    tap(&mut pad, 443., 258.); // Cancel
+    assert!(!pad.touch(1, Down, [90., 51.]));
+}
+
 #[test]
 fn lobby_pad_drives_menus_without_blocking_the_form_or_carrying_presses_into_the_world() {
     let mut pad = Overlay::default();

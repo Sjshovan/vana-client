@@ -62,6 +62,10 @@ Purple marks saved pins on the current map page. Ending guidance clears the rout
   (60–160%) and opacity (20–100%) with sliders. Tap any control to adjust it alone. Whole-pad changes
   retain individual adjustments within those limits. Drag a control to move it. The four face buttons
   move as a group, as do the D-pad directions. Their individual sizes and opacity can still differ.
+- Tap a control and choose **Disable**, then **Save**. It disappears at login, character selection and
+  in game. Other buttons keep working even if they share its action. In **Edit**, disabled controls
+  have a red outline and a light red tint. Tap one and choose **Enable** to bring it back with its
+  previous position, size and assignment.
 - **Buttons** lists all 16 actions. Tap a button on the pad, then choose an action. **Default** restores
   the selected button only. Labels assume the default controller map. Changes in **Settings → Controller**
   also apply to touch input.
@@ -70,7 +74,7 @@ Purple marks saved pins on the current map page. Ending guidance clears the rout
   a macro and Cross runs it. In a menu the triggers still work as page modifiers.
 - **Save** keeps your layout across logins and server changes. **Cancel** discards edits. **Reset → Restore
   defaults** previews the original layout, bindings and macro mode before saving.
-- **Disable** hides the pad. Vana resumes the original Touch Controls mod if enabled in Mods.
+- **Disable** in the drawer hides the whole pad. Vana resumes the original Touch Controls mod if enabled in Mods.
   Tap the grid tab and **Enable** to bring the native controls back.
 
 Settings are stored in the app data directory in `touch-pad.json`, separately from the game files and login settings.
