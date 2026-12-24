@@ -54,6 +54,11 @@ Purple marks saved pins on the current map page. Ending guidance clears the rout
 
 - Drag the left stick to move and the right one to look around. L3 and R3 have separate buttons so you can press
   them with the sticks moving. Use the D-pad for selection. Cross confirms and Circle cancels.
+- In **Edit → Layout**, tap the **Move** or **Camera** stick. Each starts **Fixed**. Choose **Floating**
+  and **Save** to start that stick under your thumb in open gameplay space. Drag on the left half to
+  move or the right half to look around. Lift your thumb to dismiss the stick. A short tap still
+  selects a target. Menus, chat and maps keep their touches. Floating sticks stay hidden at login
+  and character selection. The editor keeps showing both sticks at their saved positions.
 - In **Edit**, choose **Classic** for the original round D-pad and bolder buttons or **Modern** for the
   lighter, separate keys. Preview either look before saving. Both use the same touch targets, assignments,
   and layout. This choice is independent of the game's UI theme.
@@ -73,7 +78,7 @@ Purple marks saved pins on the current map page. Ending guidance clears the rout
   with the default bindings. In Toggle, tap again to close. In Hold, release to close. The D-pad selects
   a macro and Cross runs it. In a menu the triggers still work as page modifiers.
 - **Save** keeps your layout across logins and server changes. **Cancel** discards edits. **Reset → Restore
-  defaults** previews the original layout, bindings and macro mode before saving.
+  defaults** previews the original layout, bindings and macro mode with all controls enabled and both sticks fixed.
 - **Disable** in the drawer hides the whole pad. Vana resumes the original Touch Controls mod if enabled in Mods.
   Tap the grid tab and **Enable** to bring the native controls back.
 

@@ -13,6 +13,30 @@ use winit::event_loop::ActiveEventLoop;
 use winit::keyboard::{Key, NamedKey, NativeKeyCode, PhysicalKey};
 use winit::platform::android::activity::AndroidApp;
 
+pub(super) fn finger(phase: TouchPhase) -> vana_touch_pad::Phase {
+    use vana_touch_pad::Phase::*;
+    match phase {
+        TouchPhase::Started => Down,
+        TouchPhase::Moved => Move,
+        TouchPhase::Ended => Up,
+        TouchPhase::Cancelled => Cancel,
+    }
+}
+
+/// The same gates that give menus the keys also keep new floating sticks off those windows.
+pub(super) fn floating_field(w: &super::World) -> bool {
+    w.in_scene()
+        && w.downloading.is_none()
+        && !super::world_window_open(w)
+        && !super::text_field_open(w)
+        && !super::event::active(w)
+        && w.prompt.is_none()
+        && w.party_cursor.is_none()
+        && w.palette.0 == 0
+        && w.lua.modal().is_none()
+        && !super::lua::mobile_picker::open(w)
+}
+
 /// Android `KEYCODE_BACK` (4), whether winit mapped it to a code or left it unidentified.
 pub(crate) const KEYCODE_BACK: u32 = 4;
 
@@ -331,18 +355,58 @@ impl App {
         self.mouse_button(button, pressed, over_ui);
     }
 
+    /// Test the new finger's position, never the last mouse hover. HUD rectangles are in game UI
+    /// units, egui layers in points and Lua HUD handlers in physical window pixels.
+    fn open_ground(&self, w: &super::World, at: (f64, f64)) -> bool {
+        let Some(gfx) = &self.gfx else { return false };
+        let pos = egui::pos2(at.0 as f32, at.1 as f32);
+        let ui = (pos.x * self.ui_k.0, pos.y * self.ui_k.1);
+        let ctx = &gfx.egui_ctx;
+        !self.left_down
+            && !self.hud_blockers.iter().any(|r| super::inside(r, ui))
+            && !(w.modern && w.modern_chat_edge.is_some_and(|(r, _)| super::inside(&r, ui)))
+            && ctx.layer_id_at(pos / ctx.pixels_per_point()).is_none_or(|l| l.order == egui::Order::Background)
+            && super::lua::hud::hit(&w.lua, at.0, at.1).is_none()
+    }
+
     /// A finger as the left mouse button. A drag with it does not look (a tap's jitter would eat the click); a
     /// right or middle drag still does.
     pub(super) fn android_touch(&mut self, touch: Touch) {
         let at = (touch.location.x, touch.location.y);
+        // Explicit pad controls and Lua touch handlers (including Navigator) have already gone first.
+        if self.cfg.lotekkie_tools
+            && self.touch_pad.has_floating()
+            && self.server_picker.is_none()
+            && self.first_run.is_none()
+            && self.opening.is_none()
+            && let Phase::World(w) = &self.phase
+        {
+            let open = matches!(touch.phase, TouchPhase::Started | TouchPhase::Ended)
+                && !self.input.window_active()
+                && floating_field(w)
+                && self.open_ground(w, at);
+            match self.touch_pad.field_touch(touch.id, finger(touch.phase), [at.0 as f32, at.1 as f32], open) {
+                vana_touch_pad::FieldTouch::Captured => return,
+                vana_touch_pad::FieldTouch::Tap => {
+                    // Only now do we know this was a click. Give the normal target picker one complete pair.
+                    self.pointer_touch(at, TouchPhase::Started, false);
+                    self.pointer_touch(at, TouchPhase::Ended, false);
+                    return;
+                }
+                vana_touch_pad::FieldTouch::Pointer => {}
+            }
+        }
+        self.pointer_touch(at, touch.phase, self.android_over_ui());
+    }
+
+    fn pointer_touch(&mut self, at: (f64, f64), phase: TouchPhase, over_ui: bool) {
         self.cursor_in = true;
         if self.look_grab.is_none() && self.first_run.is_none() {
             self.mouse.visible = true;
         }
-        let over_ui = self.android_over_ui();
-        match touch.phase {
+        match phase {
             TouchPhase::Started | TouchPhase::Ended | TouchPhase::Cancelled => {
-                let pressed = touch.phase == TouchPhase::Started;
+                let pressed = phase == TouchPhase::Started;
                 self.last_cursor = Some(at);
                 self.pointer_moved(at);
                 self.android_egui_pointer(at, Some((MouseButton::Left, pressed)), true);

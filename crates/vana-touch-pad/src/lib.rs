@@ -3,7 +3,9 @@
 use std::collections::BTreeMap;
 mod overlay;
 mod player_marker;
-pub use overlay::{Marker, MiniFrame, MiniSettings, Overlay, Phase, Request, Settings, ToolRequest, tools_panel};
+pub use overlay::{
+    FieldTouch, Marker, MiniFrame, MiniSettings, Overlay, Phase, Request, Settings, ToolRequest, tools_panel,
+};
 pub use player_marker::player_marker;
 
 /// Button indices in Vana's XInput layout.

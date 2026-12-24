@@ -146,7 +146,7 @@ impl Overlay {
             let tint = C::from_rgba_unmultiplied(255, 93, 111, 64);
             let red = Stroke::new(1.8 * u, C::from_rgb(255, 105, 121));
             for i in self.groups() {
-                if i >= 2 && !self.shown(i, None) {
+                if (self.floats(i) && self.floating_origin(i).is_none()) || (i >= 2 && !self.shown(i, None)) {
                     continue;
                 }
                 let at = centre(i);
@@ -440,6 +440,8 @@ impl Overlay {
                 Page::Layout => {
                     let msg = if self.all {
                         "Tap a control to adjust it. Drag to move it."
+                    } else if matches!(self.selected, 2 | 3) {
+                        "Stick position"
                     } else if self.selected < 2 {
                         "Drag the group. Sliders adjust this button only."
                     } else {
@@ -602,6 +604,7 @@ impl Overlay {
                 Tab(page) => self.page == page,
                 Bind(n) => self.button.is_some_and(|i| self.layout().bindings[i as usize] == n),
                 All(value) => self.all == value,
+                Floating(on) => self.layout().floating[self.selected - 2] == on,
                 Classic(on) => self.layout().classic == on,
                 AllMaps(on) => self.tools_draft.is_some_and(|d| d.all_maps == on),
                 Mode(hold) => self.layout().hold == hold,

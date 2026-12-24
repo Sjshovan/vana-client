@@ -96,6 +96,7 @@ pub struct Settings {
     adjust: [Adjustment; 19],
     // Indexed by the physical control, independently of its assigned action.
     disabled: [bool; 19],
+    floating: [bool; 2],
     pub bindings: [u8; 16],
     places: [Place; 12],
     // Keep the original fixed-length array readable in saved layouts.
@@ -119,6 +120,7 @@ impl Default for Settings {
             size: 100,
             adjust: [Adjustment::default(); 19],
             disabled: [false; 19],
+            floating: [false; 2],
             bindings: std::array::from_fn(|i| i as u8),
             tools_opacity: 100,
             all_maps: false,
@@ -171,6 +173,14 @@ pub enum Phase {
     Cancel,
 }
 
+/// The result after native buttons and the client's UI have had first refusal.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub enum FieldTouch {
+    Pointer,
+    Captured,
+    Tap,
+}
+
 #[derive(Clone, Copy, PartialEq, Debug)]
 pub enum Request {
     Keyboard,
@@ -221,6 +231,7 @@ enum Action {
     Tab(Page),
     All(bool),
     Disable(bool),
+    Floating(bool),
     MovePanel,
     TogglePanel,
     Slide(Slider),
@@ -249,6 +260,7 @@ enum Touch {
     Keyboard,
     Tools { action: Action, start: Pos2, at: Option<Pos2> },
     Play(usize, Option<u8>),
+    Floating { group: usize, origin: Pos2, dragged: bool, start: std::time::Instant },
     Drag { group: usize, offset: Vec2, start: Pos2, moved: bool },
     Blocked,
 }
@@ -420,12 +432,80 @@ impl Overlay {
         self.contacts.clear();
     }
 
+    pub fn has_floating(&self) -> bool {
+        self.settings.enabled && self.settings.floating.contains(&true)
+    }
+
+    /// Opening a menu stops motion immediately. Swallow the old release so it cannot click the menu.
+    pub fn cancel_floating(&mut self) {
+        for (&id, touch) in &mut self.contacts {
+            if matches!(touch, Touch::Floating { .. }) {
+                self.fingers.end(id, true);
+                *touch = Touch::Blocked;
+            }
+        }
+    }
+
+    fn floating_origin(&self, i: usize) -> Option<Pos2> {
+        self.contacts.values().find_map(|touch| match *touch {
+            Touch::Floating { group, origin, .. } if group == i => Some(origin),
+            _ => None,
+        })
+    }
+
+    /// Run after touch filters. Only an unclaimed press on open ground can become a stick.
+    /// A short tap still goes to the client for targeting. Drags keep their original side.
+    pub fn field_touch(&mut self, id: u64, phase: Phase, xy: [f32; 2], open: bool) -> FieldTouch {
+        use FieldTouch::*;
+        let point = pos2(xy[0] / self.unit, xy[1] / self.unit);
+        if phase == Phase::Down {
+            let group = if point.x < self.screen.x * 0.5 { 2 } else { 3 };
+            if !open
+                || !self.world
+                || self.screen.x < 799.
+                || !self.visible()
+                || self.expanded
+                || !self.floats(group)
+                || !self.shown(group, None)
+                || self.floating_origin(group).is_some()
+                || (self.wants_mini_map() && self.settings.mini_map.bounds(self.screen).contains(point))
+            {
+                return Pointer;
+            }
+            self.contacts
+                .insert(id, Touch::Floating { group, origin: point, dragged: false, start: std::time::Instant::now() });
+            self.fingers.start(id, Control::Neutral);
+            return Captured;
+        }
+        let Some(&Touch::Floating { group, origin, dragged, start }) = self.contacts.get(&id) else {
+            return Pointer;
+        };
+        let moved = dragged || point.distance(origin) >= 5.;
+        if phase == Phase::Move {
+            if moved {
+                self.contacts.insert(id, Touch::Floating { group, origin, dragged: true, start });
+                self.fingers.update(id, self.control(group, None, point));
+            }
+        } else {
+            self.contacts.remove(&id);
+            self.fingers.end(id, true);
+            if phase == Phase::Up && open && !moved && start.elapsed().as_secs_f32() < 25. / 60. {
+                return Tap;
+            }
+        }
+        Captured
+    }
+
     fn groups(&self) -> std::ops::Range<usize> {
         0..if self.world || self.lobby_field || self.draft.is_some() { GROUPS.len() } else { KEYBOARD }
     }
 
     fn shown(&self, group: usize, button: Option<u8>) -> bool {
         self.draft.is_some() || !self.settings.disabled[control_key(group, button)]
+    }
+
+    fn floats(&self, group: usize) -> bool {
+        self.draft.is_none() && matches!(group, 2 | 3) && self.settings.floating[group - 2]
     }
 
     fn dpad_direction(&self, v: Vec2) -> Option<u8> {
@@ -440,6 +520,11 @@ impl Overlay {
     }
 
     fn centre(&self, i: usize) -> Pos2 {
+        if self.floats(i)
+            && let Some(at) = self.floating_origin(i)
+        {
+            return at;
+        }
         let p = self.layout().place(i);
         let margin = match i {
             0 | 1 => {
@@ -457,7 +542,7 @@ impl Overlay {
 
     fn hit(&self, point: Pos2) -> Option<(usize, Option<u8>)> {
         for i in self.groups().rev() {
-            if i >= 2 && !self.shown(i, None) {
+            if self.floats(i) || (i >= 2 && !self.shown(i, None)) {
                 continue;
             }
             let v = (point - self.centre(i)) / self.scale(i);
@@ -569,7 +654,11 @@ impl Overlay {
                     add(122., 57., 90., 34., toggle, label);
                 }
                 add(9., 97., 190., 36., Slide(Slider::Size), "Size");
-                add(9., 135., 190., 36., Slide(Slider::Opacity), "Opacity");
+                add(9., 135., 190., 30., Slide(Slider::Opacity), "Opacity");
+                if !self.all && matches!(self.selected, 2 | 3) {
+                    add(12., 165., 98., 28., Floating(false), "Fixed");
+                    add(116., 165., 102., 28., Floating(true), "Floating");
+                }
             }
             Page::Buttons => {
                 if self.button.is_some() {
@@ -706,6 +795,7 @@ impl Overlay {
         use Action::*;
         if action == Drawer {
             self.expanded = !self.expanded;
+            self.cancel_floating();
             return;
         }
         if matches!(action, Power | Edit | MapPower(_) | OpenMap | Mini(_) | About | DrawerSettings) {
@@ -786,6 +876,7 @@ impl Overlay {
                         AskReset => self.page = Page::Reset,
                         All(all) => self.all = all,
                         Disable(disabled) => d.disabled[control_key(self.selected, self.button)] = disabled,
+                        Floating(on) => d.floating[self.selected - 2] = on,
                         Classic(on) => d.classic = on,
                         Mode(hold) => d.hold = hold,
                         Bind(value) => {
@@ -907,6 +998,10 @@ impl Overlay {
         let Some(&target) = self.contacts.get(&id) else {
             return false;
         };
+        if matches!(target, Touch::Floating { .. }) {
+            // The same UI filters that saw the initial touch must see the rest of its lifetime.
+            return false;
+        }
         if let Touch::Tools { action, start, at } = target {
             let clicked = phase == Phase::Up && bar() == Some(action);
             // A drag moves only the tool tab. Do not activate the button the drag began on.

@@ -19881,6 +19881,10 @@ impl App {
             self.touch_pad.keyboard(bounds, chat);
             if matches!(&self.phase,Phase::World(w) if lua::mobile_picker::open(w)) {
                 self.touch_pad.release();
+            } else if self.touch_pad.has_floating()
+                && (menu || !matches!(&self.phase, Phase::World(w) if android::floating_field(w)))
+            {
+                self.touch_pad.cancel_floating();
             }
             self.gamepad.touch = self.touch_pad.poll();
         } else {
@@ -23117,13 +23121,7 @@ impl ApplicationHandler for App {
                     && self.first_run.is_none()
                     && self.opening.is_none() =>
             {
-                use vana_touch_pad::Phase as Finger;
-                let phase = match t.phase {
-                    TouchPhase::Started => Finger::Down,
-                    TouchPhase::Moved => Finger::Move,
-                    TouchPhase::Ended => Finger::Up,
-                    TouchPhase::Cancelled => Finger::Cancel,
-                };
+                let phase = android::finger(t.phase);
                 if !matches!(&self.phase,Phase::World(w) if lua::mobile_picker::open(w))
                     && self.touch_pad.touch(t.id, phase, [t.location.x as f32, t.location.y as f32])
                 {
@@ -23172,6 +23170,13 @@ impl ApplicationHandler for App {
             && let Phase::World(w) = &mut self.phase
             && lua::input::window_event(w, &event)
         {
+            // A mod can take an ongoing gesture, even if it passed on the first touch.
+            #[cfg(target_os = "android")]
+            if let WindowEvent::Touch(t) = &event
+                && t.phase != TouchPhase::Started
+            {
+                self.touch_pad.field_touch(t.id, vana_touch_pad::Phase::Cancel, [0.; 2], false);
+            }
             return;
         }
         match event {

@@ -740,6 +740,101 @@ fn edit_pad(pad: &mut Overlay) {
     tap(pad, 96., 307.);
 }
 
+fn float_stick(pad: &mut Overlay, x: f32) {
+    edit_pad(pad);
+    tap(pad, x, 310.);
+    tap(pad, 515., 219.); // Floating
+    tap(pad, 528., 258.); // Save
+}
+
+#[test]
+fn floating_sticks_share_the_field_with_clicks_menus_and_buttons() {
+    use vana_touch_pad::FieldTouch::*;
+    let mut pad = screen();
+    let left = [225., 169.];
+    let right = [535., 166.];
+    assert_eq!(pad.field_touch(1, Down, left, true), Pointer);
+    float_stick(&mut pad, 210.);
+    assert_eq!(pad.field_touch(2, Down, right, true), Pointer);
+    float_stick(&mut pad, 590.);
+    // A menu touch never becomes a stick, even if the finger moves out of the menu.
+    assert_eq!(pad.field_touch(3, Down, left, false), Pointer);
+    assert_eq!(pad.field_touch(3, Move, right, true), Pointer);
+    assert_eq!(pad.field_touch(3, Up, right, true), Pointer);
+    assert_eq!(pad.field_touch(1, Down, left, true), Captured);
+    assert_eq!(pad.field_touch(1, Up, [227., 168.], true), Tap);
+    assert_eq!(pad.field_touch(1, Down, left, true), Captured);
+    assert_eq!(pad.field_touch(2, Down, right, true), Captured);
+    assert_eq!(pad.poll().sticks, [[0.; 2]; 2]);
+    assert!(!pad.touch(1, Move, [241., 169.])); // Continue through the UI input filters.
+    assert_eq!(pad.field_touch(1, Move, [241., 169.], true), Captured);
+    assert_eq!(pad.field_touch(2, Move, [535., 134.], true), Captured);
+    assert!(painted(&pad).iter().any(|s| matches!(s, egui::Shape::Circle(c)
+        if c.center == egui::pos2(225.,169.) && c.radius >= 50.)));
+    tap(&mut pad, 710., 250.);
+    let sample = pad.poll();
+    assert_eq!(sample.sticks, [[0.5, 0.], [0., 1.]]);
+    assert_eq!(sample.buttons, 1 << 3);
+    // Crossing back to the origin cannot turn a drag into a target selection.
+    assert_eq!(pad.field_touch(1, Up, left, true), Captured);
+    assert_eq!(pad.poll().sticks, [[0., 0.], [0., 1.]]);
+    pad.cancel_floating(); // A window opened with the camera still held.
+    assert_eq!(pad.poll().sticks, [[0.; 2]; 2]);
+    assert!(pad.touch(2, Up, right)); // Do not click through into the new menu.
+    assert_eq!(pad.field_touch(1, Down, left, true), Captured);
+    assert_eq!(pad.field_touch(1, Cancel, left, true), Captured);
+    assert_eq!(pad.poll().sticks, [[0.; 2]; 2]);
+}
+
+#[test]
+fn floating_rejects_the_map_drawer_keyboard_login_and_disabled_sticks() {
+    use vana_touch_pad::FieldTouch::*;
+    let mut settings = vana_touch_pad::Settings::default();
+    settings.mini_map.enabled = true;
+    let mut pad = Overlay::new(settings);
+    pad.viewport([800, 400], true);
+    float_stick(&mut pad, 590.);
+    let p = [535., 196.];
+    assert_eq!(pad.field_touch(1, Down, [584., 84.], true), Pointer);
+    tap(&mut pad, 20., 328.);
+    assert_eq!(pad.field_touch(1, Down, p, true), Pointer);
+    tap(&mut pad, 20., 328.);
+    pad.keyboard(Some([0., 200., 600., 150.]), true);
+    assert_eq!(pad.field_touch(1, Down, p, true), Pointer);
+    pad.keyboard(None, false);
+    pad.viewport([800, 400], false);
+    assert_eq!(pad.field_touch(1, Down, p, true), Pointer);
+    pad.viewport([800, 400], true);
+    assert_eq!(pad.field_touch(1, Down, p, true), Captured);
+    pad.release();
+    edit_pad(&mut pad);
+    tap(&mut pad, 590., 310.);
+    tap(&mut pad, 523., 111.);
+    tap(&mut pad, 528., 258.);
+    assert_eq!(pad.field_touch(1, Down, p, true), Pointer);
+}
+
+#[test]
+fn floating_is_per_stick_and_never_leaves_a_fixed_target_on_a_menu() {
+    let mut pad = screen();
+    float_stick(&mut pad, 210.);
+    let mut pad = Overlay::new(serde_json::from_slice(&serde_json::to_vec(pad.settings()).unwrap()).unwrap());
+    for world in [true, false] {
+        pad.viewport([800, 400], world);
+        assert!(!pad.touch(1, Down, [210., 310.]));
+        assert!(
+            !painted(&pad).iter().any(|s| matches!(s, egui::Shape::Circle(c) if c.center == egui::pos2(210.,310.)))
+        );
+        assert!(pad.touch(2, Down, [590., 310.]));
+        pad.touch(2, Up, [590., 310.]);
+    }
+    edit_pad(&mut pad);
+    tap(&mut pad, 210., 310.); // Still selectable at the saved position
+    tap(&mut pad, 415., 219.); // Fixed
+    tap(&mut pad, 528., 258.);
+    assert!(pad.touch(1, Down, [210., 310.]));
+}
+
 fn painted(pad: &Overlay) -> Vec<egui::Shape> {
     let input = egui::RawInput {
         screen_rect: Some(egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(800., 400.))),
@@ -810,6 +905,57 @@ fn hidden_directions_ignore_slides_and_other_disabled_controls_pass_through() {
     tap(&mut pad, 523., 111.);
     tap(&mut pad, 443., 258.); // Cancel
     assert!(!pad.touch(1, Down, [90., 51.]));
+}
+
+#[test]
+fn every_control_can_be_hidden_and_the_drawer_can_still_reset_the_pad() {
+    let mut old = serde_json::to_value(vana_touch_pad::Settings::default()).unwrap();
+    old.as_object_mut().unwrap().remove("disabled");
+    old.as_object_mut().unwrap().remove("floating");
+    let mut pad = Overlay::new(serde_json::from_value(old).unwrap());
+    pad.viewport([800, 400], true);
+    assert_eq!(*pad.settings(), Default::default());
+    float_stick(&mut pad, 210.);
+    edit_pad(&mut pad);
+    let controls = [
+        [752., 208.],
+        [668., 208.],
+        [710., 166.],
+        [710., 250.],
+        [124., 208.],
+        [56., 208.],
+        [90., 174.],
+        [90., 242.],
+        [90., 103.],
+        [90., 51.],
+        [290., 344.],
+        [710., 103.],
+        [710., 51.],
+        [510., 344.],
+        [449., 295.],
+        [351., 295.],
+        [210., 310.],
+        [590., 310.],
+        [400., 295.],
+    ];
+    for [x, y] in controls {
+        tap(&mut pad, x, y);
+        tap(&mut pad, 523., 111.);
+    }
+    tap(&mut pad, 528., 258.);
+    for p in controls {
+        assert!(!pad.touch(1, Down, p), "hidden control at {p:?}");
+        assert_eq!(pad.field_touch(1, Down, p, true), vana_touch_pad::FieldTouch::Pointer);
+    }
+    assert!(!pad.touch(1, Down, [90., 208.])); // Empty D-pad centre
+    edit_pad(&mut pad);
+    tap(&mut pad, 500., 27.);
+    tap(&mut pad, 485., 175.);
+    tap(&mut pad, 528., 258.);
+    assert_eq!(*pad.settings(), Default::default());
+    for [x, y] in controls {
+        tap(&mut pad, x, y);
+    }
 }
 
 #[test]
