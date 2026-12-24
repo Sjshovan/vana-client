@@ -88,10 +88,12 @@ impl Picker {
         self.launcher
     }
     fn ready(&self, cfg: &Config) -> bool {
+        let profile = ServerProfile::from_config(cfg);
         let f = cfg.ffxi_dir();
         cfg.installed
+            && profile.key() != distribution::EDEN
             && firstrun::install_complete(&f)
-            && horizon::check_owner(f.parent().unwrap(), &ServerProfile::from_config(cfg).host).is_ok()
+            && horizon::check_owner(f.parent().unwrap(), &profile.host).is_ok()
     }
     pub(super) fn primary(&mut self, cfg: &Config) -> Action {
         if self.ready(cfg) {

@@ -43,7 +43,7 @@ On Android, allow notifications when you start an installation to see its progre
 | --- | --- | --- |
 | HorizonXI | **Install HorizonXI** downloads a complete copy. You can start here on a new device. | **Check for updates** on a managed copy uses the [install feed](https://api.horizonxi.com/api/v1/launcher/install-game) and the update feed for the installed build. |
 | [CatsEyeXI](https://catseyexi.com/download) | **Install CatsEyeXI** reuses matching local files and downloads changes from the game and overlay lists. Vana can install a base first. Allow about 35 GB for a new setup. | **Check for updates** repeats the comparison. If more than 4,096 files are missing, update the base first. |
-| [Eden](https://edenxi.com/install) | Import only for offline file checks. The build 535 archive failed the command check for `/heal`, `/yes`, `/no` and `/wave`. | Use Eden's official installer and bootloader to play. [Eden's rules](https://edenxi.com/rules) require the unmodified Eden bootloader. |
+| [Eden](https://edenxi.com/install) | **Offline** checks an installed game folder or the official `Eden535.zip` in Downloads. Build 535 uses incompatible IDs for `/heal`, `/yes`, `/no` and `/wave`. | Use Eden's official installer and bootloader to play. [Eden's rules](https://edenxi.com/rules) require the unmodified Eden bootloader. |
 | [VanaDreams](https://vanadreams.org/download) | **Install VanaDreams** downloads the game directly from VanaDreams. Allow about 25 GB for the initial install. | **Check for updates** compares the installed packages with the current manifest. |
 | Retail | Choose an existing Square Enix folder or **Download Square Enix files**. | Use Vana’s usual game and Viewer update flow. Retail sign-in was not tested for this preview. |
 | Custom or LAN | Import compatible files, download a separate Square Enix base, or use **Install from server URL** with the JSON format below. | Managed ZIP installs use their saved feed. The base downloader patches at setup. Check with the operator before updating a separate base or imported folder. |
@@ -51,6 +51,10 @@ On Android, allow notifications when you start an installation to see its progre
 For a server on your computer, use the PC’s LAN address on the same Wi-Fi network. `localhost` and `127.0.0.1` reach the phone itself. A login address provides no information about where to download assets. Ask the operator which game build and patches to use. Base downloads use `Game/Vana/Bases/<endpoint>`.
 
 The picker separates profiles by host and the three ports. It remembers each profile’s game folder, saved accounts, trust choices and enabled DAT packs. Use **Account → Game files** to reassign an existing login or **Config → Game data** to change the default.
+
+### Eden file check
+
+Choose **Servers → Eden → Check game files**. With the original `Eden535.zip` in Android's Downloads folder, choose **Check Eden535.zip**. Vana checks the SHA-256 of the enclosed `data.pak` before reading the command table in `FFXiMain.dll`. This reads the archive in place and leaves the selected installation unchanged. For an unpacked installation, choose **Choose existing folder**. The Eden preset has no Play action.
 
 ### VanaDreams
 

@@ -3,6 +3,7 @@ use super::*;
 
 #[derive(Clone, Copy)]
 pub(super) enum FileState {
+    Offline,
     Ready,
     Resume,
     Setup,
@@ -15,6 +16,9 @@ pub(super) fn base_for(p: &ServerProfile) -> PathBuf {
 
 impl FileState {
     pub(super) fn for_profile(cfg: &Config, p: &ServerProfile) -> Self {
+        if p.key() == distribution::EDEN {
+            return Self::Offline;
+        }
         if let Some(dir) = Picker::folder_for(cfg, p) {
             if checked_folder(&dir, p).is_ok() {
                 return Self::Ready;
@@ -43,6 +47,7 @@ impl FileState {
 
     pub(super) fn badge(self, p: &egui::Painter, r: Rect, u: f32) -> f32 {
         let (text, ink, bg) = match self {
+            Self::Offline => ("Offline", dashboard::MUTE, C::from_rgb(33, 51, 71)),
             Self::Ready => ("Ready", C::from_rgb(133, 240, 197), C::from_rgb(14, 61, 58)),
             Self::Resume => ("Resume", dashboard::GOLD, C::from_rgb(68, 49, 33)),
             Self::Setup => ("Set up", dashboard::MUTE, C::from_rgb(33, 51, 71)),

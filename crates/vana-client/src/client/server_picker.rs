@@ -51,7 +51,7 @@ pub fn selected_name(cfg: &Config) -> String {
     match current.host.as_str() {
         HORIZON => "HorizonXI",
         horizon::DREAMS => "VanaDreams",
-        "play.edenxi.com" => "Eden",
+        distribution::EDEN => "Eden",
         distribution::CAT => "CatsEyeXI",
         "playonline" => "Retail",
         _ => "Choose server…",
@@ -69,8 +69,8 @@ fn guide(host: &str) -> Option<(&'static str, &'static str)> {
             "Create your character on the CatsEyeXI website before signing in.",
             "https://catseyexi.com/download",
         )),
-        "play.edenxi.com" => Some((
-            "Update your game with the Eden launcher, then choose its game folder.",
+        distribution::EDEN => Some((
+            "Offline file checks only. Eden requires its official bootloader to play.",
             "https://edenxi.com/install",
         )),
         HORIZON => Some(("HorizonXI includes the full game.", "https://horizonxi.com/play-now")),
@@ -153,12 +153,17 @@ impl Form {
     }
 }
 
+enum Report {
+    Folder(Inspection),
+    EdenArchive(Result<(), String>),
+}
+
 struct Inspection {
     dir: PathBuf,
     mapped: usize,
     present: usize,
     total: usize,
-    commands: bool,
+    commands: Result<(), String>,
     emotes: bool,
 }
 
@@ -181,7 +186,7 @@ fn inspect(dir: &Path, progress: &horizon::Progress) -> anyhow::Result<Inspectio
     }
     anyhow::ensure!(mapped > 0, "Empty DAT tables. Choose a complete installation.");
     let dll = std::fs::read(crate::dat::ffximain(&game))?;
-    let commands = super::textcmd::supports_basic_commands(&dll);
+    let commands = super::textcmd::check_basic_commands(&dll);
     let emotes = index.path(7025).is_some_and(|p| p.is_file());
     Ok(Inspection { dir: dir.to_owned(), mapped, present, total, commands, emotes })
 }
@@ -190,7 +195,7 @@ enum Finished {
     Ready(PathBuf),
     Profile(ServerProfile, horizon::Plan),
     Review(horizon::Plan),
-    Inspected(Inspection),
+    Inspected(Report),
 }
 
 pub struct Picker {
@@ -217,7 +222,7 @@ pub struct Picker {
     pub(super) note: String,
     history: Vec<(Page, usize)>,
     after_storage: Page,
-    inspection: Option<Inspection>,
+    inspection: Option<Report>,
     plan: Option<horizon::Plan>,
     worker: Option<JoinHandle<anyhow::Result<Finished>>>,
     progress: Arc<horizon::Progress>,
@@ -408,7 +413,7 @@ impl Picker {
         let mut private = vec![
             preset("HorizonXI", HORIZON),
             preset("CatsEyeXI", distribution::CAT),
-            preset("Eden", "play.edenxi.com"),
+            preset("Eden", distribution::EDEN),
             preset("VanaDreams", horizon::DREAMS),
         ];
         let retail = preset("Retail", RETAIL);
@@ -487,6 +492,7 @@ impl Picker {
             Page::Preferences => "Settings",
             Page::Library => "Game files",
             Page::Verify => "Verify",
+            Page::Files if self.chosen.key() == distribution::EDEN => "Check Eden files",
             Page::Files => "Installation",
             Page::Share => "Share DAT files",
             Page::Install => "Install CatsEyeXI",
@@ -617,7 +623,17 @@ impl Picker {
         self.go(Page::Busy);
         self.worker = Some(std::thread::spawn(move || {
             let dir = checked_folder(&folder, &p).map_err(anyhow::Error::msg)?;
-            Ok(Finished::Inspected(inspect(&dir, &progress)?))
+            Ok(Finished::Inspected(Report::Folder(inspect(&dir, &progress)?)))
+        }));
+    }
+    fn inspect_eden(&mut self, archive: PathBuf) {
+        self.inspecting = true;
+        self.progress = Default::default();
+        let progress = self.progress.clone();
+        self.go(Page::Busy);
+        self.worker = Some(std::thread::spawn(move || {
+            let dll = distribution::check_eden_archive(&archive, &progress)?;
+            Ok(Finished::Inspected(Report::EdenArchive(super::textcmd::check_basic_commands(&dll))))
         }));
     }
     fn check(&mut self, root: PathBuf, source: String) {
@@ -1033,18 +1049,26 @@ impl Picker {
                         .size(18. * u)
                         .color(dashboard::SKY),
                 );
-                if !retail {
+                if !retail && p.key() != distribution::EDEN {
                     ui.label(format!("Login {}     Data {}     View {}", login.auth, login.data, login.view));
                 }
                 ui.add_space(5. * u);
-                let ready = dir.as_deref().is_some_and(|dir| checked_folder(dir, p).is_ok());
+                let offline = p.key() == distribution::EDEN;
+                let ready = !offline && dir.as_deref().is_some_and(|dir| checked_folder(dir, p).is_ok());
                 if let Some(ref dir) = dir
                     && ready
                     && self.nav.button(ui, u, "Use this server", "")
                 {
                     return self.select(dir);
                 }
-                if self.nav.button(ui, u, if ready { "Manage game files" } else { "Set up game files" }, "") {
+                let files = if offline {
+                    "Check game files"
+                } else if ready {
+                    "Manage game files"
+                } else {
+                    "Set up game files"
+                };
+                if self.nav.button(ui, u, files, "") {
                     self.go(Page::Files);
                     return Action::Stay;
                 }
@@ -1074,6 +1098,18 @@ impl Picker {
                     ui.label(msg);
                 }
                 let source = dir.as_deref().and_then(horizon::installed_source);
+                let offline = p.key() == distribution::EDEN;
+                if offline {
+                    let archive = folder_pick::storage_root().join("Download/Eden535.zip");
+                    if archive.is_file() {
+                        if self.nav.button(ui, u, "Check Eden535.zip", "Read the command table without installing") {
+                            self.inspect_eden(archive);
+                            return Action::Stay;
+                        }
+                    } else {
+                        ui.label("To check Eden535.zip, save it in Downloads or choose an installed folder below.");
+                    }
+                }
                 if let Some(d) = &dir
                     && (!retail || source.is_none())
                     && firstrun::install_complete(&d.join("FINAL FANTASY XI"))
@@ -1082,7 +1118,7 @@ impl Picker {
                         self.inspect_folder(d);
                         return Action::Stay;
                     }
-                    if !retail {
+                    if !retail && !offline {
                         if d.parent().is_some_and(library::is_profile) {
                             ui.label("Shared DAT library");
                         } else if self.nav.button(ui, u, "Share DAT files", "Reuse matching files across installations")
@@ -1105,7 +1141,10 @@ impl Picker {
                         return Action::Stay;
                     }
                 }
-                if official || dreams || !retail && source.as_ref().is_some_and(|s| s.starts_with("https://")) {
+                if official
+                    || dreams
+                    || !retail && !offline && source.as_ref().is_some_and(|s| s.starts_with("https://"))
+                {
                     let src = if official {
                         String::new()
                     } else if dreams {
@@ -1150,7 +1189,16 @@ impl Picker {
                         return Action::Stay;
                     }
                 }
-                if self.nav.button(ui, u, "Choose existing folder", "Use a complete installation on this device") {
+                if self.nav.button(
+                    ui,
+                    u,
+                    "Choose existing folder",
+                    if offline {
+                        "Check an installed game folder"
+                    } else {
+                        "Use a complete installation on this device"
+                    },
+                ) {
                     self.cwd = folder_pick::storage_root();
                     self.go(Page::Folders);
                     return Action::Stay;
@@ -1186,7 +1234,9 @@ impl Picker {
             }
             Page::Folders => {
                 ui.label(self.cwd.display().to_string());
-                if self.nav.button(ui, u, "Use this folder", "") {
+                let choose =
+                    if self.chosen.key() == distribution::EDEN { "Check this folder" } else { "Use this folder" };
+                if self.nav.button(ui, u, choose, "") {
                     self.inspect_folder(&self.cwd.clone());
                     return Action::Stay;
                 }
@@ -1280,7 +1330,18 @@ impl Picker {
                 }
             }
             Page::Inspect => {
-                let report = self.inspection.as_ref().unwrap();
+                let report = match self.inspection.as_ref().unwrap() {
+                    Report::Folder(report) => report,
+                    Report::EdenArchive(commands) => {
+                        ui.label("Eden 535 game archive verified");
+                        ui.label(commands.as_ref().err().map(String::as_str).unwrap_or("Basic commands recognized"));
+                        ui.label("Use Eden's official bootloader to play.");
+                        if self.nav.button(ui, u, "Done", "") {
+                            return self.back();
+                        }
+                        return Action::Stay;
+                    }
+                };
                 ui.label(report.dir.display().to_string());
                 ui.label(format!(
                     "{} DAT IDs   /   {} of {} files present",
@@ -1292,13 +1353,9 @@ impl Picker {
                         format!("{} files missing or empty. Check your installation.", report.total - report.present),
                     );
                 }
-                ui.label(if report.commands {
-                    "Basic commands recognized"
-                } else {
-                    "Some commands may not work. Check for a game update."
-                });
+                ui.label(report.commands.as_ref().err().map(String::as_str).unwrap_or("Basic commands recognized"));
                 ui.label(if report.emotes { "English emote file found" } else { "English emote file not found" });
-                if !matches!(self.history.last(), Some((Page::Folders, _))) {
+                if self.chosen.key() == distribution::EDEN || !matches!(self.history.last(), Some((Page::Folders, _))) {
                     if self.nav.button(ui, u, "Done", "") {
                         return self.back();
                     }
@@ -1308,7 +1365,7 @@ impl Picker {
                     && self.nav.button(
                         ui,
                         u,
-                        if report.present != report.total || !report.commands {
+                        if report.present != report.total || report.commands.is_err() {
                             "Use anyway"
                         } else {
                             "Use these files"
@@ -1425,6 +1482,36 @@ mod tests {
                 _ => None,
             })
             .collect()
+    }
+
+    #[test]
+    fn eden_setup_explains_the_bootloader_and_only_offers_offline_checks() {
+        let cfg = Config::default();
+        let mut picker = Picker::new(&cfg);
+        picker.chosen = preset("Eden", distribution::EDEN);
+        picker.enter(Page::Details);
+        let labels = screen_text(&mut picker, &cfg);
+        assert!(labels.iter().any(|l| l.contains("bootloader")), "{labels:?}");
+        assert!(labels.iter().any(|l| l == "Check game files"));
+        assert!(!labels.iter().any(|l| l == "Use this server" || l == "Set up game files"));
+        picker.enter(Page::Files);
+        let labels = screen_text(&mut picker, &cfg);
+        assert!(labels.iter().any(|l| l.contains("Eden535.zip")), "{labels:?}");
+        picker.go(Page::Folders);
+        picker.inspection = Some(Report::Folder(Inspection {
+            dir: PathBuf::from("Eden"),
+            mapped: 1,
+            total: 1,
+            present: 1,
+            emotes: true,
+            commands: Err("Missing or incompatible commands: /wave.".into()),
+        }));
+        picker.go(Page::Inspect);
+        let labels = screen_text(&mut picker, &cfg);
+        assert!(labels.iter().any(|l| l.contains("/wave")), "{labels:?}");
+        assert!(!labels.iter().any(|l| l.starts_with("Use ")));
+        assert!(matches!(picker.back(), Action::Stay));
+        assert_eq!(picker.page, Page::Folders);
     }
 
     #[test]
@@ -1749,7 +1836,8 @@ mod tests {
                         ["Retail", "Custom server", "Private servers", "HorizonXI", "CatsEyeXI", "Eden", "VanaDreams"];
                     let rows: Vec<_> = labels.iter().copied().filter(|s| choices.contains(s)).collect();
                     assert_eq!(rows, choices, "{labels:?}");
-                    assert_eq!(labels.iter().filter(|&&s| s == "Set up").count(), 5);
+                    assert_eq!(labels.iter().filter(|&&s| s == "Set up").count(), 4);
+                    assert!(labels.contains(&"Offline"));
                 }
                 assert!(
                     !labels.iter().any(|s| s.contains("controller") || s.contains("D-pad")),
@@ -1857,7 +1945,7 @@ mod tests {
         std::fs::write(rom.join("0.DAT"), [1]).unwrap();
         let present = inspect(&scratch).unwrap();
         assert_eq!((present.present, present.total), (1, 1));
-        assert!(!report.commands && !report.emotes);
+        assert!(report.commands.unwrap_err().contains("Cannot read") && !report.emotes);
         std::fs::remove_dir_all(scratch).unwrap();
     }
 
@@ -1869,7 +1957,11 @@ mod tests {
         let result = inspect(&root, &Default::default()).unwrap();
         println!(
             "Mapped {} IDs, {} of {} files present. Basic commands {}. English emotes {}.",
-            result.mapped, result.present, result.total, result.commands, result.emotes
+            result.mapped,
+            result.present,
+            result.total,
+            result.commands.is_ok(),
+            result.emotes
         );
         assert_eq!(result.present, result.total);
     }

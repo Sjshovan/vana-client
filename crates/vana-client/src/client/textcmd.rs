@@ -238,10 +238,21 @@ fn dispatch_table(rows: &[(String, u16, u16)]) -> Table {
 /// Check the installed command IDs against the handlers before accepting a server installation.
 #[cfg(any(target_os = "android", test))]
 pub(super) fn supports_basic_commands(dll: &[u8]) -> bool {
-    let Some(table) = parse_table(dll) else { return false };
-    [("/heal", id::HEAL), ("/yes", 0xa9), ("/no", 0xa8), ("/wave", 0xaa)]
+    check_basic_commands(dll).is_ok()
+}
+
+#[cfg(any(target_os = "android", test))]
+pub(super) fn check_basic_commands(dll: &[u8]) -> Result<(), String> {
+    let table = parse_table(dll).ok_or("Cannot read the command table in FFXiMain.dll.")?;
+    let mismatches: Vec<_> = [("/heal", id::HEAL), ("/yes", 0xa9), ("/no", 0xa8), ("/wave", 0xaa)]
         .into_iter()
-        .all(|(name, id)| table.get(name).is_some_and(|entry| entry.0 == id))
+        .filter_map(|(name, id)| (table.get(name).map(|entry| entry.0) != Some(id)).then_some(name))
+        .collect();
+    if mismatches.is_empty() {
+        Ok(())
+    } else {
+        Err(format!("Missing or incompatible commands: {}.", mismatches.join(", ")))
+    }
 }
 
 fn commands() -> &'static Commands {
@@ -3298,6 +3309,11 @@ mod tests {
 
         let current = [0x1ae, 1, 0x32, 0xa9, 0xa8, 0xaa];
         assert!(supports_basic_commands(&fixture(&current)));
+        assert_eq!(
+            check_basic_commands(&fixture(&[0x1a4, 1, 0x30, 0x9f, 0x9e, 0xa0])).unwrap_err(),
+            "Missing or incompatible commands: /heal, /yes, /no, /wave."
+        );
+        assert!(check_basic_commands(&[]).unwrap_err().contains("Cannot read"));
         assert!(!supports_basic_commands(&fixture(&[0x1a4, 1, 0x30, 0x9f, 0x9e, 0xa0])));
         assert!(!supports_basic_commands(&fixture(&current[..5])));
         assert!(!supports_basic_commands(&[]));

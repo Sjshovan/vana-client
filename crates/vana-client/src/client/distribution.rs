@@ -24,8 +24,7 @@ const ORIGIN: &str = "https://launcher.catseyexi.com";
 const PARALLEL: usize = 4;
 const MAX_CHANGES: usize = 4096;
 const FFXI: &str = "SquareEnix/FINAL FANTASY XI";
-// Keep the archive reader available for compatibility testing. Build 535 fails command validation.
-#[cfg(test)]
+// Only the verified build 535 data pack is supported by the offline check.
 const EDEN_HASH: &str = "35e87170c5c344eff62e08a7b6a59f6b51cd6988353013e88b542103b1cd9722";
 
 #[derive(Debug)]
@@ -429,14 +428,43 @@ fn unpack_eden<R: Read + io::Seek>(pak: R, root: &Path, progress: &Progress) -> 
     Ok(())
 }
 
-#[cfg(test)]
-fn eden(root: &Path, zip: &Path, progress: &Progress) -> Result<PathBuf> {
+fn eden_pack<'a, R: Read + io::Seek>(
+    archive: &'a mut zip::ZipArchive<R>,
+    progress: &Progress,
+) -> Result<impl Read + io::Seek + 'a> {
     progress.note("Checking Eden535.zip…".into());
-    let mut archive = zip::ZipArchive::new(io::BufReader::new(fs::File::open(zip)?))?;
     let mut pak = archive.by_name_seek("data.pak")?;
     let (_, sha) = stream(&mut pak, io::sink(), 5_615_519_352, progress)?;
     ensure!(sha == EDEN_HASH, "This file does not match Eden build 535. Use the original archive.");
     io::Seek::rewind(&mut pak)?;
+    Ok(pak)
+}
+
+/// Check the packaged DLL as data without writing an installation or starting a login.
+pub(super) fn check_eden_archive(zip: &Path, progress: &Progress) -> Result<Vec<u8>> {
+    let mut archive = zip::ZipArchive::new(io::BufReader::new(fs::File::open(zip)?))?;
+    let pak = eden_pack(&mut archive, progress)?;
+    progress.check()?;
+    progress.note("Reading the Eden command table…".into());
+    let mut data =
+        sevenz_rust2::ArchiveReader::new(pak, sevenz_rust2::Password::empty()).map_err(|e| anyhow::anyhow!("{e}"))?;
+    let file = data
+        .archive()
+        .files
+        .iter()
+        .find(|entry| entry.name().replace('\\', "/").eq_ignore_ascii_case("SquareEnix/FINAL FANTASY XI/FFXiMain.dll"))
+        .context("Missing Eden command table")?;
+    ensure!(file.size() <= 32 * 1024 * 1024, "Unexpected DLL size");
+    let name = file.name().to_owned();
+    let dll = data.read_file(&name).map_err(|e| anyhow::anyhow!("{e}"))?;
+    progress.check()?;
+    Ok(dll)
+}
+
+#[cfg(test)]
+fn eden(root: &Path, zip: &Path, progress: &Progress) -> Result<PathBuf> {
+    let mut archive = zip::ZipArchive::new(io::BufReader::new(fs::File::open(zip)?))?;
+    let pak = eden_pack(&mut archive, progress)?;
     horizon::managed_install(root, EDEN, "eden:535", || unpack_eden(pak, root, progress))
 }
 
@@ -572,6 +600,30 @@ mod tests {
             ensure!(files.contains_key(key), "Missing {key}");
         }
         ensure!(files.len() > 60000, "Unexpected number of files");
+        Ok(())
+    }
+
+    #[test]
+    fn eden_rejects_a_different_pack_before_reading_any_game_files() -> Result<()> {
+        let mut zip = zip::ZipWriter::new(io::Cursor::new(Vec::new()));
+        zip.start_file(
+            "data.pak",
+            zip::write::SimpleFileOptions::default().compression_method(zip::CompressionMethod::Stored),
+        )?;
+        zip.write_all(b"other build")?;
+        let mut archive = zip::ZipArchive::new(zip.finish()?)?;
+        let err = eden_pack(&mut archive, &Progress::default()).err().unwrap();
+        assert!(err.to_string().contains("does not match Eden"), "{err}");
+        Ok(())
+    }
+
+    #[test]
+    #[ignore = "requires the official Eden535.zip"]
+    fn eden_archive_reports_incompatible_commands_without_unpacking() -> Result<()> {
+        let file = PathBuf::from(std::env::var("VANA_EDEN_ARCHIVE")?);
+        let dll = check_eden_archive(&file, &Progress::default())?;
+        let issue = super::super::textcmd::check_basic_commands(&dll).unwrap_err();
+        assert!(issue.contains("/heal, /yes, /no, /wave"), "{issue}");
         Ok(())
     }
 
