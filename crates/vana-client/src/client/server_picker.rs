@@ -5,6 +5,7 @@ use downloads::{Provider, Request};
 mod pages;
 pub(super) mod progress;
 mod status;
+mod storage;
 use super::{distribution, firstrun, folder_pick, horizon, modern};
 use crate::config::{self, Config, ServerProfile};
 use crate::dat::library;
@@ -198,6 +199,7 @@ pub struct Picker {
     inspecting: bool,
     ready_cache: Option<(std::time::Instant, bool)>,
     states: Vec<FileState>,
+    storage: storage::Usage,
     meter: Arc<std::sync::Mutex<progress::Meter>>,
     resume_update: bool,
     art: Option<egui::TextureHandle>,
@@ -439,6 +441,7 @@ impl Picker {
             inspecting: false,
             ready_cache: None,
             states: Vec::new(),
+            storage: Default::default(),
             meter: Default::default(),
             resume_update: false,
             art: None,
@@ -506,6 +509,9 @@ impl Picker {
         }
     }
     fn enter(&mut self, page: Page) {
+        if page == Page::Busy {
+            self.storage = Default::default();
+        }
         self.page = page;
         self.states.clear();
         self.meter = Default::default();
@@ -789,6 +795,13 @@ impl Picker {
         }
         result
     }
+    fn installation(cfg: &Config, p: &ServerProfile) -> Option<(PathBuf, bool)> {
+        let dir = Self::folder_for(cfg, p)?;
+        let complete =
+            firstrun::install_complete(&dir.join("FINAL FANTASY XI")) && horizon::check_owner(&dir, &p.host).is_ok();
+        (complete || cfg.server_game_dirs.contains_key(&p.key())).then_some((dir, complete))
+    }
+
     fn content(&mut self, ui: &mut Ui, u: f32, cfg: &Config) -> Action {
         match self.page {
             Page::Dashboard => unreachable!(),
@@ -797,12 +810,7 @@ impl Picker {
                 let active = ServerProfile::from_config(cfg).key();
                 let mut found = false;
                 for p in self.private.iter().chain(std::iter::once(&self.retail)) {
-                    let Some(dir) = Self::folder_for(cfg, p) else { continue };
-                    let game = dir.join("FINAL FANTASY XI");
-                    let complete = firstrun::install_complete(&game) && horizon::check_owner(&dir, &p.host).is_ok();
-                    if !complete && !cfg.server_game_dirs.contains_key(&p.key()) {
-                        continue;
-                    }
+                    let Some((dir, complete)) = Self::installation(cfg, p) else { continue };
                     found = true;
                     let status = if !complete {
                         "Needs attention"
@@ -811,7 +819,9 @@ impl Picker {
                     } else {
                         "Installed"
                     };
-                    let subtitle = format!("{status}   /   {}", horizon::installation_label(&dir));
+                    let detail = if verify { None } else { self.storage.detail(&p.key()) };
+                    let subtitle =
+                        format!("{status}   /   {}", detail.unwrap_or_else(|| horizon::installation_label(&dir)));
                     if self.nav.button(ui, u, &p.name, &subtitle) {
                         self.chosen = p.clone();
                         self.source.clear();
@@ -838,6 +848,9 @@ impl Picker {
                     ) {
                         self.go(Page::Home);
                     }
+                }
+                if !verify && self.storage.ready() && self.nav.button(ui, u, "Refresh sizes", "") {
+                    self.storage = Default::default();
                 }
             }
             Page::Preferences => {
@@ -1973,6 +1986,35 @@ mod tests {
                 );
             }
         }
+    }
+
+    #[test]
+    fn installations_show_disk_usage_and_count_a_linked_game_once() -> anyhow::Result<()> {
+        let root = std::env::temp_dir().join(format!("vana-storage-ui-{}", std::process::id()));
+        let game = root.join("FINAL FANTASY XI");
+        std::fs::create_dir_all(&game)?;
+        for f in ["VTABLE.DAT", "FTABLE.DAT", "FFXiMain.dll"] {
+            std::fs::write(game.join(f), vec![1; 1024 * 1024])?;
+        }
+        let mut cfg = Config { game_dir: root.clone(), ..Default::default() };
+        cfg.server_game_dirs.insert(horizon_profile().key(), root.clone());
+        let mut picker = Picker::dashboard(&cfg);
+        picker.enter(Page::Library);
+        let until = std::time::Instant::now() + std::time::Duration::from_secs(3);
+        let labels = loop {
+            let labels = screen_text(&mut picker, &cfg);
+            if labels.iter().any(|t| t.contains("shared")) || std::time::Instant::now() >= until {
+                break labels;
+            }
+            std::thread::sleep(std::time::Duration::from_millis(25));
+        };
+        std::fs::remove_dir_all(root)?;
+        assert!(labels.iter().any(|t| t == "3.0 MiB on disk"), "{labels:?}");
+        assert_eq!(labels.iter().filter(|t| t.contains("3.0 MiB shared")).count(), 2, "{labels:?}");
+        assert!(labels.iter().any(|t| t == "Refresh sizes"));
+        picker.enter(Page::Verify);
+        assert!(!screen_text(&mut picker, &cfg).iter().any(|t| t.contains("on disk")));
+        Ok(())
     }
 
     #[test]

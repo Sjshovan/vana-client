@@ -114,6 +114,11 @@ mod write {
     }
 
     impl Index {
+        /// Local storage accounting uses the same paths as the DAT resolver.
+        pub(crate) fn objects(&self) -> impl Iterator<Item = PathBuf> + '_ {
+            self.files.values().map(|hash| self.object(hash))
+        }
+
         // Check directory entries once per bucket. Avoid opening and hashing
         // tens of thousands of Android files on every launch.
         pub(crate) fn missing_hashes(&self) -> Result<std::collections::HashSet<String>> {

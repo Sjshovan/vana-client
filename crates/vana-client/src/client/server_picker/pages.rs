@@ -59,7 +59,9 @@ impl Picker {
             }
             Page::Details => (1, "Server profile", "Check the connection and select your installation."),
             Page::Edit => (1, "Connection details", &self.chosen.name),
-            Page::Library => (2, "Installations", "Manage the game files on this device."),
+            Page::Library => {
+                (2, "Installations", "Shared files count once in the total. Tap a server to manage its files.")
+            }
             Page::Files => (2, "Game files", &self.chosen.name),
             Page::Verify => (3, "Choose an installation", "Check local files without changing your active server."),
             Page::Inspect => (3, "Results", &self.chosen.name),
@@ -122,6 +124,16 @@ impl Picker {
                 p.galley(point(24., y + 48.), detail, MUTE);
                 p.text(point(left, 32.), Align2::LEFT_CENTER, section, FontId::proportional(18. * u), SKY);
                 let line = Stroke::new(0.8 * u, C::from_rgb(39, 63, 85));
+                if page == Page::Library {
+                    self.storage.update(ctx, || {
+                        self.private
+                            .iter()
+                            .chain(std::iter::once(&self.retail))
+                            .filter_map(|p| Self::installation(cfg, p).map(|(dir, _)| (p.key(), dir)))
+                            .collect()
+                    });
+                    self.storage.draw(&p, Rect::from_min_max(point(20., 72.), point(split - 14., 230.)), u);
+                }
                 if page == Page::Busy
                     && let Some(status) = self.install_status()
                 {

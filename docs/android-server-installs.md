@@ -21,6 +21,8 @@ Only use files you have permission to use. Confirm that the server allows this c
 - **Edit connection** changes the login host or ports of a ready private server. Game files, DAT selections and the update source stay with the original profile. Sign in separately at the new address. **Restore default** fills in the original address. Tap **Save and use** to apply it.
 - **Try this server** checks for an existing folder or a compatible base and selects it without a full scan. If a suitable folder isn't available, Vana opens **Game files**. Tap **Play now** from the dashboard to sign in.
 - **Game files** lists installations on this device. Pick one to see its folder, check the files or look for updates where supported. Use **Add installation** to set up another server.
+- **Installations** measures storage in the background. **Exclusive** is space used by one installation. **Shared** is space also used by another listed installation. The total counts each shared file once, even when several servers use the same folder. Separate copies take up space individually.
+- **Downloads** includes staged installer files. **Other game files** includes retained bases and unused library objects. Use **Refresh sizes** after changing files outside Vana. A partial count means some paths could not be read or resolved.
 - **Verify** checks the selected installation. When a supported managed copy has missing mapped files, **Repair game files** uses that server’s adapter. **Done** returns to the list without switching servers.
 - **Settings → Automatic updates** is on by default. **Play now** checks the active managed server for updates. Turn this off for manual checks under **Game files**. This setting does not affect the APK, retail updater or mod catalogues.
 
