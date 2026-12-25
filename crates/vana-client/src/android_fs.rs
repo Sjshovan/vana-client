@@ -172,6 +172,22 @@ pub fn update_apk_path() -> anyhow::Result<std::path::PathBuf> {
     })
 }
 
+/// Check the package, signer and version without launching an activity.
+pub fn matches_update(path: &std::path::Path, version: &str) -> anyhow::Result<bool> {
+    with_activity(|env, activity| {
+        let file = env.new_string(path.to_string_lossy().as_ref())?;
+        let version = env.new_string(version)?;
+        Ok(env
+            .call_method(
+                activity,
+                "matchesUpdate",
+                "(Ljava/lang/String;Ljava/lang/String;)Z",
+                &[(&file).into(), (&version).into()],
+            )?
+            .z()?)
+    })
+}
+
 /// Opens the system installer for an APK at `path`.
 pub fn install_apk(path: &std::path::Path) -> anyhow::Result<()> {
     let path = path.to_string_lossy().into_owned();

@@ -81,6 +81,10 @@ impl Picker {
     pub(in crate::client) fn dashboard(cfg: &Config) -> Self {
         let mut p = Self::new(cfg);
         p.launcher = true;
+        #[cfg(target_os = "android")]
+        {
+            p.app_update = super::app_update::Updates::launcher();
+        }
         p.enter(Page::Dashboard);
         p
     }
@@ -114,9 +118,6 @@ impl Picker {
         Action::Stay
     }
     pub(super) fn home(&mut self, ctx: &egui::Context, cfg: &Config) -> Action {
-        // The installed APK cannot change during this process. Read it once, off the frame loop.
-        static VERSION: std::sync::LazyLock<String> =
-            std::sync::LazyLock::new(|| format!("v{}", crate::client::updater::running_client_version()));
         if self.logo.is_none() {
             self.logo = texture(ctx, "Vana Client", include_bytes!("../../../assets/icon-256.png"));
         }
@@ -178,7 +179,35 @@ impl Picker {
                 }
                 let text_x = if self.logo.is_some() { 54. } else { 0. };
                 label(text_x, 22., left, "Vana Client", 24., C::WHITE);
-                label(text_x, 47., left, &VERSION, 14., MUTE);
+                label(text_x, 47., left, super::app_update::version(), 14., MUTE);
+                if let Some((text, colour, fraction)) = self.app_update.badge(ctx) {
+                    let r = area(text_x + 147., 11., 144., 43.);
+                    let down = press(7, r);
+                    let fill = if down { C::from_rgb(28, 65, 84) } else { C::from_rgb(14, 40, 57) };
+                    p.rect(r, 9. * u, fill, Stroke::new(u, colour.gamma_multiply(0.75)), StrokeKind::Inside);
+                    let at = r.left_center() + vec2(20., 0.) * u;
+                    let ink = Stroke::new(1.6 * u, colour);
+                    p.line_segment([at - vec2(0., 8.) * u, at + vec2(0., 3.) * u], ink);
+                    p.line(vec![at - vec2(4., 1.) * u, at + vec2(0., 3.) * u, at + vec2(4., -1.) * u], ink);
+                    p.line_segment([at + vec2(-7., 7.) * u, at + vec2(7., 7.) * u], ink);
+                    p.text(
+                        r.center() + vec2(12., 0.) * u,
+                        Align2::CENTER_CENTER,
+                        text,
+                        FontId::proportional(14.5 * u),
+                        colour,
+                    );
+                    if fraction > 0. {
+                        let line = r.left_bottom() + vec2(9., -3.) * u;
+                        p.line_segment(
+                            [line, line + vec2((r.width() - 18. * u) * fraction, 0.)],
+                            Stroke::new(2. * u, colour),
+                        );
+                    }
+                }
+                if press(8, area(text_x, 27., 136., 36.)) {
+                    p.line_segment([point(text_x, 58.), point(text_x + 84., 58.)], Stroke::new(u, SKY));
+                }
                 let state = p.text(
                     point(w - 6., 33.),
                     right,
@@ -236,6 +265,10 @@ impl Picker {
             if i == 6 {
                 return self.back();
             }
+            if matches!(i, 7 | 8) {
+                self.go(Page::AppUpdate);
+                return Action::Stay;
+            }
             self.nav.row = i;
             match i {
                 0 => return self.primary(cfg),
@@ -257,6 +290,39 @@ impl Picker {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn launcher_version_opens_app_updates_before_game_setup_and_back_preserves_selection() {
+        let ctx = egui::Context::default();
+        let cfg = Config::default();
+        let mut picker = Picker::dashboard(&cfg);
+        let key = picker.chosen.key();
+        let mut tap = |pos| {
+            for pressed in [None, None, Some(true), Some(false)] {
+                let mut events = vec![egui::Event::PointerMoved(pos)];
+                if let Some(pressed) = pressed {
+                    events.push(egui::Event::PointerButton {
+                        pos,
+                        pressed,
+                        button: egui::PointerButton::Primary,
+                        modifiers: Default::default(),
+                    });
+                }
+                let input = egui::RawInput {
+                    screen_rect: Some(Rect::from_min_size(egui::Pos2::ZERO, vec2(800., 400.))),
+                    events,
+                    ..Default::default()
+                };
+                let mut out = ctx.run_ui(input, |ui| {
+                    assert!(matches!(picker.show(ui.ctx(), &cfg), Action::Stay));
+                });
+                out.textures_delta.clear();
+            }
+            (picker.title().to_owned(), picker.chosen.key())
+        };
+        assert_eq!(tap(pos2(100., 47.)), ("App update".to_owned(), key.clone()));
+        assert_eq!(tap(pos2(59., 32.)), ("Vana Client".to_owned(), key));
+    }
 
     #[test]
     fn launcher_marks_only_ready_games_with_a_check_before_the_status() {

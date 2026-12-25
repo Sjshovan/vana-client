@@ -2,6 +2,7 @@ package org.vanaclient;
 
 import android.app.NativeActivity;
 import android.content.Intent;
+import android.content.pm.PackageInfo;
 import android.content.pm.PackageManager;
 import android.net.Uri;
 import android.os.Build;
@@ -300,6 +301,25 @@ public class VanaClientNativeActivity extends NativeActivity {
     /** Where the client downloads an update APK (cache; readable by FileProvider). */
     public String updateApkPath() {
         return new File(getCacheDir(), "vana-client-update.apk").getAbsolutePath();
+    }
+
+    /** Check the downloaded package on the worker before offering it to the system installer. */
+    @SuppressWarnings("deprecation") // Also supports the API 26 and 27 package manager.
+    public boolean matchesUpdate(String path, String version) {
+        try {
+            PackageManager pm = getPackageManager();
+            PackageInfo installed = pm.getPackageInfo(getPackageName(), PackageManager.GET_SIGNATURES);
+            PackageInfo candidate = pm.getPackageArchiveInfo(path, PackageManager.GET_SIGNATURES);
+            return candidate != null && getPackageName().equals(candidate.packageName)
+                    && version.equals(candidate.versionName)
+                    && candidate.versionCode > installed.versionCode
+                    && version.endsWith("-sj" + candidate.versionCode)
+                    && installed.signatures != null && installed.signatures.length != 0
+                    && java.util.Arrays.equals(installed.signatures, candidate.signatures);
+        } catch (PackageManager.NameNotFoundException | RuntimeException e) {
+            Log.w(TAG, "Cannot validate app update", e);
+            return false;
+        }
     }
 
     /** Opens the system installer for an APK the client downloaded. */

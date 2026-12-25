@@ -52,6 +52,7 @@ fn heading(p: &egui::Painter, at: Pos2, anchor: Align2, text: &str, max_width: f
 impl Picker {
     fn section(&self) -> (usize, &'static str, &str) {
         match self.page {
+            Page::AppUpdate => (3, "App update", app_update::version()),
             Page::Home => (1, "Connections", "Ready means the game files are available on this device."),
             Page::Custom => (1, "Connection details", "Use a hostname or a local network address."),
             Page::Details => (1, "Server profile", "Check the connection and select your installation."),
@@ -120,7 +121,8 @@ impl Picker {
                 let max = (split - 42.) * u;
                 let y = h - 125.;
                 p.rect_filled(Rect::from_min_size(point(24., y - 13.), vec2(36., 3.) * u), 2. * u, GOLD);
-                heading(&p, point(23., y + 19.), Align2::LEFT_CENTER, self.title(), max, 32., u);
+                let title = if page == Page::AppUpdate { "Vana Client" } else { self.title() };
+                heading(&p, point(23., y + 19.), Align2::LEFT_CENTER, title, max, 32., u);
                 let detail = p.layout(description.to_string(), FontId::proportional(15. * u), MUTE, max);
                 p.galley(point(24., y + 48.), detail, MUTE);
                 p.text(point(left, 32.), Align2::LEFT_CENTER, section, FontId::proportional(18. * u), SKY);

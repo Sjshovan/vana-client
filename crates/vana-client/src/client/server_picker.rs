@@ -1,4 +1,5 @@
 //! Touch pages for Android setup and server selection.
+mod app_update;
 mod dashboard;
 mod downloads;
 use super::distribution::overlay;
@@ -106,6 +107,7 @@ enum Page {
     Remove,
     ConfirmDelete,
     Dashboard,
+    AppUpdate,
     Preferences,
     Library,
     Verify,
@@ -219,6 +221,7 @@ pub struct Picker {
     checked_bases: bool,
     removal: Option<removal::Removal>,
     launcher: bool,
+    app_update: app_update::Updates,
     inspecting: bool,
     ready_cache: Option<(std::time::Instant, bool)>,
     states: Vec<FileState>,
@@ -472,6 +475,7 @@ impl Picker {
             chosen: current.map_or_else(|| retail.clone(), |i| private[i].clone()),
             removal: None,
             launcher: false,
+            app_update: Default::default(),
             checked_bases: false,
             inspecting: false,
             ready_cache: None,
@@ -523,6 +527,7 @@ impl Picker {
     fn title(&self) -> &str {
         match self.page {
             Page::Dashboard => "Vana Client",
+            Page::AppUpdate => "App update",
             Page::Preferences => "Settings",
             Page::Library => "Game files",
             Page::Remove | Page::ConfirmDelete => "Remove files",
@@ -899,6 +904,11 @@ impl Picker {
         match self.page {
             Page::Remove | Page::ConfirmDelete => return self.remove_page(ui, u, cfg),
             Page::Dashboard => unreachable!(),
+            Page::AppUpdate => {
+                if self.app_update.page(ui, u) {
+                    return self.back();
+                }
+            }
             Page::Library | Page::Verify => {
                 let verify = self.page == Page::Verify;
                 let active = ServerProfile::from_config(cfg).key();

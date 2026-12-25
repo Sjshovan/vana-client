@@ -1,5 +1,25 @@
 # vana-client on Android
 
+## Client releases
+
+Tap the version in the launcher to check for a new APK, even before choosing a server.
+When an update is available, **App update** opens the release notes and download.
+You can leave this page while the download runs. **Install update** opens Android’s confirmation screen.
+If Android asks, allow Vana to install this update. Cancelling leaves the current version installed.
+Use **Game files** for server data.
+
+The Android build uses `vanaVersionBase` and `vanaVersionCode` in `android/gradle.properties`.
+Keep the base until integrating a new upstream Android version. Record individual upstream commits
+and release candidates in the release notes. Increase the build code for every distributed build,
+including when the base changes. For example, build 64 on base 1.0.17 produces `1.0.17-sj64`.
+
+Publish standard releases to this fork with tags like `android-v1.0.17-sj64`. Keep the asset name
+`vana-client-android-aarch64.apk` so earlier clients can find it. Include `SHA256SUMS.txt`.
+Put the short player-facing changes under the first heading, before installation instructions.
+The launcher checks the APK against GitHub’s published size and SHA-256 digest and compares the
+package, version and signing certificate with the installed build. Use the existing release key.
+Before publishing, verify a clean launch and an upgrade over the previous public APK.
+
 The APK does **not** ship FINAL FANTASY XI game data. Square Enix’s install is many gigabytes and must live on the device’s storage separately (for example under `Download`, `Documents`, or an SD card). The client only stores a path in `config.json` (`game_dir`) that points at that tree.
 
 ## Layout the client expects

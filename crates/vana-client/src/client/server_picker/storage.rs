@@ -649,6 +649,11 @@ pub(in crate::client) fn changing(root: &Path) -> Change<'static> {
     CACHE.writing(root)
 }
 
+#[cfg(target_os = "android")]
+pub(super) fn writing_files() -> bool {
+    *CACHE.writers.lock().unwrap() != 0
+}
+
 pub(super) struct Usage {
     pub(super) cache: Arc<Cache>,
     revision: usize,
