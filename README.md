@@ -9,7 +9,7 @@ in Rust.
 My goal is to continue their work by fixing bugs, adding features, and making XI more comfortable to
 play on a phone without a controller or keyboard.
 
-**[Download the Android APK · 1.0.17-sj59](https://github.com/Sjshovan/vana-client/releases/download/android-v1.0.17-sj59/vana-client-android-aarch64.apk)** · [Release notes and checksum](https://github.com/Sjshovan/vana-client/releases/tag/android-v1.0.17-sj59)
+**[Download the Android APK · 1.0.17-sj60](https://github.com/Sjshovan/vana-client/releases/download/android-v1.0.17-sj60/vana-client-android-aarch64.apk)** · [Release notes and checksum](https://github.com/Sjshovan/vana-client/releases/tag/android-v1.0.17-sj60)
 
 <p align="center">
   <a href="https://ko-fi.com/T8V12CVV2B" target="_blank" rel="noopener noreferrer">
