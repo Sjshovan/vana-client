@@ -6,7 +6,7 @@ This is my fork of [arusiasotto’s Android port](https://github.com/arusiasotto
 [lenonk’s Vana Client](https://github.com/lenonk/vana-client), a native FINAL FANTASY XI client written
 in Rust.
 
-**[Download the Android APK · 1.0.17-sj63](https://github.com/Sjshovan/vana-client/releases/download/android-v1.0.17-sj63/vana-client-android-aarch64.apk)** · [Release notes and checksum](https://github.com/Sjshovan/vana-client/releases/tag/android-v1.0.17-sj63)
+**[Download the Android APK · 1.0.17-sj64](https://github.com/Sjshovan/vana-client/releases/download/android-v1.0.17-sj64/vana-client-android-aarch64.apk)** · [Release notes and checksum](https://github.com/Sjshovan/vana-client/releases/tag/android-v1.0.17-sj64) · [All releases](https://github.com/Sjshovan/vana-client/releases)
 
 <p align="center">
   <a href="https://ko-fi.com/T8V12CVV2B" target="_blank" rel="noopener noreferrer">
@@ -32,6 +32,10 @@ install the game, switch servers, run macros and chat with my linkshell, all fro
 
 I built a dashboard where you can choose a server, install or verify game files and change settings
 before starting the game. When you’re ready, tap **Play now**.
+
+The launcher checks for app updates when it opens. Tap the version under **Vana Client** to check
+manually, read what’s new or download an update. Android asks before installing. You can do this
+even before setting up a server. **Game files** handles each server’s updates separately.
 
 | Launcher | Server selection |
 |---|---|
