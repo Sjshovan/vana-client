@@ -9,7 +9,11 @@ in Rust.
 My goal is to continue their work by fixing bugs, adding features, and making XI more comfortable to
 play on a phone without a controller or keyboard.
 
-**[Download the Android APK · 1.0.17-sj60](https://github.com/Sjshovan/vana-client/releases/download/android-v1.0.17-sj60/vana-client-android-aarch64.apk)** · [Release notes and checksum](https://github.com/Sjshovan/vana-client/releases/tag/android-v1.0.17-sj60)
+**[Download the Android APK · 1.0.17-sj61](https://github.com/Sjshovan/vana-client/releases/download/android-v1.0.17-sj61/vana-client-android-aarch64.apk)** · [Release notes and checksum](https://github.com/Sjshovan/vana-client/releases/tag/android-v1.0.17-sj61)
+
+**Upgrading from SJ60?** Install the APK over your existing public build. If Phoenix showed
+`FFXI-3331` after setup, select Phoenix and try **Play now** again. SJ61 fixes a case where
+Vana sent the wrong game version at login. You can keep your game files.
 
 <p align="center">
   <a href="https://ko-fi.com/T8V12CVV2B" target="_blank" rel="noopener noreferrer">
@@ -23,27 +27,62 @@ play on a phone without a controller or keyboard.
 |---|---|
 | [![In-game keyboard with the Speak button above the keys](docs/screenshots/android/speech-keyboard.png)](docs/screenshots/android/speech-keyboard.png) | [![Route to Tahrongi Canyon with a turquoise trail, direction arrow and 470 yalms remaining](docs/screenshots/android/navigator-route.png)](docs/screenshots/android/navigator-route.png) |
 
-## What this fork adds
+## Getting started on Android
 
-- **[Android launcher and server profiles](docs/android-server-installs.md)** let you choose a server,
-  install or update its files, adjust settings, then tap **Play now**. Phoenix and Supernova can
-  use the same Square Enix base, including its sound and movie files.
-  **Custom server → Add from URL** accepts a server owner's download profile. The CatsEyeXI installer
-  has been tested on a Galaxy S24 Ultra. [Eden requires its own bootloader](https://edenxi.com/rules).
-- **[LoTekkie’s Tools](docs/gamepad.md#android-touch-controller)** puts Gamepad, Navigator and Mini Map
-  in one drawer. Tap the grid tab to open it or drag it to any edge. The gear next to **About** lets
-  you preview drawer opacity and turn on **All Maps** (off by default).
-- **[PS2-style touch controls](docs/gamepad.md#android-touch-controller)** include two analogue sticks, a D-pad,
-  face buttons and shoulder buttons. Choose fixed or floating sticks. Move, hide, resize or remap
-  individual controls and adjust their opacity. Tap L2 or R2
-  to toggle a macro palette, or switch to **Hold** in the pad editor.
-- **[Speech-to-text](docs/gamepad.md#keyboard-and-dictation-on-android)** turns “party hello” into
-  `/party hello` and “emote wave” into `/wave`. Vana uses the game's commands and zone names to correct
-  some recognition errors. Review the draft before pressing Enter to send it.
-- **[Navigator GPS](docs/navigator.md)** is experimental and **off by default**. Search zones, NPCs, missions,
-  quests and nearby players. Preview a route from your journal or a map pin. Location coverage
-  depends on the installed guide. Check your server's rules before enabling it in the drawer
-  or under **Settings → Mods → Navigator**.
+1. Install the APK on an ARM64 Android device with Vulkan support. Grant
+   [All files access](docs/installing-android.md#2-grant-all-files-access) when Android asks.
+2. Tap **Choose server** and pick where you play. Tap **Install** or use
+   **Other setup options → Choose existing folder** to point Vana at an up-to-date game folder.
+3. When the launcher shows **Ready to play**, tap **Play now** and sign in. Use **Servers** to
+   switch later. You can also switch at login.
+
+The APK contains no game data. **Ready** means the local file checks passed. Check your server’s
+client and addon rules before signing in. You can also [build Vana from source](android/README.md#building).
+
+If you import the original 2019 installer files, update them before playing. Older command tables
+can make a typed command or macro trigger a different action.
+
+## Servers and game files
+
+| Where you play | How setup works |
+|---|---|
+| HorizonXI | Download the full game via BitTorrent. You can start here on a new phone. |
+| [CatsEyeXI](docs/android-server-installs.md#catseyexi-updates) | Vana reuses matching files, installs a Square Enix base if needed and downloads the remaining changes. |
+| [VanaDreams](docs/android-server-installs.md#vanadreams) | Download the server’s packages directly. For a new account, enter a username and password at login and tap **Create account**. |
+| [Phoenix and Supernova](docs/android-server-installs.md#phoenix-and-supernova) | Install each server’s DAT pack over a shared Square Enix base. Both can read sounds and movies from that base. |
+| [Eden](docs/android-server-installs.md#eden) | Vana can install the files. Native sign-in failed in testing. [Eden requires its own bootloader](https://edenxi.com/rules). |
+| Retail | Download Square Enix files or choose an existing folder. Retail sign-in is unverified in this build. |
+| [Custom or LAN](docs/android-server-installs.md#custom-zip-profile-format) | Enter the host and choose compatible files, or use **Custom server → Add from URL** with a profile from the server operator. |
+
+**How much space does another server take?** Vana automatically stores matching DATs once across
+managed installations. If two servers need different versions of a file, each keeps its own.
+**Game files → Installations** shows each server’s exclusive and shared space. The total counts
+shared files once, even when they appear in several rows.
+
+The launcher shows the current install step, speed and estimated time left in that step.
+Allow notifications to follow progress outside the app. For interrupted downloads, updates and
+repairs, see the [game files guide](docs/android-server-installs.md#files-and-updates).
+
+## Playing on a touchscreen
+
+Tap the grid tab to open **LoTekkie’s Tools**. Drag it to any edge to tuck it away.
+The Gamepad and Mini Map editors collapse to their headers while you adjust your layout.
+
+- **[PS2-style Gamepad](docs/gamepad.md#android-touch-controller)** starts with fixed sticks.
+  In **Edit → Layout**, choose **Move** or **Camera**, select **Floating** and tap **Save**.
+  Drag in open space to start a stick under your thumb. You can steer with one finger and
+  tap a menu with another. Move, resize, remap or hide individual controls and adjust opacity.
+  Tap L2 or R2 to toggle macro palettes, or choose **Hold** to close them when you let go.
+- **[Speech-to-text](docs/gamepad.md#keyboard-and-dictation-on-android)** recognises common FFXI phrases.
+  Tap the keyboard button, then **Speak**. Say “party hello” for `/party hello` or “emote wave”
+  for `/wave`. Review the draft, tap **Clear** to start over or press **Enter** to send.
+- **[Navigator](docs/navigator.md)** is experimental and **off by default**. Drop a pin or search
+  for a zone, NPC, mission or quest. Preview the stops, distance and estimated travel time
+  for **Walk**, **Chocobo**, **Crystal** or **Ship**. Follow an arrow, a ground trail or both.
+  Guide coverage varies, and you control movement.
+- **[Mini Map](docs/gamepad.md#mini-map)** can show your heading, Navigator route and saved pins
+  while the full map is closed. Choose round or square, adjust zoom, size and opacity, and
+  filter players, NPCs and mobs. Enable it separately in the drawer.
 
 ## What’s next
 
@@ -58,26 +97,13 @@ play on a phone without a controller or keyboard.
 I’ve got more planned, too. I’ll keep refining what’s already there, fixing bugs, and adding new
 features as I go.
 
-## Getting started on Android
-
-Open the downloaded APK on an ARM64 Android device with Vulkan support and tap **Install**.
-If you already use a public SJ release, install the update over it to keep your settings.
-You can also [build from source](android/README.md#building). The APK contains no game data.
-
-Follow the [Android setup guide](docs/installing-android.md#2-grant-all-files-access) to grant storage access.
-Tap **Choose server** and select **Install** on a supported server.
-If you already have an installation updated for your server, choose **Choose existing folder** and select the
-folder that contains `FINAL FANTASY XI`. You can also use this option if the built-in installer fails to
-unpack the archives. Avoid using the unpatched 2019 installer files directly. Their command IDs can
-cause a typed command or macro to run a different action.
-
 ## Acknowledgements
 
 - **[Lenonk](https://github.com/lenonk)** created the original [Vana Client](https://github.com/lenonk/vana-client).
 - **[Arusiasotto](https://github.com/arusiasotto)** brought Vana Client to Android and developed the
   [Android port](https://github.com/arusiasotto/vana-client) this fork builds on.
-- **[Sjshovan](https://github.com/Sjshovan)** maintains this fork, including the PS2-style controller overlay,
-  speech-to-text, per-server game folders and Navigator GPS.
+- **[Sjshovan (LoTekkie)](https://github.com/Sjshovan)** maintains this fork, including the Android
+  launcher, shared game files, PS2-style Gamepad, speech-to-text, Navigator and Mini Map.
 
 ## About the original client
 
@@ -129,7 +155,7 @@ trading and the auction house, music, gamepads and Lua mods. The full list is in
 
 This is an unofficial fan project. It is not affiliated with, endorsed by or supported by Square Enix.
 FINAL FANTASY is a registered trademark of Square Enix Holdings Co., Ltd. The repository contains no game data and
-no code from the original client. To use it you need the game files from Square Enix's installer.
+no code from the original client. You’ll need game files you have permission to use.
 
 ## License
 
