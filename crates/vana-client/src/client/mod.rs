@@ -10861,6 +10861,7 @@ impl App {
         }
         // PlayOnline's game files are game_dir's.
         self.cfg.login_game_dir = None;
+        self.cfg.login_version = None;
         let cfg = self.cfg.clone();
         if self.drive.login.is_none() {
             let _ = self.cfg.save();
@@ -10974,7 +10975,7 @@ impl App {
                     cfg.data_port,
                     session,
                     &dll,
-                    &cfg.client_version,
+                    cfg.lobby_version(),
                     5,
                     crate::dat::installed(&cfg.ffxi_dir()),
                     replies,
@@ -11669,7 +11670,7 @@ impl App {
                             group_cb: None,
                             levelsync: None,
                             conf_sys: [0; 12],
-                            client_version: self.cfg.client_version.clone(),
+                            client_version: self.cfg.lobby_version().to_owned(),
                             weather: 1,
                             weather_chain: Vec::new(),
                             static_env: None,
@@ -17023,6 +17024,8 @@ impl App {
                 if let Some(lu) = self.game_ui.as_mut() {
                     self.ui_drawn = true;
                     let playonline = is_playonline(&self.cfg.server);
+                    let form_server = self.cfg.server.clone();
+                    let version = self.cfg.lobby_version().to_owned();
                     let login_blocked = self.cfg.login_adapter().err();
                     // Server Type picks the form; Server and Account are combo boxes over the logins that worked
                     // (config `logins`).
@@ -17202,7 +17205,7 @@ impl App {
                         update,
                         &status,
                         help_over,
-                        &self.cfg.client_version,
+                        &version,
                         &mut sounds,
                         modern_ui.then_some(&mut view),
                         ctx.native_pixels_per_point().unwrap_or(1.0),
@@ -17215,6 +17218,9 @@ impl App {
                         self.lobby_ime.set(field_ime);
                     }
                     drop(fields);
+                    if self.cfg.server != form_server {
+                        self.cfg.refresh_lobby_version();
+                    }
                     // Trust this computer is the account's: unticked, its token goes at once.
                     if trusted != self.cfg.trust_computer {
                         let (server, user, on) =
@@ -17260,7 +17266,7 @@ impl App {
                                 ver,
                                 &text,
                                 colour,
-                                &self.cfg.client_version,
+                                self.cfg.lobby_version(),
                             );
                         }
                     }
@@ -17530,6 +17536,7 @@ impl App {
                     };
                     if let Some(l) = picked {
                         self.cfg.use_login(&l);
+                        self.cfg.refresh_lobby_version();
                         let saved = if l.remember_password {
                             crate::secret::open(&l.server, &l.username, &l.saved_password).unwrap_or_default()
                         } else {
@@ -17937,11 +17944,11 @@ impl App {
                                         ver,
                                         &help,
                                         WHITE,
-                                        &self.cfg.client_version,
+                                        self.cfg.lobby_version(),
                                     );
                                 }
                             } else {
-                                lobby_text(lu, &slots, &help, WHITE, &self.cfg.client_version);
+                                lobby_text(lu, &slots, &help, WHITE, self.cfg.lobby_version());
                             }
                             // lobycwin and our settings screen over the title; modern: both pages of one Config panel.
                             if let Some(c) = self.lobby_cfg.as_mut().filter(|_| modern_title) {

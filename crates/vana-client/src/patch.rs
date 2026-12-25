@@ -787,14 +787,24 @@ fn sig_of_path(p: &Path) -> Result<Option<Sig>> {
 /// The game's version here: the newest stamp of the manifest last applied (our stamp file), or the folder's patch.ver
 /// (a Viewer patched it) when that is newer.
 pub fn applied_version(root: &Path) -> Option<String> {
+    applied_patch(root).map(|p| p.version)
+}
+
+#[derive(Clone)]
+struct AppliedPatch {
+    version: String,
+    dll: Option<Sig>,
+}
+
+fn applied_patch(root: &Path) -> Option<AppliedPatch> {
     let stamped = std::fs::read_to_string(root.join(STAMP_FILE)).ok().and_then(|text| {
-        parse_manifest(&text)
-            .ok()?
-            .iter()
-            .flat_map(|e| e.versions.iter().map(|v| v.stamp.clone()))
-            .max_by_key(|s| version_key(s))
+        let entries = parse_manifest(&text).ok()?;
+        let version = entries.iter().flat_map(|e| &e.versions).max_by_key(|v| version_key(&v.stamp))?;
+        let dll = entries.iter().find(|e| is_ffximain(&e.path)).and_then(|e| e.versions.last()).map(|v| v.sig);
+        Some(AppliedPatch { version: version.stamp.clone(), dll })
     });
-    [stamped, installed_version(root, GAME)].into_iter().flatten().max_by_key(|s| version_key(s))
+    let viewer = installed_version(root, GAME).map(|version| AppliedPatch { version, dll: None });
+    [viewer, stamped].into_iter().flatten().max_by_key(|p| version_key(&p.version))
 }
 
 /// A title's version as its patch.ver holds it: under the no-registry key (ours), else the installer's "0" (a folder
@@ -805,11 +815,15 @@ pub fn installed_version(root: &Path, service: Service) -> Option<String> {
 }
 
 type Stamp = Option<(Option<std::time::SystemTime>, u64)>;
-type Seen = (PathBuf, Stamp, Stamp, Option<String>);
+type Seen = (PathBuf, Stamp, Stamp, Option<AppliedPatch>);
 static SEEN: std::sync::Mutex<Option<Seen>> = std::sync::Mutex::new(None);
 
 /// [`applied_version`], read again only when the stamp file or patch.ver changes (every Config::load asks for it).
 pub fn applied_version_cached(root: &Path) -> Option<String> {
+    applied_patch_cached(root).map(|p| p.version)
+}
+
+fn applied_patch_cached(root: &Path) -> Option<AppliedPatch> {
     let path = root.join(STAMP_FILE);
     let (stamp, ver) = (std::fs::metadata(&path).ok(), std::fs::metadata(root.join(PATCH_VER)).ok());
     if stamp.is_none() && ver.is_none() {
@@ -824,9 +838,24 @@ pub fn applied_version_cached(root: &Path) -> Option<String> {
     {
         return v.clone();
     }
-    let v = applied_version(root);
+    let v = applied_patch(root);
     *seen = Some((key.0, key.1, key.2, v.clone()));
     v
+}
+
+/// A DAT overlay snapshots the base's DLL. Only inherit the base's patch when the
+/// selected DLL still matches its manifest, even if the base has since been updated.
+pub(crate) fn profile_version(game: &Path) -> Option<String> {
+    let Some(base) = library::media_base(game).ok()? else {
+        return applied_version_cached(game);
+    };
+    let patch = applied_patch_cached(&library::game_path(&base))?;
+    let expected = patch.dll?;
+    let dll = crate::dat::ffximain(game);
+    if dll.is_symlink() || dll.metadata().ok()?.len() != expected.len {
+        return None;
+    }
+    (sig_of_path(&dll).ok()?? == expected).then_some(patch.version)
 }
 
 /// A client version as a sortable key: "30261102_0" is (30261102, 0); None for any other shape.

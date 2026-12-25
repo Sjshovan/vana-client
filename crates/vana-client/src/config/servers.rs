@@ -184,6 +184,7 @@ impl Config {
         self.server_files_needed.remove(&key);
         self.server_game_dirs.insert(key, dir.clone());
         self.login_game_dir = Some(dir);
+        self.refresh_lobby_version();
     }
 
     pub fn select_retail(&mut self) {
@@ -208,6 +209,7 @@ impl Config {
         self.server = server.into();
         (self.auth_port, self.data_port, self.view_port) = (auth, data, view);
         self.login_game_dir = None;
+        self.login_version = None;
         let login = self
             .saved_login(server, None)
             .cloned()

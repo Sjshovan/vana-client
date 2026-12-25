@@ -123,6 +123,7 @@ impl Picker {
             let key = p.key();
             if current == key {
                 cfg.login_game_dir = None;
+                cfg.login_version = None;
             }
             if key == self.retail.key() {
                 cfg.game_dir = config::default_game_dir();

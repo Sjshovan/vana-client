@@ -443,6 +443,9 @@ pub struct Config {
     /// enter_server_game_dir at login).
     #[serde(skip)]
     pub login_game_dir: Option<PathBuf>,
+    /// The version resolved for the selected server. Never save it over another install's version.
+    #[serde(skip)]
+    pub login_version: Option<String>,
     /// The login screen's Remember password (not retail), and the password sealed for this server and account
     /// (secret.rs; hex, empty when none).
     pub remember_password: bool,
@@ -931,6 +934,7 @@ impl Default for Config {
             server_game_dirs: Default::default(),
             server_files_needed: Default::default(),
             login_game_dir: None,
+            login_version: None,
             remember_password: false,
             saved_password: String::new(),
             trust_computer: false,
@@ -1113,6 +1117,19 @@ impl Config {
         }
     }
 
+    pub fn lobby_version(&self) -> &str {
+        self.login_version.as_deref().unwrap_or(&self.client_version)
+    }
+
+    /// Resolve on selection and again before login, never during frame rendering.
+    pub(crate) fn refresh_lobby_version(&mut self) {
+        self.login_version = self
+            .server_game_dir(&self.server)
+            .filter(|_| !crate::client::is_playonline(&self.server))
+            .and_then(|dir| crate::patch::profile_version(&dir.join("FINAL FANTASY XI")))
+            .filter(|v| crate::patch::version_key(v).is_some());
+    }
+
     /// The servers logged in to, most recent first.
     pub fn servers(&self) -> Vec<String> {
         let mut out: Vec<String> = Vec::new();
@@ -1227,6 +1244,9 @@ impl Config {
             Some(d) => self.server_game_dirs.insert(key, d),
             None => self.server_game_dirs.remove(&key),
         };
+        if same_server(server, &self.server) {
+            self.refresh_lobby_version();
+        }
     }
 
     /// At login: the form's server's game folder (server_game_dirs, else `game_dir`) is the one ffxi_dir names from here
@@ -1258,6 +1278,7 @@ impl Config {
             ));
         }
         self.login_game_dir = dir;
+        self.refresh_lobby_version();
         Ok(())
     }
 
