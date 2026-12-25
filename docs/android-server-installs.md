@@ -82,6 +82,8 @@ The picker separates profiles by host and the three ports. It remembers each pro
 
 Choose **Servers**, select the server and tap **Install**. If there is no updated Square Enix base, Vana sets one up first. Allow about 35 GB for that first setup. The launcher checks the server pack against its expected size and SHA-256. If you close Vana, choose **Resume installation**. A complete, verified pack can be reused.
 
+If SJ59 stopped at **Clean up** with “Unrecognized command layout”, update to SJ60 or later and tap **Resume installation**. Keep the base and server files in place. Vana copies the same updated `FFXiMain.dll` that the base uses at runtime. If the previous installer already removed the archive, Vana checks each saved server DAT against the release checksums. A complete match lets it finish without downloading the pack again. Vana now keeps the archive until validation succeeds.
+
 **Link shared files** connects the profile to the base before **Apply server DATs** starts counting replacements. The profile keeps its own DLL and file tables. It reads unchanged sounds and movies directly from the base. Local overrides take priority. Files copied by an older build stay in place. Removing the base affects every profile that uses its media. Review the affected servers in the removal screen before confirming.
 
 These presets install fixed DAT releases. Check the server’s setup guide and client rules before signing in. File verification alone cannot confirm login compatibility.

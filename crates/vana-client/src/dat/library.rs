@@ -340,6 +340,22 @@ mod write {
             Ok(true)
         }
 
+        /// Relink a verified object when the provider supplies its full digest.
+        /// An interrupted profile's own index is not proof of the file contents.
+        pub(crate) fn reuse_cached(&mut self, rel: &Path, hash: &str) -> Result<bool> {
+            ensure!(digest_ok(hash) && !self.index.pool.as_os_str().is_empty(), "Invalid library reference");
+            let path = self.index.object(hash);
+            ensure!(!path.is_symlink() && !path.parent().unwrap().is_symlink(), "Linked shared DAT");
+            if !path.try_exists()? {
+                return Ok(false);
+            }
+            ensure!(
+                path.is_file() && copy_hash(&mut fs::File::open(&path)?, io::sink())? == hash,
+                "Damaged shared DAT {hash}"
+            );
+            self.reuse(rel, &path, hash.to_owned())
+        }
+
         /// The downloader hashed this file while checking the provider's tag. A file
         /// already in this pool needs only a reference, with no second read or write.
         pub(crate) fn reuse(&mut self, rel: &Path, path: &Path, hash: String) -> Result<bool> {

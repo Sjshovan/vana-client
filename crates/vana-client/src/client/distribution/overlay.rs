@@ -13,6 +13,8 @@ pub(in crate::client) struct Pack {
     prefix: &'static str,
     bytes: u64,
     sha: &'static str,
+    // sha256sum records for the numbered DATs in this exact pinned release.
+    objects: &'static str,
     files: u64,
     range: Option<&'static str>,
 }
@@ -27,6 +29,7 @@ pub(in crate::client) fn preset(key: &str) -> Option<&'static Pack> {
             bytes: 105_828_816,
             sha: "54461a386887132883373342eb8fcec56954d5cbe7b22f0ba33349d1004e0358",
             files: 159,
+            objects: include_str!("overlay/phoenix.sha256"),
             range: None,
         }),
         // The first seven local file records are the entire DAT portion.
@@ -39,6 +42,7 @@ pub(in crate::client) fn preset(key: &str) -> Option<&'static Pack> {
             bytes: 16_595,
             sha: "1fefe553642741f48be44333db7e8a06941ef47f7718e9f86d367b65359773cc",
             files: 7,
+            objects: include_str!("overlay/supernova.sha256"),
             range: Some("bytes 0-16594/11852293"),
         }),
         _ => None,
@@ -94,14 +98,50 @@ impl Pack {
         Ok(())
     }
 
+    fn reuse_objects(&self, writer: &mut Writer, p: &Progress) -> Result<bool> {
+        let mut seen = HashSet::new();
+        for record in self.objects.lines() {
+            p.check()?;
+            let (hash, name) = record.split_once("  ").context("Invalid server DAT list")?;
+            let rel = Path::new(name);
+            ensure!(library::numbered(rel) && seen.insert(rel), "Unexpected or duplicate DAT");
+            if !writer.reuse_cached(rel, hash)? {
+                return Ok(false);
+            }
+        }
+        ensure!(seen.len() as u64 == self.files, "Incomplete server DAT list");
+        Ok(true)
+    }
+
     fn apply(&self, root: &Path, base: &Path, file: &Path, p: &Progress) -> Result<()> {
-        p.report(Step::Compare, 0, 0, "Connecting shared game files".into());
+        p.report(Step::Archive, 0, 0, "Checking saved server DATs".into());
         let mut writer = Writer::open(root)?;
         writer.inherit_base(base)?;
+        // SJ59 removed the package before final validation. Only reuse bytes
+        // verified against the pinned release, on top of a clean base index.
+        let reused = !file.try_exists()? && library::has_index(root) && self.reuse_objects(&mut writer, p)?;
+        if !reused && self.verify(file, p).is_err() {
+            p.check()?;
+            self.fetch(file, p)?;
+            self.verify(file, p)?;
+        }
+        p.report(Step::Compare, 0, 0, "Connecting shared game files".into());
         let name = base.file_name().and_then(|s| s.to_str()).context("Invalid base folder")?;
         horizon::atomic(root, Path::new(library::MEDIA_BASE), &mut name.as_bytes())?;
         ensure!(library::media_base(&library::game_path(root))?.as_deref() == Some(base), "Wrong media base");
         copy_tables(root, &library::game_path(base), Path::new(""), p)?;
+        if reused {
+            p.report(Step::Extract, self.files, self.files, "Reused saved server DATs".into());
+        } else {
+            self.extract(file, &mut writer, p)?;
+        }
+        p.report(Step::Validate, 0, 0, "Checking game files".into());
+        ensure!(writer.missing_paths()?.is_empty(), "Shared game files are missing. Repair the Square Enix base.");
+        p.check()?;
+        writer.finish()
+    }
+
+    fn extract(&self, file: &Path, writer: &mut Writer, p: &Progress) -> Result<()> {
         p.report(Step::Extract, 0, self.files, "Applying server DATs".into());
         let mut input = io::BufReader::new(fs::File::open(file)?);
         let mut seen = HashSet::new();
@@ -120,33 +160,39 @@ impl Pack {
             ensure!(writer.put(&path, &mut entry)?, "Cannot share server DAT");
             p.report(Step::Extract, seen.len() as u64, self.files, "Applying server DATs".into());
         }
-        p.report(Step::Validate, 0, 0, "Checking game files".into());
-        ensure!(writer.missing_paths()?.is_empty(), "Shared game files are missing. Repair the Square Enix base.");
-        p.check()?;
-        writer.finish()
+        Ok(())
     }
 
     pub(in crate::client) fn install(&self, root: &Path, base: &Path, p: &Progress) -> Result<PathBuf> {
-        horizon::managed_install(root, self.host, self.source, self.sha, || {
-            let file = horizon::checked(root, Path::new(".downloads/server-dats.zip"))?;
+        let file = horizon::checked(root, Path::new(".downloads/server-dats.zip"))?;
+        let dir = horizon::managed_install(root, self.host, self.source, self.sha, || {
             fs::create_dir_all(file.parent().unwrap())?;
-            p.report(Step::Archive, 0, 0, "Checking saved server DATs".into());
-            if self.verify(&file, p).is_err() {
-                p.check()?;
-                self.fetch(&file, p)?;
-                self.verify(&file, p)?;
-            }
-            self.apply(root, base, &file, p)?;
-            p.report(Step::Cleanup, 0, 0, "Cleaning up".into());
-            fs::remove_file(file)?;
-            Ok(())
-        })
+            self.apply(root, base, &file, p)
+        })?;
+        // managed_install validates the active DLL and commits the ready marker.
+        // Failed attempts need their verified package for the next retry.
+        p.report(Step::Cleanup, 0, 0, "Cleaning up".into());
+        if let Err(error) = fs::remove_file(file)
+            && error.kind() != io::ErrorKind::NotFound
+        {
+            log::warn!("Could not remove the cached DAT package: {error}");
+        }
+        Ok(dir)
     }
 }
 
 // Use the existing game asset allow-list. Never import settings, executables,
 // user directories or another server's modifications. Skip pooled ROM trees.
 fn copy_tables(root: &Path, game: &Path, dir: &Path, p: &Progress) -> Result<()> {
+    if dir.as_os_str().is_empty() {
+        // The patcher keeps the current DLL below vana-client/ and leaves
+        // the original Windows installation alone. Follow the runtime lookup.
+        p.check()?;
+        let active = crate::dat::ffximain(game);
+        let source = horizon::checked(game, active.strip_prefix(game)?)?;
+        let target = crate::dat::ffximain(&library::game_path(root));
+        horizon::atomic(root, target.strip_prefix(root)?, &mut fs::File::open(source)?)?;
+    }
     for item in fs::read_dir(horizon::checked(game, dir)?)? {
         p.check()?;
         let item = item?;
@@ -158,6 +204,7 @@ fn copy_tables(root: &Path, game: &Path, dir: &Path, p: &Progress) -> Result<()>
                 copy_tables(root, game, &rel, p)?;
             }
         } else if kind.is_file()
+            && lower != "ffximain.dll"
             && !library::numbered(&rel)
             && let Some(Ok(Some(name))) = rel.to_str().map(asset_path)
         {
@@ -172,6 +219,31 @@ mod tests {
     use super::*;
 
     #[test]
+    fn overlay_tables_use_the_active_base_dll_even_after_a_failed_install() -> Result<()> {
+        let home = std::env::temp_dir().join(format!("vana-overlay-dll-{}", std::process::id()));
+        let game = home.join("stock");
+        let root = home.join("profile");
+        let dest = library::game_path(&root);
+        fs::create_dir_all(game.join("vana-client"))?;
+        fs::create_dir_all(&dest)?;
+        fs::write(game.join("FFXiMain.dll"), b"original")?;
+        fs::write(dest.join("FFXiMain.dll"), b"previous")?;
+        let p = Progress::default();
+        copy_tables(&root, &game, Path::new(""), &p)?;
+        assert_eq!(fs::read(crate::dat::ffximain(&dest))?, b"original");
+        fs::write(crate::dat::own_ffximain(&game), b"updated")?;
+        copy_tables(&root, &game, Path::new(""), &p)?;
+        assert_eq!(fs::read(crate::dat::ffximain(&dest))?, b"updated");
+        assert_eq!(fs::read(game.join("FFXiMain.dll"))?, b"original");
+        fs::remove_file(game.join("FFXiMain.dll"))?;
+        fs::write(crate::dat::own_ffximain(&game), b"updated again")?;
+        copy_tables(&root, &game, Path::new(""), &p)?;
+        assert_eq!(fs::read(crate::dat::ffximain(&dest))?, b"updated again");
+        fs::remove_dir_all(home)?;
+        Ok(())
+    }
+
+    #[test]
     fn dat_packs_are_pinned_to_the_default_connection_and_exact_bytes() {
         assert!(preset("login.supernovaffxi.com:9999").is_none());
         let p = Progress::default();
@@ -179,7 +251,102 @@ mod tests {
             let pack = preset(host).unwrap();
             assert_eq!(host, pack.host);
             assert!(pack.verify(Path::new("Cargo.toml"), &p).is_err());
+            let names: HashSet<_> = pack
+                .objects
+                .lines()
+                .map(|record| {
+                    let (hash, name) = record.split_once("  ").unwrap();
+                    assert_eq!(hex::decode(hash).unwrap().len(), 32);
+                    assert!(library::numbered(Path::new(name)));
+                    name
+                })
+                .collect();
+            assert_eq!(names.len() as u64, pack.files);
         }
+    }
+
+    #[test]
+    fn local_recovery_requires_real_matching_objects() -> Result<()> {
+        let temp = std::env::temp_dir().join(format!("vana-overlay-cache-{}", std::process::id()));
+        let root = temp.join("Game/Vana/Library/profiles/test");
+        fs::create_dir_all(&root)?;
+        let mut writer = Writer::open(&root)?;
+        let name = Path::new("ROM/0/2.DAT");
+        let hash = hex::encode(digest::digest(&SHA256, b"fixture"));
+        assert!(!writer.reuse_cached(name, &hash)?);
+        assert!(writer.put(name, &mut b"fixture".as_slice())?);
+        let object = writer.lookup(name).unwrap();
+        let mut recovery = Writer::open(&root)?;
+        assert!(recovery.reuse_cached(name, &hash)?);
+        assert_eq!(recovery.lookup(name).unwrap(), object);
+        fs::write(object, b"damaged")?;
+        assert!(recovery.reuse_cached(name, &hash).is_err());
+        fs::remove_dir_all(temp)?;
+        Ok(())
+    }
+
+    #[test]
+    #[ignore = "requires local publisher archives and the original and patched base tables"]
+    fn publisher_install_validates_before_cleanup_and_recovers() -> Result<()> {
+        let inputs = PathBuf::from(std::env::var("VANA_TEST_OVERLAYS")?);
+        let observed = inputs.join("observed");
+        let temp = std::env::temp_dir().join(format!("vana-packs-{}", std::process::id()));
+        let home = temp.join("Game/Vana");
+        let base = home.join("Bases/test");
+        let game = library::game_path(&base);
+        for dir in ["sound", "mov", "vana-client", "ROM/0"] {
+            fs::create_dir_all(game.join(dir))?;
+        }
+        for name in ["FFXiMain.dll", "VTABLE.DAT", "FTABLE.DAT"] {
+            fs::copy(observed.join(name), game.join(name))?;
+        }
+        fs::write(game.join("ROM/0/1.DAT"), b"stock")?;
+        library::pool_base(&base, |_, _| Ok(()))?;
+        for (host, file) in [(PHOENIX, "phoenix.zip"), (SUPERNOVA, "nova-dats.bin")] {
+            let pack = preset(host).unwrap();
+            let root = home.join("Library/profiles").join(host);
+            let archive = root.join(".downloads/server-dats.zip");
+            let dir = root.join("SquareEnix");
+            let target = library::game_path(&root);
+            // Reproduce SJ59's interrupted state with a valid cached package.
+            fs::create_dir_all(archive.parent().unwrap())?;
+            fs::write(
+                root.join(".vana-install.json"),
+                serde_json::to_vec(&serde_json::json!({
+                    "format":"vana-zip-1", "source":pack.source, "server":host, "build":0, "pending":1
+                }))?,
+            )?;
+            fs::copy(inputs.join(file), &archive)?;
+            let progress = Progress::default();
+            let error = pack.install(&root, &base, &progress).unwrap_err();
+            ensure!(error.to_string().contains("command"), "{error}");
+            ensure!(horizon::pending(&dir));
+            let interrupted = fs::read(root.join(".vana-install.json"))?;
+            ensure!(archive.is_file(), "Lost a verified archive on validation failure");
+            ensure!(progress.transfer.lock().unwrap().step == Step::Validate);
+            fs::copy(crate::dat::own_ffximain(&observed), crate::dat::own_ffximain(&game))?;
+            ensure!(pack.install(&root, &base, &Progress::default())? == dir);
+            ensure!(!archive.exists() && !horizon::incomplete(&target));
+            ensure!(horizon::installed_revision(&root, host, pack.source)?.as_deref() == Some(pack.sha));
+            ensure!(fs::read(crate::dat::ffximain(&target))? == fs::read(crate::dat::own_ffximain(&observed))?);
+            let extracted = Index::open(&target)?;
+            for line in pack.objects.lines() {
+                let (hash, name) = line.split_once("  ").unwrap();
+                let file = extracted.lookup(Path::new(name)).context("Missing DAT from the pinned release")?;
+                ensure!(file.file_stem().and_then(|v| v.to_str()) == Some(hash), "Unexpected DAT {name}");
+            }
+            // SJ59 had already removed the archive when the final check failed.
+            // A valid set of objects must suffice even with no network available.
+            fs::write(root.join(".vana-install.json"), interrupted)?;
+            fs::copy(game.join("FFXiMain.dll"), target.join("FFXiMain.dll"))?;
+            let offline = Pack { url: "offline", ..*pack };
+            ensure!(offline.install(&root, &base, &Progress::default())? == dir);
+            ensure!(!horizon::incomplete(&target));
+            ensure!(fs::read(crate::dat::ffximain(&target))? == fs::read(crate::dat::own_ffximain(&observed))?);
+            fs::remove_file(crate::dat::own_ffximain(&game))?;
+        }
+        fs::remove_dir_all(temp)?;
+        Ok(())
     }
 
     #[test]
