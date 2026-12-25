@@ -59,7 +59,6 @@ pub fn selected_name(cfg: &Config) -> String {
         horizon::DREAMS => "VanaDreams",
         overlay::PHOENIX => "Phoenix",
         overlay::SUPERNOVA => "Supernova",
-        distribution::EDEN => "Eden",
         distribution::CAT => "CatsEyeXI",
         "playonline" => "Retail",
         _ => "Choose server…",
@@ -76,10 +75,6 @@ fn guide(host: &str) -> Option<(&'static str, &'static str)> {
         distribution::CAT => Some((
             "Create your character on the CatsEyeXI website before signing in.",
             "https://catseyexi.com/download",
-        )),
-        distribution::EDEN => Some((
-            "Eden requires its official bootloader. Choose Create New Account there to register.",
-            "https://edenxi.com/install",
         )),
         HORIZON => Some(("HorizonXI includes the full game.", "https://horizonxi.com/play-now")),
         horizon::DREAMS => Some(("VanaDreams includes the full game.", "https://vanadreams.org/download")),
@@ -151,6 +146,9 @@ impl Form {
         if host.is_empty() {
             return Err("Enter a host or IPv4 address to continue.".into());
         }
+        if host.eq_ignore_ascii_case(config::RETIRED_HOST) {
+            return Err("This server is no longer supported.".into());
+        }
         if host.eq_ignore_ascii_case(config::OLD_CATSEYE) {
             return Err("Use server.catseyexi.com for CatsEyeXI.".into());
         }
@@ -171,11 +169,6 @@ impl Form {
         };
         ServerProfile::new(&name, host, port(0)?, port(1)?, port(2)?)
     }
-}
-
-enum Report {
-    Folder(Inspection),
-    EdenArchive(Result<(), String>),
 }
 
 struct Inspection {
@@ -219,7 +212,7 @@ enum Finished {
     Ready(PathBuf),
     Profile(ServerProfile, horizon::Plan),
     Review(horizon::Plan),
-    Inspected(Report),
+    Inspected(Inspection),
 }
 
 pub struct Picker {
@@ -242,6 +235,7 @@ pub struct Picker {
     opening: bool,
     retail: ServerProfile,
     private: Vec<ServerProfile>,
+    retired: Vec<ServerProfile>,
     chosen: ServerProfile,
     form: Form,
     cwd: PathBuf,
@@ -249,7 +243,7 @@ pub struct Picker {
     pub(super) note: String,
     history: Vec<(Page, usize)>,
     after_storage: Page,
-    inspection: Option<Report>,
+    inspection: Option<Inspection>,
     plan: Option<horizon::Plan>,
     worker: Option<JoinHandle<anyhow::Result<Finished>>>,
     progress: Arc<horizon::Progress>,
@@ -440,7 +434,6 @@ impl Picker {
         let mut private = vec![
             preset("HorizonXI", HORIZON),
             preset("CatsEyeXI", distribution::CAT),
-            preset("Eden", distribution::EDEN),
             preset("VanaDreams", horizon::DREAMS),
             preset("Phoenix", overlay::PHOENIX),
             preset("Supernova", overlay::SUPERNOVA),
@@ -463,6 +456,14 @@ impl Picker {
                 private.push(p);
             }
         }
+        // Keep retired folders in the storage accounting without restoring a server row on upgrade.
+        let retired = private
+            .extract_if(.., |p| p.host == config::RETIRED_HOST)
+            .map(|mut p| {
+                p.name = "Retired installation".into();
+                p
+            })
+            .collect();
         let active = ServerProfile::from_config(cfg).key();
         // The two fixed rows are Retail and Custom server. The divider has no focus stop.
         let current = private.iter().position(|p| p.key() == active);
@@ -484,6 +485,7 @@ impl Picker {
             nav: Nav { row: home_row, count: private.len() + 2, ..Default::default() },
             retail,
             private,
+            retired,
             home_row,
             opening: true,
             page: Page::Home,
@@ -526,7 +528,6 @@ impl Picker {
             Page::Remove | Page::ConfirmDelete => "Remove files",
             Page::Verify => "Verify",
             Page::Files => "Installation",
-            Page::Install if self.chosen.key() == distribution::EDEN => "Install Eden",
             Page::Install if overlay::preset(&self.chosen.key()).is_some() => "Install server files",
             Page::Install => "Install CatsEyeXI",
             Page::ConfirmScan { .. } => "Check game files",
@@ -673,17 +674,7 @@ impl Picker {
         self.go(Page::Busy);
         self.worker = Some(std::thread::spawn(move || {
             let dir = checked_folder(&folder, &p).map_err(anyhow::Error::msg)?;
-            Ok(Finished::Inspected(Report::Folder(inspect(&dir, &progress)?)))
-        }));
-    }
-    fn inspect_eden(&mut self, archive: PathBuf) {
-        self.inspecting = true;
-        self.progress = Default::default();
-        let progress = self.progress.clone();
-        self.go(Page::Busy);
-        self.worker = Some(std::thread::spawn(move || {
-            let dll = distribution::check_eden_archive(&archive, &progress)?;
-            Ok(Finished::Inspected(Report::EdenArchive(super::textcmd::check_basic_commands(&dll))))
+            Ok(Finished::Inspected(inspect(&dir, &progress)?))
         }));
     }
     fn fetch_base(&mut self) {
@@ -897,6 +888,7 @@ impl Picker {
         self.storage.update(ctx, || {
             self.private
                 .iter()
+                .chain(&self.retired)
                 .chain(std::iter::once(&self.retail))
                 .filter_map(|p| Self::installation(cfg, p).map(|(dir, _)| (p.key(), dir)))
                 .collect()
@@ -911,10 +903,17 @@ impl Picker {
                 let verify = self.page == Page::Verify;
                 let active = ServerProfile::from_config(cfg).key();
                 let mut found = false;
-                for p in self.private.iter().chain(std::iter::once(&self.retail)) {
+                for p in self
+                    .private
+                    .iter()
+                    .chain(std::iter::once(&self.retail))
+                    .chain(self.retired.iter().filter(|_| !verify))
+                {
                     let Some((dir, complete)) = Self::installation(cfg, p) else { continue };
                     found = true;
-                    let status = if !complete {
+                    let status = if p.host == config::RETIRED_HOST {
+                        "Storage only"
+                    } else if !complete {
                         "Needs files"
                     } else if p.key().eq_ignore_ascii_case(&active) {
                         "Selected"
@@ -928,7 +927,9 @@ impl Picker {
                         self.chosen = p.clone();
                         self.source.clear();
                         self.import_profile = false;
-                        if verify && complete {
+                        if p.host == config::RETIRED_HOST {
+                            self.start_removal(cfg);
+                        } else if verify && complete {
                             self.inspect_folder(&dir)
                         } else {
                             self.go(Page::Files)
@@ -998,13 +999,6 @@ impl Picker {
                 }
                 if self.nav.button(ui, u, "Cancel", "") {
                     return self.back();
-                }
-            }
-            Page::Install if self.chosen.key() == distribution::EDEN => {
-                ui.label("Use Eden535.zip in Downloads or download 5.8 GB. Allow 21 GB for setup.");
-                ui.label("Eden 535 uses older command tables. Installing files does not confirm login support.");
-                if self.nav.button(ui, u, "Install Eden", "Keep other server installations separate") {
-                    self.install_eden();
                 }
             }
             Page::Install if overlay::preset(&self.chosen.key()).is_some() => {
@@ -1224,16 +1218,13 @@ impl Picker {
                     ui.label(format!("Login {}     Data {}     View {}", login.auth, login.data, login.view));
                 }
                 ui.add_space(5. * u);
-                let eden = p.key() == distribution::EDEN;
                 let adapter = cfg.login_adapter_for(p);
                 let signup = signup(&p.key()).filter(|_| login.host == p.host && adapter.is_ok());
                 if let Err(message) = adapter {
                     ui.colored_label(dashboard::GOLD, message);
                 }
                 let ready = dir.as_deref().is_some_and(|dir| checked_folder(dir, p).is_ok());
-                let other_files = eden
-                    && dir.as_deref().and_then(horizon::installed_source).as_deref() != Some(distribution::EDEN_SOURCE);
-                if (!ready || other_files) && self.download_button(ui, u, cfg, dir.as_deref(), true) {
+                if !ready && self.download_button(ui, u, cfg, dir.as_deref(), true) {
                     return Action::Stay;
                 }
                 let p = &self.chosen;
@@ -1243,14 +1234,6 @@ impl Picker {
                     && self.nav.button(ui, u, "Use this server", "")
                 {
                     return self.select(dir);
-                }
-                if eden
-                    && dir.is_none()
-                    && adapter.is_ok()
-                    && let Some(base) = self.try_folder(cfg)
-                    && self.nav.button(ui, u, "Try this server", "Use existing Square Enix files and continue to login")
-                {
-                    return self.select(&base);
                 }
                 let files = if ready {
                     "Manage game files"
@@ -1276,8 +1259,7 @@ impl Picker {
                     if let Some(help) = signup {
                         ui.label(help);
                     }
-                    let label = if eden { "Account setup guide" } else { "Setup guide" };
-                    if self.nav.button(ui, u, label, url) {
+                    if self.nav.button(ui, u, "Setup guide", url) {
                         #[cfg(target_os = "android")]
                         crate::android_fs::open_url(url);
                     }
@@ -1296,17 +1278,6 @@ impl Picker {
                     ui.label(msg);
                 }
                 let source = dir.as_deref().and_then(horizon::installed_source);
-                if p.key() == distribution::EDEN {
-                    let archive = folder_pick::storage_root().join("Download/Eden535.zip");
-                    if archive.is_file() {
-                        if self.nav.button(ui, u, "Check Eden535.zip", "Read the command table without installing") {
-                            self.inspect_eden(archive);
-                            return Action::Stay;
-                        }
-                    } else {
-                        ui.label("You can also put Eden535.zip in Downloads to install without downloading again.");
-                    }
-                }
                 if let Some(d) = &dir
                     && (!retail || source.is_none())
                     && firstrun::install_complete(&d.join("FINAL FANTASY XI"))
@@ -1458,18 +1429,7 @@ impl Picker {
                 }
             }
             Page::Inspect => {
-                let report = match self.inspection.as_ref().unwrap() {
-                    Report::Folder(report) => report,
-                    Report::EdenArchive(commands) => {
-                        ui.label("Eden 535 game archive verified");
-                        ui.label(commands.as_ref().err().map(String::as_str).unwrap_or("Basic commands recognized"));
-                        ui.label("Choose Install Eden on the game files page to use this archive.");
-                        if self.nav.button(ui, u, "Done", "") {
-                            return self.back();
-                        }
-                        return Action::Stay;
-                    }
-                };
+                let report = self.inspection.as_ref().unwrap();
                 ui.label(report.dir.display().to_string());
                 ui.label(format!(
                     "{} DAT IDs   /   {} of {} files present",
@@ -1657,45 +1617,45 @@ mod tests {
     }
 
     #[test]
-    fn eden_offers_install_for_its_profile_and_not_an_unrelated_host() {
-        let cfg = Config::default();
-        let mut picker = Picker::new(&cfg);
-        picker.chosen = preset("Eden", distribution::EDEN);
-        for page in [Page::Details, Page::Files] {
-            picker.enter(page);
+    fn retired_preset_does_not_reappear_in_connections_after_an_upgrade() {
+        let old = preset("Eden", "play.edenxi.com");
+        let custom = preset("My server", "lan.example");
+        let mut cfg = Config::default();
+        for upgraded in [false, true] {
+            if upgraded {
+                cfg.select_profile(&custom, "custom-files".into());
+                cfg.select_profile(&old, "previous-files".into());
+            }
+            let mut picker = Picker::dashboard(&cfg);
+            picker.enter(Page::Home);
             let labels = screen_text(&mut picker, &cfg);
-            assert!(labels.iter().any(|s| s == "Install Eden"), "{labels:?}");
-            assert!(picker.worker.is_none());
+            assert!(!labels.iter().any(|s| s == "Eden" || s.contains(&old.host)), "{labels:?}");
+            assert_eq!(labels.contains(&custom.name), upgraded);
+            assert!(guide(&old.host).is_none());
+            if upgraded {
+                assert_eq!(cfg.server_game_dirs[&old.key()], PathBuf::from("previous-files"));
+                assert!(cfg.login_adapter().is_err());
+                picker.enter(Page::Library);
+                let labels = screen_text(&mut picker, &cfg);
+                assert!(labels.contains(&"Retired installation".to_string()), "{labels:?}");
+            }
         }
-        picker.chosen = preset("Eden", "other.example");
-        picker.enter(Page::Files);
-        assert!(!screen_text(&mut picker, &cfg).iter().any(|s| s == "Install Eden"));
     }
 
     #[test]
-    fn eden_keeps_archive_checks_and_allows_selecting_installed_files() {
+    fn custom_folder_keeps_command_warnings_and_returns_to_folders() {
         let cfg = Config::default();
         let mut picker = Picker::new(&cfg);
-        picker.chosen = preset("Eden", distribution::EDEN);
-        picker.enter(Page::Details);
-        let labels = screen_text(&mut picker, &cfg);
-        assert!(labels.iter().any(|l| l.contains("bootloader")), "{labels:?}");
-        assert!(labels.iter().any(|l| l.contains("Create New Account")), "{labels:?}");
-        assert!(labels.iter().any(|l| l == "Account setup guide"));
-        assert!(!labels.iter().any(|l| l == "Offline"), "{labels:?}");
-        assert!(labels.iter().any(|l| l == "Set up game files"), "{labels:?}");
-        picker.enter(Page::Files);
-        let labels = screen_text(&mut picker, &cfg);
-        assert!(labels.iter().any(|l| l.contains("Eden535.zip")), "{labels:?}");
+        picker.chosen = preset("Custom", "custom.example");
         picker.go(Page::Folders);
-        picker.inspection = Some(Report::Folder(Inspection {
-            dir: PathBuf::from("Eden"),
+        picker.inspection = Some(Inspection {
+            dir: PathBuf::from("custom-files"),
             mapped: 1,
             total: 1,
             present: 1,
             emotes: true,
             commands: Err("Missing or incompatible commands: /wave.".into()),
-        }));
+        });
         picker.go(Page::Inspect);
         let labels = screen_text(&mut picker, &cfg);
         assert!(labels.iter().any(|l| l.contains("/wave")), "{labels:?}");
@@ -1703,14 +1663,14 @@ mod tests {
         assert!(matches!(picker.back(), Action::Stay));
         assert_eq!(picker.page, Page::Folders);
         picker.enter(Page::Custom);
-        picker.form.host = distribution::EDEN.into();
+        picker.form.host = "custom.example".into();
         let labels = screen_text(&mut picker, &cfg);
         assert!(labels.iter().any(|l| l == "Try this server"), "{labels:?}");
     }
 
     #[test]
-    fn eden_can_use_a_clean_base_and_play_after_profile_reload() -> anyhow::Result<()> {
-        let dir = std::env::temp_dir().join(format!("vana-eden-profile-{}", std::process::id()));
+    fn custom_server_can_use_a_clean_base_and_play_after_profile_reload() -> anyhow::Result<()> {
+        let dir = std::env::temp_dir().join(format!("vana-custom-profile-{}", std::process::id()));
         let game = dir.join("FINAL FANTASY XI");
         std::fs::create_dir_all(&game)?;
         for name in ["VTABLE.DAT", "FTABLE.DAT", "FFXiMain.dll"] {
@@ -1718,13 +1678,14 @@ mod tests {
         }
         let mut cfg = Config { game_dir: dir.clone(), installed: true, ..Default::default() };
         let mut picker = Picker::new(&cfg);
-        picker.chosen = preset("Eden", distribution::EDEN);
-        picker.enter(Page::Details);
+        picker.form.host = "custom.example".into();
+        picker.enter(Page::Custom);
         let details = screen_text(&mut picker, &cfg);
         assert!(details.iter().any(|t| t == "Try this server"), "{details:?}");
+        picker.chosen = picker.form.profile().unwrap();
         let folder = picker.try_folder(&cfg).expect("use an existing clean base");
         let Action::Use(profile, path, None) = picker.select(&folder) else { panic!("expected a usable profile") };
-        assert_eq!(profile.host, distribution::EDEN);
+        assert_eq!(profile.host, "custom.example");
         cfg.select_profile(&profile, path);
         let saved: Config = serde_json::from_slice(&serde_json::to_vec(&cfg)?)?;
         let mut launcher = Picker::dashboard(&saved);
@@ -1856,7 +1817,7 @@ mod tests {
         )?;
         let cat = preset("CatsEyeXI", distribution::CAT);
         assert_eq!(checked_folder(&root, &cat), Ok(root.clone()));
-        assert!(checked_folder(&root, &preset("Eden", "play.edenxi.com")).is_err());
+        assert!(checked_folder(&root, &preset("Other", "other.example")).is_err());
         assert!(checked_folder(&root, &preset("Retail", RETAIL)).is_err());
         let mut cfg = Config::default();
         cfg.select_profile(&cat, root);
@@ -1940,8 +1901,7 @@ mod tests {
         assert!(picker.worker.is_none());
         assert!(matches!(Provider::registered(&horizon_profile(),&dir),Some(Provider::Archive(s)) if s.is_empty()));
         assert!(Provider::registered(&preset("CatsEyeXI", distribution::CAT), &dir).is_none());
-        picker.inspection =
-            Some(Report::Folder(Inspection { dir, mapped: 3, total: 3, present: 2, commands: Ok(()), emotes: true }));
+        picker.inspection = Some(Inspection { dir, mapped: 3, total: 3, present: 2, commands: Ok(()), emotes: true });
         picker.enter(Page::Inspect);
         let labels = screen_text(&mut picker, &cfg);
         std::fs::remove_dir_all(root)?;
@@ -2259,14 +2219,14 @@ mod tests {
                         "Private servers",
                         "HorizonXI",
                         "CatsEyeXI",
-                        "Eden",
                         "VanaDreams",
                         "Phoenix",
                         "Supernova",
                     ];
                     let rows: Vec<_> = labels.iter().copied().filter(|s| choices.contains(s)).collect();
                     assert_eq!(rows, choices, "{labels:?}");
-                    assert_eq!(labels.iter().filter(|&&s| s == "Set up").count(), 7);
+                    assert!(!labels.contains(&"Eden"));
+                    assert_eq!(labels.iter().filter(|&&s| s == "Set up").count(), 6);
                     assert!(!labels.contains(&"Offline"), "{labels:?}");
                 }
                 assert!(

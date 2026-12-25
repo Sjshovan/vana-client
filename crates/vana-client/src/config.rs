@@ -405,7 +405,7 @@ pub struct RestModel {
 
 mod servers;
 pub use servers::ServerProfile;
-pub(crate) use servers::{CATSEYE, EDEN, LoginAdapter, OLD_CATSEYE};
+pub(crate) use servers::{CATSEYE, LoginAdapter, OLD_CATSEYE, RETIRED_HOST};
 
 #[derive(Clone, Serialize, Deserialize)]
 #[serde(default)]

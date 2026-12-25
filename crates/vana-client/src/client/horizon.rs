@@ -330,6 +330,7 @@ pub(super) fn from_url(base: PathBuf, source: &str) -> Result<(crate::config::Se
 fn import_profile(base: PathBuf, source: &str, p: Profile) -> Result<(crate::config::ServerProfile, Plan)> {
     let profile =
         crate::config::ServerProfile::new(&p.name, &p.server, 54231, 54230, 54001).map_err(anyhow::Error::msg)?;
+    ensure!(profile.host != crate::config::RETIRED_HOST, "This server is no longer supported");
     ensure!(
         !matches!(
             profile.host.as_str(),
@@ -337,7 +338,6 @@ fn import_profile(base: PathBuf, source: &str, p: Profile) -> Result<(crate::con
                 | super::distribution::CAT
                 | crate::config::OLD_CATSEYE
                 | DREAMS
-                | super::distribution::EDEN
                 | super::distribution::overlay::PHOENIX
                 | super::distribution::overlay::SUPERNOVA
         ),
@@ -806,13 +806,7 @@ pub(super) fn managed_install(
     state.pending = Some(1);
     save(root, &state)?;
     write()?;
-    if host == super::distribution::EDEN && source == super::distribution::EDEN_SOURCE {
-        // The pinned 535 DLL uses an older command table. Verify its exact
-        // contents separately from support for individual in-game commands.
-        super::distribution::validate_eden(root)?;
-    } else {
-        validate_game(root, false)?;
-    }
+    validate_game(root, false)?;
     state.pending = None;
     state.build = 1;
     state.version = version.to_owned();

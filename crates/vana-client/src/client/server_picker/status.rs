@@ -84,7 +84,7 @@ impl Picker {
         if let Some(folder) = self.dir(cfg) {
             return checked_folder(&folder, p).ok();
         }
-        if guide(&p.host).is_some() && p.host != distribution::EDEN {
+        if guide(&p.host).is_some() {
             return None;
         }
         let bases = folder_pick::storage_root().join("Game/Vana/Bases");

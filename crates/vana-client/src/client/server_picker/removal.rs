@@ -209,7 +209,7 @@ impl Picker {
         );
         let mut affected = if spare_base { vec![] } else { vec![self.chosen.clone()] };
         let actual = target.canonicalize()?;
-        for p in self.private.iter().chain(std::iter::once(&self.retail)) {
+        for p in self.private.iter().chain(&self.retired).chain(std::iter::once(&self.retail)) {
             if !spare_base && p.key() == self.chosen.key() {
                 continue;
             }

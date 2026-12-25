@@ -173,7 +173,7 @@ mod tests {
         let root = std::env::temp_dir().join(format!("vana-live-{}", std::process::id()));
         let p = super::super::plan(root, DREAMS_SOURCE)?;
         p.check_host(DREAMS)?;
-        assert!(p.check_host("play.edenxi.com").is_err());
+        assert!(p.check_host("other.example").is_err());
         println!("{} packages: {:?}", p.items.len(), p.update());
         Ok(())
     }

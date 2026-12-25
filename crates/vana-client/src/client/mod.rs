@@ -24091,13 +24091,13 @@ mod tests {
         app.login(Some(String::new()), String::new(), String::new(), false);
         assert!(app.status.contains("PlayOnline ID"), "{}", app.status);
         assert!(!app.busy);
-        let eden = crate::config::ServerProfile::new("Eden", crate::config::EDEN, 54231, 54230, 54001).unwrap();
-        app.cfg.select_profile(&eden, "game".into());
+        let private = crate::config::ServerProfile::new("Private", "private.example", 54231, 54230, 54001).unwrap();
+        app.cfg.select_profile(&private, "game".into());
         app.cfg.username = "test".into();
         app.login(None, String::new(), String::new(), false);
         assert_eq!(app.status, "Enter your password.");
         assert!(!app.busy);
-        app.cfg.server_login_adapters.insert(eden.key(), "offline".into());
+        app.cfg.server_login_adapters.insert(private.key(), "offline".into());
         app.login(None, String::new(), String::new(), true);
         assert!(app.status.contains("disabled"), "{}", app.status);
         assert!(!app.busy);

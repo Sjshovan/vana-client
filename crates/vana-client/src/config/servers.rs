@@ -3,7 +3,8 @@ use super::*;
 
 pub(crate) const CATSEYE: &str = "server.catseyexi.com";
 pub(crate) const OLD_CATSEYE: &str = "connect.catseyexi.com";
-pub(crate) const EDEN: &str = "play.edenxi.com";
+// Recognise earlier saved installations for storage and removal only.
+pub(crate) const RETIRED_HOST: &str = "play.edenxi.com";
 
 /// The two built-in sign-in methods have different credential types.
 /// A profile can never redirect PlayOnline credentials to a private endpoint.
@@ -79,6 +80,9 @@ fn endpoint(host: &str, auth: u16, data: u16, view: u16) -> String {
 
 impl Config {
     pub(crate) fn resolve_login(&self, profile: &ServerProfile, host: &str) -> Result<LoginAdapter, &'static str> {
+        if same_server(&profile.host, RETIRED_HOST) || same_server(host, RETIRED_HOST) {
+            return Err("This server is no longer supported. Choose another server.");
+        }
         let retail = |s: &str| same_server(s, "PlayOnline");
         let method = self.server_login_adapters.get(&profile.key()).map(String::as_str).unwrap_or("default");
         match (method, retail(&profile.host), retail(host)) {
@@ -225,7 +229,14 @@ mod tests {
     #[test]
     fn server_login_methods_are_local_and_scoped_to_the_profile() {
         let mut cfg: Config = serde_json::from_str("{}").unwrap();
-        for host in ["play.horizonxi.com", CATSEYE, EDEN, "vanadreams.online", "localhost"] {
+        for host in [
+            "play.horizonxi.com",
+            CATSEYE,
+            "play.phoenix-xi.com",
+            "login.supernovaffxi.com",
+            "vanadreams.online",
+            "localhost",
+        ] {
             let p = ServerProfile::new(host, host, 54231, 54230, 54001).unwrap();
             cfg.select_profile(&p, "game".into());
             assert_eq!(cfg.login_adapter(), Ok(LoginAdapter::Native));
@@ -253,7 +264,7 @@ mod tests {
     #[test]
     fn explicit_offline_profile_stays_offline_with_custom_ports_and_an_override() {
         let mut cfg = Config::default();
-        let restricted = ServerProfile::new("Offline", EDEN, 55231, 55230, 55001).unwrap();
+        let restricted = ServerProfile::new("Offline", "offline.example", 55231, 55230, 55001).unwrap();
         let local = ServerProfile::new("Local", "localhost", 54231, 54230, 54001).unwrap();
         cfg.server_login_adapters.insert(restricted.key(), "offline".into());
         cfg.select_profile(&restricted, "offline".into());

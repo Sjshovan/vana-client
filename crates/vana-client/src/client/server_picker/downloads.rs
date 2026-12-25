@@ -11,7 +11,6 @@ pub(super) enum Request {
 
 pub(super) enum Provider {
     CatsEye,
-    Eden,
     Overlay(&'static overlay::Pack),
     Archive(String),
 }
@@ -38,14 +37,12 @@ impl Provider {
             HORIZON => Some(Self::Archive(String::new())),
             horizon::DREAMS => Some(Self::Archive(horizon::DREAMS_SOURCE.into())),
             distribution::CAT => Some(Self::CatsEye),
-            distribution::EDEN => Some(Self::Eden),
             key => overlay::preset(key).map(Self::Overlay),
         }
     }
 
     fn detail(&self) -> &str {
         match self {
-            Self::Eden => "Eden 535  /  Uses Eden535.zip in Downloads or downloads 5.8 GB",
             Self::CatsEye => "Download missing files  /  Up to 35 GB for setup",
             Self::Overlay(_) => "Square Enix base + server DATs  /  Up to 35 GB for setup",
             Self::Archive(s) if s.is_empty() => "BitTorrent  /  Peers can see your IP",
@@ -69,7 +66,6 @@ impl Picker {
         let registered = saved.is_some();
         let Some(provider) = saved.or_else(|| Provider::preset(&self.chosen)) else { return false };
         let fixed = match &provider {
-            Provider::Eden => Some(distribution::EDEN_SOURCE),
             Provider::Overlay(pack) => Some(pack.source),
             _ => None,
         };
@@ -106,9 +102,8 @@ impl Picker {
 
     pub(super) fn start_download(&mut self, cfg: &Config, provider: Provider, dest: Option<PathBuf>, request: Request) {
         match provider {
-            Provider::Eden | Provider::Overlay(_) if request == Request::Review => self.go(Page::Install),
+            Provider::Overlay(_) if request == Request::Review => self.go(Page::Install),
             Provider::Overlay(pack) => self.install_overlay(pack),
-            Provider::Eden => self.install_eden(),
             Provider::CatsEye
                 if request != Request::Repair
                     && dest.as_ref().is_some_and(|root| horizon::pending(&root.join("SquareEnix"))) =>
@@ -164,20 +159,6 @@ impl Picker {
             }
             let folder = pack.install(&root, &ready.unwrap_or(base), &progress)?;
             Ok(Finished::Ready(folder))
-        }));
-    }
-
-    pub(super) fn install_eden(&mut self) {
-        let root = profile_root(&self.chosen);
-        let zip = folder_pick::storage_root().join("Download/Eden535.zip");
-        self.base = None;
-        self.progress = Default::default();
-        self.progress.report(horizon::Step::Archive, 0, 0, "Looking for Eden535.zip".into());
-        let progress = self.progress.clone();
-        self.go(Page::Busy);
-        self.worker = Some(self.monitor().spawn(move || {
-            let dir = distribution::eden(&root, &zip, &progress)?;
-            Ok(Finished::Ready(dir))
         }));
     }
 
