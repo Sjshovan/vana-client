@@ -6,7 +6,7 @@ This is my fork of [arusiasotto’s Android port](https://github.com/arusiasotto
 [lenonk’s Vana Client](https://github.com/lenonk/vana-client), a native FINAL FANTASY XI client written
 in Rust.
 
-**[Download the Android APK · 1.0.17-sj62](https://github.com/Sjshovan/vana-client/releases/download/android-v1.0.17-sj62/vana-client-android-aarch64.apk)** · [Release notes and checksum](https://github.com/Sjshovan/vana-client/releases/tag/android-v1.0.17-sj62)
+**[Download the Android APK · 1.0.17-sj63](https://github.com/Sjshovan/vana-client/releases/download/android-v1.0.17-sj63/vana-client-android-aarch64.apk)** · [Release notes and checksum](https://github.com/Sjshovan/vana-client/releases/tag/android-v1.0.17-sj63)
 
 <p align="center">
   <a href="https://ko-fi.com/T8V12CVV2B" target="_blank" rel="noopener noreferrer">
@@ -122,6 +122,9 @@ can make a typed command or macro trigger a different action.
 managed installations. If two servers need different versions of a file, each keeps its own.
 **Game files → Installations** shows each server’s exclusive and shared space. The total counts
 shared files once, even when they appear in several rows.
+
+When you remove an installation, Vana keeps files other servers still use. You can follow the
+file count, deletion speed, elapsed time and estimated time remaining while it works.
 
 The launcher shows the current install step, speed and estimated time left in that step.
 Allow notifications to follow progress outside the app. For interrupted downloads, updates and
