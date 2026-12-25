@@ -712,6 +712,7 @@ pub(super) enum Step {
     Idle,
     Checking,
     ShareBase,
+    Remove,
     Manifest,
     Compare,
     Changes,

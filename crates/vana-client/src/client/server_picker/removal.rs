@@ -1,7 +1,7 @@
 //! Confirm removal against the exact game folder shown to the player.
 use super::*;
 use anyhow::{Context, ensure};
-use std::fs;
+use std::{fs, sync::mpsc, time::Duration};
 
 #[derive(Clone)]
 pub(super) struct Removal {
@@ -28,6 +28,67 @@ fn checked(storage: &Path, target: &Path) -> anyhow::Result<(u64, u64)> {
     Ok((0, 0))
 }
 
+// Keep deletion itself inside std's symlink-safe remove_dir_all. The sampler
+// only reads directory counts, never a second list of paths to delete.
+#[derive(Default)]
+struct FileCounts {
+    folders: Vec<(PathBuf, u64, Option<std::time::SystemTime>)>,
+    total: u64,
+}
+
+impl FileCounts {
+    fn scan(root: &Path, progress: &horizon::Progress) -> anyhow::Result<Self> {
+        let mut counts = Self::default();
+        let mut pending = vec![root.to_owned()];
+        while let Some(dir) = pending.pop() {
+            let files = count_files(&dir, |child| pending.push(child.path()))?;
+            if files > 0 {
+                let modified = dir.symlink_metadata()?.modified().ok();
+                counts.folders.push((dir, files, modified));
+                counts.total += files;
+                progress.note(format!("Counting files…  {} found", counts.total));
+            }
+        }
+        Ok(counts)
+    }
+
+    // Traversal order is platform-dependent. Drop missing directories and
+    // recount only those that changed, never walking the whole tree twice.
+    fn removed(&mut self) -> u64 {
+        let mut left = 0;
+        self.folders.retain_mut(|(dir, count, modified)| {
+            let meta = dir.symlink_metadata();
+            if meta.as_ref().is_err_and(|e| e.kind() == std::io::ErrorKind::NotFound) {
+                return false;
+            }
+            if let Ok(meta) = meta
+                && meta.is_dir()
+                && (modified.is_none() || meta.modified().ok() != *modified)
+                && let Ok(remaining) = count_files(dir, |_| {})
+            {
+                *count = remaining.min(*count);
+                *modified = meta.modified().ok();
+            }
+            left += *count;
+            *count != 0
+        });
+        self.total - left
+    }
+}
+
+fn count_files(dir: &Path, mut child: impl FnMut(fs::DirEntry)) -> std::io::Result<u64> {
+    let mut files = 0;
+    for entry in fs::read_dir(dir)? {
+        let entry = entry?;
+        if entry.file_type()?.is_dir() {
+            child(entry);
+        } else {
+            files += 1;
+        }
+    }
+    Ok(files)
+}
+
 impl Removal {
     fn exclusive_objects(&self) -> anyhow::Result<std::collections::HashSet<PathBuf>> {
         if !library::is_profile(&self.target) && !library::is_base(&self.target) {
@@ -37,22 +98,45 @@ impl Removal {
         library::exclusive_objects(&self.target, index.objects().collect())
     }
 
-    fn delete(self) -> anyhow::Result<Vec<ServerProfile>> {
+    fn delete(self, progress: &horizon::Progress) -> anyhow::Result<Vec<ServerProfile>> {
         let exclusive = self.exclusive_objects().unwrap_or_default();
+        let mut counts = FileCounts::scan(&self.target, progress).context("Could not count game files")?;
+        let total = counts.total + exclusive.len() as u64;
+        let report = |done| {
+            progress.report(horizon::Step::Remove, done, total, format!("{done} of {total} files removed"));
+        };
+        report(0);
         ensure!(
             checked(&self.storage, &self.target)? == self.identity,
             "Folder changed. Review the installation again."
         );
         #[cfg(target_os = "android")]
         let _change = super::changing_files(&self.target);
-        fs::remove_dir_all(&self.target).context("Could not remove the game folder")?;
+        std::thread::scope(|scope| {
+            let (finished, stop) = mpsc::channel::<()>();
+            let observer = &mut counts;
+            let update = &report;
+            scope.spawn(move || {
+                while matches!(stop.recv_timeout(Duration::from_secs(1)), Err(mpsc::RecvTimeoutError::Timeout)) {
+                    update(observer.removed());
+                }
+            });
+            let result = fs::remove_dir_all(&self.target);
+            drop(finished);
+            result
+        })
+        .context("Could not remove the game folder")?;
+        let mut done = counts.total;
+        report(done);
         for object in exclusive {
             if object.is_file()
                 && !object.is_symlink()
                 && !object.parent().unwrap().is_symlink()
                 && checked(&self.storage, object.parent().unwrap()).is_ok()
+                && fs::remove_file(object).is_ok()
             {
-                let _ = fs::remove_file(object);
+                done += 1;
+                report(done);
             }
         }
         Ok(self.affected)
@@ -109,10 +193,12 @@ impl Picker {
                 return Action::Stay;
             }
             let plan = plan.clone();
-            self.progress = Default::default();
-            self.progress.note("Removing game files…".into());
             self.go(Page::Busy);
-            self.worker = Some(std::thread::spawn(move || plan.delete().map(Finished::Removed)));
+            self.base = None;
+            self.progress = Default::default();
+            let progress = self.progress.clone();
+            progress.report(horizon::Step::Remove, 0, 0, "Checking shared files…".into());
+            self.worker = Some(self.monitor().spawn(move || plan.delete(&progress).map(Finished::Removed)));
         }
         Action::Stay
     }
@@ -234,6 +320,54 @@ mod tests {
     use super::*;
 
     #[test]
+    fn removal_samples_partial_folders_and_whole_directories_without_double_counting() -> anyhow::Result<()> {
+        let root = std::env::temp_dir().join(format!("vana-removal-count-{}", std::process::id()));
+        fs::create_dir_all(root.join("ROM/1"))?;
+        for name in ["ROM/1/a", "ROM/1/b", "ROM/c"] {
+            fs::write(root.join(name), b"file")?;
+        }
+        let mut counts = FileCounts::scan(&root, &Default::default())?;
+        assert_eq!(counts.total, 3);
+        assert_eq!(counts.removed(), 0);
+        // Some file systems only change directory timestamps once per second.
+        std::thread::sleep(Duration::from_millis(1050));
+        fs::remove_file(root.join("ROM/1/a"))?;
+        assert_eq!(counts.removed(), 1);
+        assert_eq!(counts.removed(), 1);
+        fs::remove_dir_all(root.join("ROM/1"))?;
+        assert_eq!(counts.removed(), 2);
+        fs::remove_dir_all(root)?;
+        assert_eq!(counts.removed(), 3);
+        Ok(())
+    }
+
+    #[test]
+    fn removal_reports_actual_deleted_files_including_nested_media() -> anyhow::Result<()> {
+        let storage = std::env::temp_dir().join(format!("vana-removal-meter-{}", std::process::id()));
+        let dir = storage.join("game");
+        let game = dir.join("FINAL FANTASY XI");
+        fs::create_dir_all(game.join("sound/one"))?;
+        fs::create_dir_all(game.join("empty"))?;
+        for file in ["FTABLE.DAT", "VTABLE.DAT", "sound/one/music", "sound/one/effects"] {
+            fs::write(game.join(file), b"test")?;
+        }
+        let cfg = Config { game_dir: dir, ..Default::default() };
+        let mut picker = Picker::dashboard(&cfg);
+        picker.chosen = picker.retail.clone();
+        let plan = picker.review_removal(&cfg, &storage)?;
+        picker.enter(Page::Busy);
+        plan.delete(&picker.progress)?;
+        assert!(!game.exists());
+        fs::remove_dir_all(storage)?;
+        let status = picker.install_status().expect("Removal must report file progress");
+        assert_eq!(status.label(), "Remove game files");
+        assert!(!status.can_stop);
+        let transfer = picker.progress.transfer.lock().unwrap();
+        assert_eq!((transfer.done, transfer.total), (4, 4));
+        Ok(())
+    }
+
+    #[test]
     fn last_owner_can_be_a_base_or_a_profile() -> anyhow::Result<()> {
         let storage = std::env::temp_dir().join(format!("vana-base-remove-{}", std::process::id()));
         let home = storage.join("Game/Vana");
@@ -257,8 +391,9 @@ mod tests {
             let mut picker = Picker::dashboard(&cfg);
             picker.chosen = p;
             let obj = library::Index::open(&library::game_path(&base))?.lookup(name).unwrap();
-            let remove =
-                |base_only: bool| picker.review_folder(&cfg, &storage, base_only.then(|| base.clone()))?.delete();
+            let remove = |base_only: bool| {
+                picker.review_folder(&cfg, &storage, base_only.then(|| base.clone()))?.delete(&picker.progress)
+            };
             remove(base_first)?;
             assert_eq!(fs::read(&obj)?, b"common");
             remove(!base_first)?;
@@ -296,8 +431,11 @@ mod tests {
         picker.chosen = p;
         let plan = picker.review_removal(&cfg, &storage)?;
         assert!(!plan.imported);
-        plan.delete()?;
+        plan.delete(&picker.progress)?;
         assert!(!a.exists() && b.exists());
+        let transfer = *picker.progress.transfer.lock().unwrap();
+        // Two receipts and one exclusive object. Never count the shared DAT.
+        assert_eq!((transfer.done, transfer.total), (3, 3));
         assert_eq!(objects.iter().filter(|p| p.exists()).count(), 1);
         assert_eq!(fs::read(library::Index::open(&b.join(game))?.objects().next().unwrap())?, b"shared");
         fs::remove_dir_all(storage)?;
@@ -327,7 +465,7 @@ mod tests {
         let plan = picker.review_folder(&cfg, &storage, Some(base))?;
         assert_eq!(plan.affected.len(), 1);
         assert_eq!(plan.affected[0].key(), overlay::PHOENIX);
-        picker.finish_removal(&mut cfg, plan.delete()?);
+        picker.finish_removal(&mut cfg, plan.delete(&picker.progress)?);
         assert!(game.is_dir() && horizon::incomplete(&game));
         assert!(cfg.server_files_needed.contains(overlay::PHOENIX));
         fs::remove_dir_all(storage)?;
@@ -377,7 +515,7 @@ mod tests {
         assert_eq!(unlinked.server_game_dirs["local.example"], dir);
         assert!(Picker::folder_for(&unlinked, &picker.retail).is_none());
         fs::write(dir.join("keep.txt"), b"unrelated")?;
-        let removed = plan.delete()?;
+        let removed = plan.delete(&picker.progress)?;
         assert!(!game.exists() && dir.join("keep.txt").is_file());
         picker.finish_removal(&mut cfg, removed);
         let mut cfg: Config = serde_json::from_slice(&serde_json::to_vec(&cfg)?)?;

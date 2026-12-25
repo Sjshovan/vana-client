@@ -1523,10 +1523,14 @@ impl Picker {
                         }
                         Err(e) => {
                             let _ = self.previous();
-                            self.note = last_step.map_or_else(
-                                || format!("{e:#}"),
-                                |name| format!("{name} stopped. {e:#}  Retry to check saved files."),
-                            );
+                            self.note = if self.removal.is_some() {
+                                format!("Removal stopped. {e:#}")
+                            } else {
+                                last_step.map_or_else(
+                                    || format!("{e:#}"),
+                                    |name| format!("{name} stopped. {e:#}  Retry to check saved files."),
+                                )
+                            };
                         }
                     }
                 }
@@ -1562,7 +1566,7 @@ mod tests {
     use super::*;
     use egui::{Event, Key, RawInput};
 
-    fn screen_text(picker: &mut Picker, cfg: &Config) -> Vec<String> {
+    pub(super) fn screen_text(picker: &mut Picker, cfg: &Config) -> Vec<String> {
         let ctx = egui::Context::default();
         let draw = |p: &mut Picker| {
             ctx.run_ui(

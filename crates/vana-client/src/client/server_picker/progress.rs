@@ -18,6 +18,7 @@ const DAT: &[&str] = &["Download server DATs", "Link shared files", "Apply serve
 const DAT_WITH_BASE: &[&str] = &[BASE[0], BASE[1], BASE[2], BASE[3], DAT[0], DAT[1], DAT[2], DAT[3], DAT[4]];
 const MINT: C = C::from_rgb(126, 232, 195);
 const SHARE: &[&str] = &["Share Square Enix game files"];
+const REMOVE: &[&str] = &["Remove game files"];
 
 pub(super) struct Status {
     steps: &'static [&'static str],
@@ -102,7 +103,7 @@ impl Monitor {
         let speed = self.meter.lock().unwrap().sample(&step, now);
         // Never expose custom hosts, local paths or filenames on the lock screen.
         let name = match self.host {
-            _ if step.steps == SHARE => "FFXI",
+            _ if step.steps == SHARE || step.steps == REMOVE => "FFXI",
             HORIZON => "HorizonXI",
             horizon::DREAMS => "VanaDreams",
             distribution::CAT => "CatsEyeXI",
@@ -181,6 +182,7 @@ impl Monitor {
             Step::Validate => (ZIP, 2),
             Step::Cleanup => (ZIP, 3),
             Step::ShareBase => (SHARE, 0),
+            Step::Remove => (REMOVE, 0),
             Step::Idle | Step::Checking => return None,
         };
         let (steps, index) = if dat && (steps == ZIP || steps == DAT) {
@@ -198,7 +200,7 @@ impl Monitor {
             done: t.done,
             total: t.total,
             bytes: t.step == Step::Archive,
-            can_stop: !matches!(t.step, Step::Verify | Step::Validate | Step::Cleanup),
+            can_stop: !matches!(t.step, Step::Verify | Step::Validate | Step::Cleanup | Step::Remove),
         })
     }
 }
@@ -341,10 +343,12 @@ impl Status {
 pub(super) struct Meter {
     key: Option<(usize, u64, bool)>,
     samples: VecDeque<(f64, u64)>,
+    elapsed: u64,
 }
 
 impl Meter {
     fn sample(&mut self, step: &Status, now: f64) -> Option<f64> {
+        self.elapsed = now as u64;
         let key = (step.index, step.total, step.bytes);
         if self.key != Some(key) || self.samples.back().is_some_and(|&(time, _)| now < time) {
             self.samples.clear();
@@ -389,6 +393,7 @@ impl Meter {
         let speeds = self.speeds(step);
         let eta = match speed {
             Some(v) if v > 0. => duration(step.total.saturating_sub(step.done) as f64 / v),
+            Some(_) if step.steps == REMOVE => "Measuring…".into(),
             Some(_) => "Waiting for data".into(),
             None if step.total == 0 => "Calculating…".into(),
             None => "Measuring…".into(),
@@ -410,7 +415,13 @@ impl Meter {
         );
         let text =
             |x, y, anchor, s: &str, size: f32, c| p.text(point(x, y), anchor, s, FontId::proportional(size * u), c);
-        text(15., 20., Align2::LEFT_CENTER, "Time left in this step", 13.5, dashboard::MUTE);
+        if step.steps == REMOVE {
+            text(15., 20., Align2::LEFT_CENTER, "Time left", 13.5, dashboard::MUTE);
+            let elapsed = format!("{}:{:02} elapsed", self.elapsed / 60, self.elapsed % 60);
+            text(w - 15., 20., Align2::RIGHT_CENTER, &elapsed, 13.5, dashboard::MUTE);
+        } else {
+            text(15., 20., Align2::LEFT_CENTER, "Time left in this step", 13.5, dashboard::MUTE);
+        }
         text(15., 48., Align2::LEFT_CENTER, &eta, 22., C::WHITE);
         let chart = Rect::from_min_max(point(15., 76.), point(w - 15., 129.));
         for y in [0., 0.5, 1.] {
@@ -490,6 +501,36 @@ mod tests {
                 }
             }
         }
+    }
+
+    #[test]
+    fn removal_timer_tracks_files_and_never_offers_to_stop_mid_delete() {
+        let mut picker = Picker::new(&Config::default());
+        picker.chosen = preset("Phoenix", overlay::PHOENIX);
+        picker.enter(Page::Busy);
+        let monitor = picker.monitor();
+        picker.progress.report(Step::Remove, 0, 0, "Counting files…".into());
+        let (_, detail, percent) = monitor.tick(0.).unwrap();
+        assert_eq!(percent, -1);
+        assert!(!detail.contains("left"));
+        for second in 0..=3 {
+            picker.progress.report(Step::Remove, second * 10, 100, String::new());
+            let (title, detail, percent) = monitor.tick(2. + second as f64).unwrap();
+            assert_eq!(title, "FFXI · Remove game files");
+            if second == 3 {
+                assert_eq!(percent, 30);
+                assert!(detail.contains("30 / 100 files") && detail.contains("~7 sec"), "{detail}");
+            }
+        }
+        assert_eq!(picker.meter.lock().unwrap().elapsed, 5);
+        assert!(!picker.install_status().unwrap().can_stop);
+        let labels = super::super::tests::screen_text(&mut picker, &Config::default());
+        for expected in ["Remove game files", "30%", "Time left", "~7 sec", "0:05 elapsed", "10.0 files/s", "30 / 100"]
+        {
+            assert!(labels.iter().any(|t| t == expected), "missing {expected} in {labels:?}");
+        }
+        assert!(!labels.iter().any(|t| t == "Stop" || t.contains("Download")));
+        assert!(matches!(picker.back(), Action::Stay));
     }
 
     #[test]
