@@ -679,7 +679,13 @@ mod tests {
                     .iter()
                     .map(|rel| {
                         let p = dir.join(rel);
-                        let url = format!("https://raw.githubusercontent.com/{}/master/crates/vana-client/assets/mods/{id}/{rel}", super::super::updater::RELEASE_REPO);
+                        // Armoire is published only by the Android upstream.
+                        let source = if id == "armoire" {
+                            "arusiasotto/vana-client/5d05880d621499293119f577220bbb8d115e7993".to_string()
+                        } else {
+                            format!("{}/master", super::super::updater::RELEASE_REPO)
+                        };
+                        let url = format!("https://raw.githubusercontent.com/{source}/crates/vana-client/assets/mods/{id}/{rel}");
                         serde_json::json!({"path": rel, "url": url, "sha256": sha256(&p).unwrap(), "size": std::fs::metadata(&p).unwrap().len()})
                     })
                     .collect();

@@ -32,6 +32,58 @@
     {
       "authors": [],
       "commands": {
+        "armoire": {
+          "args": "[open|close|toggle|equip <slot> <item>]",
+          "forms": [
+            {
+              "args": "",
+              "help": "Toggles the Armoire window."
+            },
+            {
+              "args": "open",
+              "help": "Opens the Armoire window."
+            },
+            {
+              "args": "close",
+              "help": "Closes the Armoire window."
+            },
+            {
+              "args": "equip <slot> <item>",
+              "help": "Equips an item (or 'remove') into a slot via 0x050."
+            }
+          ],
+          "help": "Opens or toggles the Armoire equipment window."
+        }
+      },
+      "description": "Equipment frame for Vanadreams: view and equip main-job and subjob-eligible gear across all equip bags via c2s 0x050.",
+      "files": [
+        {
+          "path": "init.lua",
+          "sha256": "7c49a580271e783d8c7ad7cb0c5d3f2d93166add137e56aa3b729c26158c7edd",
+          "size": 9347,
+          "url": "https://raw.githubusercontent.com/arusiasotto/vana-client/5d05880d621499293119f577220bbb8d115e7993/crates/vana-client/assets/mods/armoire/init.lua"
+        },
+        {
+          "path": "mod.toml",
+          "sha256": "151cf0268955a9696f699b57e8d67857c143f5f60f350dfc351948c3d361d5f9",
+          "size": 983,
+          "url": "https://raw.githubusercontent.com/arusiasotto/vana-client/5d05880d621499293119f577220bbb8d115e7993/crates/vana-client/assets/mods/armoire/mod.toml"
+        },
+        {
+          "path": "src/equip.lua",
+          "sha256": "d4e75567e31c82e396979da3ce60e05f8792f974601077039bc056907592fcfd",
+          "size": 5386,
+          "url": "https://raw.githubusercontent.com/arusiasotto/vana-client/5d05880d621499293119f577220bbb8d115e7993/crates/vana-client/assets/mods/armoire/src/equip.lua"
+        }
+      ],
+      "id": "armoire",
+      "kind": "lua",
+      "name": "Armoire",
+      "version": "1.0.0"
+    },
+    {
+      "authors": [],
+      "commands": {
         "attend": {
           "args": "[note]",
           "help": "Writes down who is here (party, alliance, players nearby), with an optional note."
