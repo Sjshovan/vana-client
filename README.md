@@ -9,10 +9,10 @@ in Rust.
 My goal is to continue their work by fixing bugs, adding features, and making XI more comfortable to
 play on a phone without a controller or keyboard.
 
-**[Download the Android APK · 1.0.17-sj61](https://github.com/Sjshovan/vana-client/releases/download/android-v1.0.17-sj61/vana-client-android-aarch64.apk)** · [Release notes and checksum](https://github.com/Sjshovan/vana-client/releases/tag/android-v1.0.17-sj61)
+**[Download the Android APK · 1.0.17-sj62](https://github.com/Sjshovan/vana-client/releases/download/android-v1.0.17-sj62/vana-client-android-aarch64.apk)** · [Release notes and checksum](https://github.com/Sjshovan/vana-client/releases/tag/android-v1.0.17-sj62)
 
 **Upgrading from SJ60?** Install the APK over your existing public build. If Phoenix showed
-`FFXI-3331` after setup, select Phoenix and try **Play now** again. SJ61 fixes a case where
+`FFXI-3331` after setup, select Phoenix and try **Play now** again. SJ62 fixes a case where
 Vana sent the wrong game version at login. You can keep your game files.
 
 <p align="center">
@@ -50,7 +50,6 @@ can make a typed command or macro trigger a different action.
 | [CatsEyeXI](docs/android-server-installs.md#catseyexi-updates) | Vana reuses matching files, installs a Square Enix base if needed and downloads the remaining changes. |
 | [VanaDreams](docs/android-server-installs.md#vanadreams) | Download the server’s packages directly. For a new account, enter a username and password at login and tap **Create account**. |
 | [Phoenix and Supernova](docs/android-server-installs.md#phoenix-and-supernova) | Install each server’s DAT pack over a shared Square Enix base. Both can read sounds and movies from that base. |
-| [Eden](docs/android-server-installs.md#eden) | Vana can install the files. Native sign-in failed in testing. [Eden requires its own bootloader](https://edenxi.com/rules). |
 | Retail | Download Square Enix files or choose an existing folder. Retail sign-in is unverified in this build. |
 | [Custom or LAN](docs/android-server-installs.md#custom-zip-profile-format) | Enter the host and choose compatible files, or use **Custom server → Add from URL** with a profile from the server operator. |
 
