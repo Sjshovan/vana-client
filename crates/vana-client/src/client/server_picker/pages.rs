@@ -60,7 +60,7 @@ impl Picker {
                 (2, "Installations", "Shared files count once in the total. Tap a server to manage its files.")
             }
             Page::Files => (2, "Game files", &self.chosen.name),
-            Page::Remove if self.removal.as_ref().is_some_and(|r| r.spare_base) => {
+            Page::Remove | Page::Busy if self.removal.as_ref().is_some_and(|r| r.spare_base) => {
                 (2, "Remove installation", "Square Enix base")
             }
             Page::Remove | Page::ConfirmDelete => (2, "Remove installation", &self.chosen.name),

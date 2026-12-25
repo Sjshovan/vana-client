@@ -480,13 +480,21 @@ mod tests {
         let mut cfg = Config::default();
         cfg.select_profile(&preset("Home", "home.example"), dir.clone());
         cfg.select_profile(&preset("Independent", "independent.example"), storage.join("standalone"));
-        let picker = Picker::dashboard(&cfg);
+        let mut picker = Picker::dashboard(&cfg);
         let plan = picker.review_folder(&cfg, &storage, Some(dir.clone()))?;
         assert!(plan.spare_base);
         assert_eq!(plan.affected.len(), 1);
         assert_eq!(plan.affected[0].name, "Home");
         assert!(picker.review_folder(&cfg, &storage, Some(storage.clone())).is_err());
         assert!(checked(&storage, &dir.join("../server.catseyexi.com")).is_err());
+        picker.removal = Some(plan);
+        picker.go(Page::Remove);
+        assert!(super::super::tests::screen_text(&mut picker, &cfg).iter().any(|s| s == "Square Enix base"));
+        picker.go(Page::Busy);
+        picker.progress.report(horizon::Step::Remove, 1, 5, String::new());
+        let labels = super::super::tests::screen_text(&mut picker, &cfg);
+        assert!(labels.iter().any(|s| s == "Square Enix base"), "{labels:?}");
+        assert!(!labels.contains(&picker.chosen.name));
         fs::remove_dir_all(storage)?;
         Ok(())
     }
