@@ -160,6 +160,7 @@ pub(in crate::client) fn journal_button(ctx: &egui::Context, w: &mut World) {
 
 pub(super) fn install(lua: &Lua, nav: &Table) -> mlua::Result<()> {
     super::super::tools_map::install(lua, nav)?;
+    nav.set("player_marker", lua.create_function(super::hud::player_marker)?)?;
     lua.set_app_data(Panel::default());
     lua.set_app_data(Arc::new(destinations::Guide::load()));
     nav.set(

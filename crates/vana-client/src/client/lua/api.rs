@@ -243,6 +243,10 @@ pub(super) fn install(
     let g = lua.globals();
     let m = &vm.manifest;
     super::navigation::install(lua)?;
+    #[cfg(target_os = "android")]
+    if m.id == "navigator" {
+        super::mobile_picker::install(lua, &g.get::<Table>("nav")?)?;
+    }
 
     let me = lua.create_table()?;
     me.set("id", m.id.as_str())?;

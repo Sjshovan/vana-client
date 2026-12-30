@@ -46,6 +46,7 @@ pub(super) fn draw(
     let pt = |v: f32| v / ppp;
     let mut rects = Vec::new();
     let mut groups = m.hud_groups.borrow_mut();
+    let panel = super::super::lua::hud::modal(w);
     for (mod_id, e) in host.hud_elements() {
         if !e.top && matches!(e.kind, Kind::Text { font: Some(HudFace::Game), .. }) {
             continue;
@@ -54,13 +55,18 @@ pub(super) fn draw(
         let at = pos2(pt(px), pt(py));
         // Its HUD window's opacity and the UI mode's (/uimodes), over everything it draws.
         let key = format!("hud:{mod_id}:{}", e.window);
+        // A full-screen interactive map must remain reachable even when passive HUDs fade out.
+        let modal = panel == Some(mod_id.as_str());
         let fade = vis.get(&key).copied().unwrap_or(1.0);
-        if fade <= 0.01 {
+        if !modal && fade <= 0.01 {
             continue;
         }
         // Over every window (a drag's ghost): the tooltips' layer, and no hit rect, so the pointer reaches what is under.
-        let mut painter = if e.top { top.clone() } else { painter.clone() };
-        painter.multiply_opacity(host.window_opacity(&w.window_opacity, &key) * fade);
+        let above = e.top || modal;
+        let mut painter = if above { top.clone() } else { painter.clone() };
+        if !modal {
+            painter.multiply_opacity(host.window_opacity(&w.window_opacity, &key) * fade);
+        }
         let Some(r) = element(m, ctx, gu, w, &painter, &e, at, ppp) else { continue };
         groups.entry(key).and_modify(|g| *g = g.union(r)).or_insert(r);
         if e.top {
@@ -147,6 +153,13 @@ fn element(
                 }
             }
             r
+        }
+        #[cfg(target_os = "android")]
+        Kind::PlayerMarker { radius, heading, clip } => {
+            let pane = Rect::from_min_size(Pos2::ZERO, vec2(pt(clip[0]), pt(clip[1])));
+            let mesh = vana_touch_pad::player_marker(at, pt(*radius), *heading);
+            painter.with_clip_rect(pane).add(egui::Shape::mesh(mesh));
+            Rect::from_center_size(at, vec2(2. * pt(*radius), 2. * pt(*radius)))
         }
         Kind::Tri { pts, colour } => {
             let (px, py) = (at.x * ppp, at.y * ppp);

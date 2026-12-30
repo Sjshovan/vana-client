@@ -7,7 +7,6 @@ use glam::Vec3;
 use mlua::Table;
 use std::path::Path;
 
-#[cfg(target_os = "android")]
 #[test]
 fn android_adds_navigator_disabled_and_keeps_player_choices() {
     use super::super::{android_defaults_at, ensure_touch_controls, manifest, read_json};
@@ -25,14 +24,31 @@ fn android_adds_navigator_disabled_and_keeps_player_choices() {
     assert_eq!(m.name, "Navigator");
     assert_eq!(m.id, "navigator");
     assert_eq!(m.permissions, ["input.capture"]);
+    assert!(cfg.mods.iter().any(|r| r.name == "mobile-ui" && r.enabled));
     assert!(cfg.mods.iter().any(|r| r.name == m.id && !r.enabled));
     let mut granted = read_json(&grants);
     assert_eq!(granted["touch-controls"], prior["touch-controls"]);
     assert_eq!(granted["navigator"], serde_json::json!(["input.capture"]));
     let vm = repo_mod_vm(&dir);
     vm.lua.load(std::fs::read(dir.join("init.lua")).unwrap()).exec().unwrap();
+    #[cfg(target_os = "android")]
+    vm.lua
+        .load(
+            r#"
+            assert(not nav.drawer(true))
+            nav.visible(true)
+            nav.minimap(246, nil, nil, {})
+            nav.player_marker({x=64, y=32, radius=9, heading=0, width=320, height=240})
+            assert(type(nav.picker) == "function" and type(nav.home_points) == "function")
+            assert(nav.choice() == nil)
+            nav.visible(false)
+            "#,
+        )
+        .exec()
+        .unwrap();
     assert!(!dir.join("tests").exists());
     cfg.mods.iter_mut().find(|r| r.name == m.id).unwrap().enabled = true;
+    let mut cfg = serde_json::from_slice(&serde_json::to_vec(&cfg).unwrap()).unwrap();
     assert!(!android_defaults_at(&mods, &data, &mut cfg));
     assert!(cfg.mods.iter().any(|r| r.name == m.id && r.enabled));
     cfg.mods.iter_mut().find(|r| r.name == m.id).unwrap().enabled = false;
@@ -42,6 +58,44 @@ fn android_adds_navigator_disabled_and_keeps_player_choices() {
     assert!(!cfg.mods.iter().any(|r| r.name == m.id && r.enabled));
     assert_eq!(read_json(&grants), granted);
     fs::remove_dir_all(&root).unwrap();
+}
+
+#[test]
+fn tools_off_only_blocks_navigator() {
+    let mut host = super::super::Host::default();
+    host.tools_off = true;
+    host.load_later("navigator".into());
+    host.load_later("mobile-ui".into());
+    assert_eq!(host.pending_loads, [Path::new("mobile-ui")]);
+    host.tools_off = false;
+    host.load_later("navigator".into());
+    assert_eq!(host.pending_loads, [Path::new("mobile-ui"), Path::new("navigator")]);
+}
+
+#[test]
+fn guidance_draws_the_arrow_and_trail_with_the_client_api() {
+    let root = std::env::temp_dir().join(format!("vana-guide-{}", getrandom::u64().unwrap()));
+    let mods = root.join("mods");
+    super::super::android_navigator::ensure(&mods, &root.join("data"), &mut Default::default()).unwrap();
+    let vm = repo_mod_vm(&mods.join("navigator"));
+    vm.lua
+        .load(
+            r#"
+            game.floor = function() return 0 end
+            game.camera = function() return nil end
+            draw.to_screen = function() return nil end
+            local me = {pos = {x=0, y=0, z=0}}
+            local goal = {x=3, y=0, z=0}
+            require("pointer").show(me, {label="Exit"}, {point=goal, trail={goal}, distance=3},
+                tostring, {width=1280, height=720}, 1, "both")
+            "#,
+        )
+        .exec()
+        .unwrap();
+    let state = vm.st.borrow();
+    assert!(state.shapes.iter().any(|s| s.id == "arrow1"));
+    assert!(state.shapes.iter().any(|s| s.id == "trail1"));
+    std::fs::remove_dir_all(root).unwrap();
 }
 
 #[test]

@@ -18931,6 +18931,13 @@ impl App {
                 if let Some(mm) = world.modmgr.as_mut() {
                     changes.append(&mut mm.s.mod_changes);
                 }
+                #[cfg(target_os = "android")]
+                if self.cfg.lotekkie_tools
+                    && let Some(on) = lua::mobile_picker::tools(world, &mut self.cfg.mods, &mut self.touch_pad)
+                {
+                    changes.push(("navigator".into(), lua::ENABLED.into(), on.into()));
+                    save = true;
+                }
                 if !changes.is_empty() {
                     let toggled = changes.iter().any(|c| c.1 == lua::ENABLED);
                     // A setting that is a sound (manifest preview_sound): the sound its new value picks.
@@ -19819,6 +19826,8 @@ impl App {
             if let Some(n) = crate::net::tls::take_notice() {
                 w.chat.push_colour(n, lua::ERROR);
             }
+            #[cfg(target_os = "android")]
+            lua::sync_navigator(w, &self.cfg);
             lua::frame(w, self.game_ui.as_ref());
             // Keys the mods pressed: the key functions now, egui with this frame's input.
             for k in std::mem::take(&mut w.lua.synth) {
@@ -20230,36 +20239,38 @@ impl App {
         let ctx = gfx.egui_ctx.clone();
         self.update_netwait(dt);
         let before = self.ui_snap();
-        let mut output = perf::timed(|| "egui".into(), || {
-            ctx.run_ui(raw, |ui| {
-                self.ui(ui.ctx(), size);
-                #[cfg(target_os = "android")]
-                if self.cfg.lotekkie_tools
-                    && self.server_picker.is_none()
-                    && self.first_run.is_none()
-                    && self.opening.is_none()
-                {
-                    let frame = if self.touch_pad.wants_mini_map()
-                        && let (Phase::World(w), Some(gu)) = (&self.phase, self.game_ui.as_ref())
+        let mut output = perf::timed(
+            || "egui".into(),
+            || {
+                ctx.run_ui(raw, |ui| {
+                    self.ui(ui.ctx(), size);
+                    #[cfg(target_os = "android")]
+                    if self.cfg.lotekkie_tools
+                        && self.server_picker.is_none()
+                        && self.first_run.is_none()
+                        && self.opening.is_none()
+                        && !matches!(&self.phase, Phase::World(w) if lua::mobile_picker::open(w))
                     {
-                        self.tools_map.frame(ui.ctx(), w, gu.map_regions(), lua::mobile_picker::panel(w))
-                    } else {
-                        if !self.touch_pad.settings().mini_map.enabled || !matches!(self.phase, Phase::World(_)) {
-                            self.tools_map = Default::default();
+                        let frame = if self.touch_pad.wants_mini_map()
+                            && let (Phase::World(w), Some(gu)) = (&self.phase, self.game_ui.as_ref())
+                        {
+                            self.tools_map.frame(ui.ctx(), w, gu.map_regions(), lua::mobile_picker::panel(w))
+                        } else {
+                            if !self.touch_pad.settings().mini_map.enabled || !matches!(self.phase, Phase::World(_)) {
+                                self.tools_map = Default::default();
+                            }
+                            None
+                        };
+                        if let Phase::World(w) = &mut self.phase {
+                            lua::mobile_picker::journal_button(ui.ctx(), w);
                         }
-                        None
-                    };
-                    if let Phase::World(w) = &mut self.phase {
-                        lua::mobile_picker::journal_button(ui.ctx(), w);
+                        self.touch_pad.set_mini_frame(frame);
+                        let theme = self.modern.as_ref().map(|m| &m.theme);
+                        self.touch_pad.paint(ui.ctx(), |key| theme.map_or(egui::Color32::WHITE, |t| t.color(key)));
                     }
-                    self.touch_pad.set_mini_frame(frame);
-                    let theme = self.modern.as_ref().map(|m| &m.theme);
-                    self.touch_pad.paint(ui.ctx(), |key| {
-                        theme.map_or(egui::Color32::WHITE, |t| t.color(key))
-                    });
-                }
-            })
-        });
+                })
+            },
+        );
         // Presses no key event took (no world this frame, or a window's text field had the keys).
         self.numpad_presses.clear();
         self.egui_deltas.append(std::mem::take(&mut output.textures_delta));

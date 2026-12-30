@@ -304,6 +304,8 @@ impl Looks<'_> {
 pub struct Host {
     vms: Vec<Vm>,
     started: bool,
+    #[cfg(any(target_os = "android", test))]
+    tools_off: bool,
     /// `/lua hide`: every mod's HUD, windows and world drawing hidden (they keep running); shared with a parked stand-in.
     all_hidden: std::rc::Rc<std::cell::Cell<bool>>,
     /// The map the mods' HUD maps draw (opened and followed as the minimap's).
@@ -825,10 +827,19 @@ fn ensure_mobile_ui(mods_root: &Path, data_root: &Path, cfg: &mut crate::config:
     )
 }
 
+#[cfg(any(target_os = "android", test))]
+fn android_defaults_at(mods: &Path, data: &Path, cfg: &mut crate::config::Config) -> bool {
+    let mobile = ensure_mobile_ui(mods, data, cfg);
+    let navigator = android_navigator::ensure(mods, data, cfg).unwrap_or_else(|e| {
+        log::warn!("Navigator: installing the bundled mod: {e:#}");
+        false
+    });
+    mobile || navigator
+}
+
 #[cfg(target_os = "android")]
 pub(in crate::client) fn ensure_android_defaults(cfg: &mut crate::config::Config) {
-    let changed = ensure_mobile_ui(&mods_dir(), &data_dir(), cfg);
-    if changed {
+    if android_defaults_at(&mods_dir(), &data_dir(), cfg) {
         let _ = cfg.save();
     }
 }
@@ -977,6 +988,10 @@ impl Host {
         dir: PathBuf,
         src: vm::Source,
     ) -> Result<(), String> {
+        #[cfg(any(target_os = "android", test))]
+        if self.tools_off && m.id == "navigator" {
+            return Err("Turn on LoTekkie's Tools before loading Navigator.".into());
+        }
         if let Some(n) = m.commands.keys().find(|n| super::textcmd::is_game_command(&n.to_ascii_lowercase())) {
             return Err(format!("{}: [commands.{n}]: /{n} is a game command; give yours another name", m.id));
         }
@@ -1113,6 +1128,10 @@ impl Host {
         let (character, job) = (super::uiconf::character(&w.world_name, &w.name), super::uiconf::job_of(w));
         self.dir.borrow_mut().at = Some((character.clone(), job.map(str::to_string)));
         for r in cfg.mods.iter().filter(|r| r.active(Some(&character), job) == Some(true)) {
+            #[cfg(target_os = "android")]
+            if self.tools_off && r.name == "navigator" {
+                continue;
+            }
             let dir = root.join(&r.name);
             if !dir.join("mod.toml").is_file() || self.vms.iter().any(|v| v.dir == dir) {
                 continue;
@@ -1587,6 +1606,23 @@ fn fire_pending_when_done(w: &mut World) {
         });
     }
     w.lua.pending_waiters = leftover;
+}
+
+/// Suspend Navigator with the drawer without changing the player's saved switch.
+#[cfg(target_os = "android")]
+pub(super) fn sync_navigator(w: &mut World, cfg: &crate::config::Config) {
+    let off = !cfg.lotekkie_tools;
+    if w.lua.tools_off == off {
+        return;
+    }
+    let mut host = Host::park(&mut w.lua);
+    host.tools_off = off;
+    if off {
+        host.apply_setting(w, "navigator", ENABLED, false.into());
+    } else {
+        host.follow_scope(w, &cfg.mods, &["navigator".into()]);
+    }
+    w.lua = host;
 }
 
 pub(super) fn frame(w: &mut World, gu: Option<&super::game_ui::GameUi>) {
@@ -4755,6 +4791,10 @@ impl Host {
 
     /// Queues the mod in `dir` for the next mod phase (`pending_loads`).
     fn load_later(&mut self, dir: PathBuf) {
+        #[cfg(any(target_os = "android", test))]
+        if self.tools_off && dir.file_name().is_some_and(|name| name == "navigator") {
+            return;
+        }
         if !self.pending_loads.contains(&dir) {
             self.pending_loads.push(dir);
         }

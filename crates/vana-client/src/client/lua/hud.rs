@@ -104,6 +104,12 @@ pub(in crate::client) enum Kind {
         pts: [[f32; 2]; 3],
         colour: [u8; 4],
     },
+    #[cfg(target_os = "android")]
+    PlayerMarker {
+        radius: f32,
+        heading: Option<f32>,
+        clip: [f32; 2],
+    },
 }
 
 /// A speech bubble's tail: the point it aims at (window pixels), its base width and its longest length.
@@ -585,6 +591,8 @@ fn apply(e: &mut Elem, t: &Table) -> mlua::Result<()> {
                 *size = v.max(1.0);
             }
         }
+        #[cfg(target_os = "android")]
+        Kind::PlayerMarker { .. } => {}
         Kind::Tri { pts, colour: c } => {
             for (i, k) in ["x1", "y1", "x2", "y2", "x3", "y3"].into_iter().enumerate() {
                 if let Some(v) = t.get::<Option<f32>>(k)? {
@@ -597,6 +605,19 @@ fn apply(e: &mut Elem, t: &Table) -> mlua::Result<()> {
         }
     }
     Ok(())
+}
+
+/// Only the private Navigator bridge installs this function. The marker is
+/// centred in window pixels and clipped to the map left of the route panel.
+#[cfg(target_os = "android")]
+pub(super) fn player_marker(lua: &Lua, spec: Table) -> mlua::Result<()> {
+    let radius = spec.get::<f32>("radius")?;
+    let clip = [spec.get::<f32>("width")?, spec.get::<f32>("height")?];
+    if ![radius, clip[0], clip[1]].iter().all(|n| n.is_finite() && *n > 0.) {
+        return Err(mlua::Error::runtime("invalid player marker size"));
+    }
+    let kind = Kind::PlayerMarker { radius, heading: spec.get("heading")?, clip };
+    put(lua, "location".into(), kind, spec)
 }
 
 fn put(lua: &Lua, id: String, kind: Kind, spec: Table) -> mlua::Result<()> {
@@ -1026,6 +1047,15 @@ fn game_drawn(e: &Elem) -> bool {
     !e.top && matches!(e.kind, Kind::Text { font: Some(HudFace::Game), .. })
 }
 
+/// The Android map takes the whole screen. Keep its hit rectangles in the foreground pass.
+pub(in crate::client) fn modal(_w: &World) -> Option<&'static str> {
+    #[cfg(target_os = "android")]
+    if super::mobile_picker::presenting(_w) {
+        return Some("navigator");
+    }
+    None
+}
+
 /// The HUD under the windows; `top`: the elements over them (the classic UI draws those after its windows), which
 /// take no pointer.
 pub(super) fn draw(gu: &mut super::super::game_ui::GameUi, w: &World, top: bool) {
@@ -1041,10 +1071,18 @@ pub(super) fn draw(gu: &mut super::super::game_ui::GameUi, w: &World, top: bool)
     let mut rects = Vec::new();
     // Panels are the modern UI's: in the classic UI anchored elements wait.
     let panels = if w.modern { info.borrow().native_rects.clone() } else { Default::default() };
-    for (mod_id, e) in elements(host).into_iter().filter(|(_, e)| e.top == top && (!w.modern || game_drawn(e))) {
+    let panel = if w.modern { None } else { modal(w) };
+    for (mod_id, e) in elements(host)
+        .into_iter()
+        .filter(|(id, e)| (e.top || panel == Some(id.as_str())) == top && (!w.modern || game_drawn(e)))
+    {
         let Some((px, py)) = place(&e, &panels, win) else { continue };
         // Its HUD window's opacity, over everything it draws.
-        let o = host.window_opacity(&w.window_opacity, &format!("hud:{mod_id}:{}", e.window));
+        let o = if panel == Some(mod_id.as_str()) {
+            1.
+        } else {
+            host.window_opacity(&w.window_opacity, &format!("hud:{mod_id}:{}", e.window))
+        };
         gu.opacity((o < 1.0).then_some(o));
         let (x, y) = (px * k.0, py * k.1);
         let r = match &e.kind {
@@ -1172,6 +1210,18 @@ pub(super) fn draw(gu: &mut super::super::game_ui::GameUi, w: &World, top: bool)
                 }
                 [x, y, bw * k.0, bh * k.1]
             }
+            #[cfg(target_os = "android")]
+            Kind::PlayerMarker { radius, heading, clip } => {
+                let mesh = vana_touch_pad::player_marker(egui::pos2(px, py), *radius, *heading);
+                gu.clip(Some([0., 0., clip[0] * k.0, clip[1] * k.1]));
+                for tri in mesh.indices.chunks_exact(3) {
+                    let verts = [tri[0], tri[1], tri[2], tri[2]].map(|i| mesh.vertices[i as usize]);
+                    let points = verts.map(|v| [v.pos.x * k.0, v.pos.y * k.1]);
+                    gu.quad(points, verts.map(|v| rgba(v.color.to_srgba_unmultiplied())));
+                }
+                gu.clip(None);
+                [x - radius * k.0, y - radius * k.1, 2. * radius * k.0, 2. * radius * k.1]
+            }
             Kind::Tri { pts, colour } => {
                 let p = pts.map(|pt| [(px + pt[0]) * k.0, (py + pt[1]) * k.1]);
                 let col = rgba(*colour);
@@ -1188,10 +1238,13 @@ pub(super) fn draw(gu: &mut super::super::game_ui::GameUi, w: &World, top: bool)
                 [x, y, pw, ph]
             }
         };
-        rects.push((mod_id, e.id.clone(), [r[0] / k.0, r[1] / k.1, r[2] / k.0, r[3] / k.1]));
+        if !e.top {
+            rects.push((mod_id, e.id.clone(), [r[0] / k.0, r[1] / k.1, r[2] / k.0, r[3] / k.1]));
+        }
     }
     gu.opacity(None);
     if top {
+        host.add_hud_rects(rects);
         return;
     }
     info.borrow_mut().hud_rects = rects;
