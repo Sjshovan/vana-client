@@ -186,7 +186,7 @@ fn install(mods: &Path, data: &Path, cfg: &mut Config, files: &[(&str, &[u8])]) 
         fs::write(&tmp, serde_json::to_vec_pretty(&grants)?)?;
         fs::rename(tmp, path)?;
     }
-    cfg.mods.push(ModRef::new(ID, false));
+    cfg.mods.push(ModRef::new(ID, true));
     Ok(true)
 }
 

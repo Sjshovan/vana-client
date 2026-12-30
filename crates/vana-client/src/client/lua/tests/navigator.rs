@@ -8,8 +8,8 @@ use mlua::Table;
 use std::path::Path;
 
 #[test]
-fn android_adds_navigator_disabled_and_keeps_player_choices() {
-    use super::super::{android_defaults_at, ensure_touch_controls, manifest, read_json};
+fn android_adds_navigator_enabled_and_keeps_player_choices() {
+    use super::super::{android_defaults_at, android_navigator, ensure_touch_controls, manifest, read_json};
     use std::fs;
     let root = std::env::temp_dir().join(format!("vana-gps-{}-{}", std::process::id(), getrandom::u64().unwrap()));
     let mods = root.join("mods");
@@ -25,7 +25,7 @@ fn android_adds_navigator_disabled_and_keeps_player_choices() {
     assert_eq!(m.id, "navigator");
     assert_eq!(m.permissions, ["input.capture"]);
     assert!(cfg.mods.iter().any(|r| r.name == "mobile-ui" && r.enabled));
-    assert!(cfg.mods.iter().any(|r| r.name == m.id && !r.enabled));
+    assert!(cfg.mods.iter().any(|r| r.name == m.id && r.active(Some("A"), Some("WAR")) == Some(true)));
     let mut granted = read_json(&grants);
     assert_eq!(granted["touch-controls"], prior["touch-controls"]);
     assert_eq!(granted["navigator"], serde_json::json!(["input.capture"]));
@@ -47,15 +47,17 @@ fn android_adds_navigator_disabled_and_keeps_player_choices() {
         .exec()
         .unwrap();
     assert!(!dir.join("tests").exists());
-    cfg.mods.iter_mut().find(|r| r.name == m.id).unwrap().enabled = true;
+    assert!(android_navigator::switch(&mut cfg.mods, "A", Some("WAR"), false));
     let mut cfg = serde_json::from_slice(&serde_json::to_vec(&cfg).unwrap()).unwrap();
     assert!(!android_defaults_at(&mods, &data, &mut cfg));
-    assert!(cfg.mods.iter().any(|r| r.name == m.id && r.enabled));
-    cfg.mods.iter_mut().find(|r| r.name == m.id).unwrap().enabled = false;
+    assert!(cfg.mods.iter().any(|r| r.name == m.id && !r.enabled));
+    assert!(android_navigator::switch(&mut cfg.mods, "A", Some("WAR"), true));
     granted["navigator"] = serde_json::json!([]);
     fs::write(&grants, serde_json::to_vec(&granted).unwrap()).unwrap();
+    let mut cfg = serde_json::from_slice(&serde_json::to_vec(&cfg).unwrap()).unwrap();
     assert!(!android_defaults_at(&mods, &data, &mut cfg));
-    assert!(!cfg.mods.iter().any(|r| r.name == m.id && r.enabled));
+    assert_eq!(cfg.mods.iter().filter(|r| r.name == m.id).count(), 1);
+    assert!(cfg.mods.iter().any(|r| r.name == m.id && r.enabled));
     assert_eq!(read_json(&grants), granted);
     fs::remove_dir_all(&root).unwrap();
 }
