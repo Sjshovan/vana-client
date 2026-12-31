@@ -33,6 +33,7 @@ pub(super) mod progress;
 mod removal;
 mod status;
 mod storage;
+mod zenith;
 use super::{distribution, firstrun, folder_pick, horizon, modern};
 use crate::config::{self, Config, ServerProfile};
 use crate::dat::library;
@@ -145,6 +146,8 @@ enum Page {
     Details,
     Edit,
     Custom,
+    Zenith,
+    ZenithReview,
     RepoDats,
     Folders,
     Manifest,
@@ -254,6 +257,7 @@ fn inspect(dir: &Path, progress: &horizon::Progress) -> anyhow::Result<Inspectio
 }
 
 enum Finished {
+    Zenith(distribution::zenith::Setup),
     BasesShared,
     ConfirmScan { play: bool },
     Removed(Vec<ServerProfile>),
@@ -277,6 +281,9 @@ enum RepoDatsState {
 }
 
 pub struct Picker {
+    zenith: Option<Arc<distribution::zenith::Setup>>,
+    zenith_key: Option<String>,
+    preset_count: usize,
     checked_bases: bool,
     removal: Option<removal::Removal>,
     repo_dats: Option<RepoDatsState>,
@@ -503,6 +510,7 @@ impl Picker {
             preset("Phoenix", overlay::PHOENIX),
             preset("Supernova", overlay::SUPERNOVA),
         ];
+        let preset_count = private.len();
         let retail = preset("Retail", RETAIL);
         for profile in cfg.server_profiles.values() {
             if profile.key() != retail.key() && !private.iter().any(|p| p.key() == profile.key()) {
@@ -532,9 +540,14 @@ impl Picker {
         let active = ServerProfile::from_config(cfg).key();
         // The two fixed rows are Retail and Custom server. The divider has no focus stop.
         let current = private.iter().position(|p| p.key() == active);
-        let home_row = current.map_or(0, |i| i + 2);
+        let zenith_key = private.iter().find(|p| zenith::managed(cfg, p)).map(ServerProfile::key);
+        let discovery = usize::from(zenith_key.is_none());
+        let home_row = current.map_or(0, |i| i + 2 + if i >= preset_count { discovery } else { 0 });
         Self {
             chosen: current.map_or_else(|| retail.clone(), |i| private[i].clone()),
+            zenith: None,
+            zenith_key,
+            preset_count,
             removal: None,
             launcher: false,
             app_update: Default::default(),
@@ -550,7 +563,7 @@ impl Picker {
             art: None,
             logo: None,
             import_profile: false,
-            nav: Nav { row: home_row, count: private.len() + 2, ..Default::default() },
+            nav: Nav { row: home_row, count: private.len() + 2 + discovery, ..Default::default() },
             retail,
             private,
             retired,
@@ -619,6 +632,8 @@ impl Picker {
             Page::Home if self.setup => "Choose a server",
             Page::Home => "Servers",
             Page::Custom => "Custom server",
+            Page::Zenith => "ZenithXI",
+            Page::ZenithReview => "Review ZenithXI",
             Page::Edit => "Edit connection",
             Page::Details => &self.chosen.name,
             Page::Folders => "Choose game files",
@@ -632,6 +647,9 @@ impl Picker {
         }
     }
     fn enter(&mut self, page: Page) {
+        if !matches!(page, Page::ZenithReview | Page::Busy) {
+            self.zenith = None;
+        }
         if !matches!(page, Page::Remove | Page::ConfirmDelete | Page::Busy) {
             self.removal = None;
         }
@@ -862,15 +880,39 @@ impl Picker {
         }
     }
 
+    fn can_bootstrap(base: &Path) -> bool {
+        !base.is_symlink()
+            && (!base.exists()
+                || firstrun::interrupted_install(base)
+                || std::fs::read_dir(base).is_ok_and(|mut d| d.next().is_none()))
+    }
+
+    fn install_base(
+        base: &Path,
+        progress: &horizon::Progress,
+        base_progress: &Arc<crate::install::Progress>,
+    ) -> anyhow::Result<PathBuf> {
+        progress.check()?;
+        progress.deferred_base.store(false, std::sync::atomic::Ordering::Relaxed);
+        if firstrun::ready_to_patch(base) {
+            base_progress.begin(crate::install::BaseStep::Update, "Checking saved updates", 0);
+        }
+        progress.report(horizon::Step::Idle, 0, 0, String::new());
+        anyhow::ensure!(
+            !base.is_symlink()
+                && (!base.exists() || firstrun::interrupted_install(base) || std::fs::read_dir(base)?.next().is_none()),
+            "Base folder already contains other files."
+        );
+        firstrun::run(base, base_progress)?;
+        Ok(base.join("FINAL FANTASY XI"))
+    }
+
     fn install_catseye(&mut self, cfg: &Config, dest: Option<PathBuf>, request: Request) {
         let root = dest.unwrap_or_else(|| self.catseye_update_root(cfg));
         let base = self.base_dir();
         let target = root.join("SquareEnix/FINAL FANTASY XI");
         let sources = Self::reuse_sources(cfg, &target, &base, &folder_pick::storage_root());
-        let can_bootstrap = !base.is_symlink()
-            && (!base.exists()
-                || firstrun::interrupted_install(&base)
-                || std::fs::read_dir(&base).is_ok_and(|mut d| d.next().is_none()));
+        let can_bootstrap = Self::can_bootstrap(&base);
         let installed = horizon::installed_source(&root.join("SquareEnix")).as_deref() == Some("catseye:main")
             && target.join("VTABLE.DAT").is_file();
         self.begin_catseye(installed && request != Request::Repair);
@@ -882,23 +924,7 @@ impl Picker {
         }
         self.go(Page::Busy);
         self.worker = Some(self.monitor().spawn(move || {
-            let install_base = || {
-                progress.check()?;
-                progress.deferred_base.store(false, std::sync::atomic::Ordering::Relaxed);
-                if firstrun::ready_to_patch(&base) {
-                    base_progress.begin(crate::install::BaseStep::Update, "Checking saved updates", 0);
-                }
-                progress.report(horizon::Step::Idle, 0, 0, String::new());
-                anyhow::ensure!(
-                    !base.is_symlink()
-                        && (!base.exists()
-                            || firstrun::interrupted_install(&base)
-                            || std::fs::read_dir(&base)?.next().is_none()),
-                    "Base folder already contains other files."
-                );
-                firstrun::run(&base, &base_progress)?;
-                Ok(base.join("FINAL FANTASY XI"))
-            };
+            let install_base = || Self::install_base(&base, &progress, &base_progress);
             let result = distribution::catseye(
                 &root,
                 sources,
@@ -1190,8 +1216,18 @@ impl Picker {
                         self.go(Page::Details);
                         return Action::Stay;
                     }
+                    // Keep discovery with the built-in servers. Saved profiles stay at the bottom.
+                    if i + 1 == self.preset_count
+                        && self.zenith_key.is_none()
+                        && self.nav.row(ui, u, "ZenithXI", "", None, Some(FileState::Setup))
+                    {
+                        self.home_row = self.nav.row;
+                        self.go(Page::Zenith);
+                        return Action::Stay;
+                    }
                 }
             }
+            Page::Zenith | Page::ZenithReview => return self.zenith_page(ui, u, cfg),
             Page::Custom => {
                 let form = &mut self.form;
                 self.nav.text(ui, u, "Host or IPv4 address", &mut form.host, 253);
@@ -1422,6 +1458,14 @@ impl Picker {
                         return Action::Stay;
                     }
                 }
+                if self.zenith_key.as_ref() == Some(&self.chosen.key()) {
+                    if self.nav.button(ui, u, "Update or repair ZenithXI", "Check the latest launcher files") {
+                        self.go(Page::Zenith);
+                    } else if self.nav.button(ui, u, "Remove server", "Review files and remove this server") {
+                        return self.remove_server(cfg, dir.as_ref());
+                    }
+                    return Action::Stay;
+                }
                 if self.download_button(ui, u, cfg, dir.as_deref(), false) {
                     return Action::Stay;
                 }
@@ -1481,7 +1525,11 @@ impl Picker {
             Page::Folders => {
                 ui.label(self.cwd.display().to_string());
                 if self.nav.button(ui, u, "Use this folder", "") {
-                    self.inspect_folder(&self.cwd.clone());
+                    if self.zenith_folder() {
+                        self.prepare_zenith(Some(self.cwd.clone()));
+                    } else {
+                        self.inspect_folder(&self.cwd.clone());
+                    }
                     return Action::Stay;
                 }
                 if self.nav.button(ui, u, "Up one level", "") {
@@ -1658,6 +1706,10 @@ impl Picker {
                         .join()
                         .unwrap_or_else(|_| Err(anyhow::anyhow!("Installation stopped.")));
                     match result {
+                        Ok(Finished::Zenith(setup)) => {
+                            self.zenith = Some(Arc::new(setup));
+                            self.enter(Page::ZenithReview);
+                        }
                         Ok(Finished::BasesShared) => {
                             self.storage = Default::default();
                             return self.previous();
@@ -1884,6 +1936,9 @@ impl Picker {
         catalogues.clear(&login);
         let _ = catalogues.save();
         self.private.retain(|x| x.key() != key);
+        if self.zenith_key.as_ref() == Some(&key) {
+            self.zenith_key = None;
+        }
         self.states.clear();
         self.history.clear();
         self.enter(Page::Home);
@@ -2135,6 +2190,48 @@ mod tests {
         assert!(ready.iter().any(|t| t == "Use this server"), "{ready:?}");
         assert!(ready.iter().any(|t| t == "Edit connection"), "{ready:?}");
         Ok(())
+    }
+
+    #[test]
+    fn zenith_discovery_keeps_the_active_saved_profile_focused() {
+        let mut cfg = Config::default();
+        let saved = preset("Local", "saved.example");
+        cfg.select_profile(&saved, "my-test-folder".into());
+        let mut picker = Picker::new(&cfg);
+        let ctx = egui::Context::default();
+        launcher_key(&mut picker, &cfg, &ctx, None);
+        launcher_key(&mut picker, &cfg, &ctx, Some(Key::Enter));
+        assert_eq!(picker.title(), "Local");
+        assert!(matches!(picker.back(), Action::Stay));
+        launcher_key(&mut picker, &cfg, &ctx, None);
+        launcher_key(&mut picker, &cfg, &ctx, Some(Key::ArrowUp));
+        launcher_key(&mut picker, &cfg, &ctx, Some(Key::Enter));
+        assert_eq!(picker.page, Page::Zenith);
+        assert!(picker.worker.is_none());
+    }
+
+    #[test]
+    fn zenith_setup_does_not_guess_a_login_or_download_while_browsing() {
+        let cfg = Config::default();
+        let mut picker = Picker::new(&cfg);
+        picker.enter(Page::Home);
+        let labels = screen_text(&mut picker, &cfg);
+        assert_eq!(labels.iter().filter(|s| *s == "ZenithXI").count(), 1, "{labels:?}");
+        assert!(picker.worker.is_none());
+        assert!(picker.private.iter().all(|p| p.name != "ZenithXI"));
+        let ctx = egui::Context::default();
+        launcher_key(&mut picker, &cfg, &ctx, None);
+        launcher_key(&mut picker, &cfg, &ctx, Some(Key::ArrowUp));
+        assert_eq!(picker.nav.row, picker.private.len() + 2);
+        launcher_key(&mut picker, &cfg, &ctx, Some(Key::Enter));
+        assert_eq!(picker.page, Page::Zenith);
+        let setup = screen_text(&mut picker, &cfg);
+        assert!(setup.iter().any(|s| s == "Import launcher folder"));
+        assert!(setup.iter().any(|s| s == "Check ZenithXI downloads"));
+        assert!(picker.worker.is_none());
+        assert!(matches!(picker.back(), Action::Stay));
+        assert_eq!(picker.page, Page::Home);
+        assert!(picker.worker.is_none());
     }
 
     #[test]
@@ -2660,11 +2757,12 @@ mod tests {
                         "VanaDreams",
                         "Phoenix",
                         "Supernova",
+                        "ZenithXI",
                     ];
                     let rows: Vec<_> = labels.iter().copied().filter(|s| choices.contains(s)).collect();
                     assert_eq!(rows, choices, "{labels:?}");
                     assert!(!labels.contains(&"Eden"));
-                    assert_eq!(labels.iter().filter(|&&s| s == "Set up").count(), 6);
+                    assert_eq!(labels.iter().filter(|&&s| s == "Set up").count(), 7);
                     assert!(!labels.contains(&"Offline"), "{labels:?}");
                 }
                 assert!(

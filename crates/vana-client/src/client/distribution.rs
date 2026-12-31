@@ -16,6 +16,7 @@ use std::{
 
 pub(super) mod overlay;
 mod transport;
+pub(super) mod zenith;
 static CLIENT: LazyLock<transport::Client> = LazyLock::new(transport::Client::new);
 
 use super::horizon::Step;
@@ -286,8 +287,16 @@ fn parallel<T: Sync>(
     })
 }
 
-/// Publish only complete streams. The Windows launcher's six-digit SHA-1 prefix is
-/// an update hint, not a signature. HTTPS authenticates the source.
+// CatsEyeXI publishes a short SHA-1 change tag. ZenithXI supplies the entire SHA-256.
+fn matches_tag(expected: &str, short: &str, hash: &str) -> bool {
+    match expected.len() {
+        6 => expected == short,
+        64 => expected == hash,
+        _ => false,
+    }
+}
+
+/// Publish only complete streams from the selected provider.
 fn receive(
     root: &Path,
     rel: &str,
@@ -303,7 +312,7 @@ fn receive(
     let part = path.with_added_extension("vana-part");
     ensure!(!part.is_symlink(), "Linked partial file");
     let (actual, hash) = stream(input, fs::File::create(&part)?, 1 << 30, progress)?;
-    ensure!(actual == tag, "Incomplete or outdated file {rel}");
+    ensure!(matches_tag(tag, &actual, &hash), "Incomplete or outdated file {rel}");
     if !writer.lock().unwrap().adopt(Path::new(rel), &part, &hash)? {
         fs::rename(part, path).with_context(|| format!("Installing {rel}"))?;
     }
@@ -316,7 +325,15 @@ fn matching_hash(file: &Path, tag: &str, progress: &Progress) -> Result<Option<S
     }
     ensure!(!file.is_symlink(), "Linked game file");
     let (short, hash) = stream(&mut fs::File::open(file)?, io::sink(), 1 << 30, progress)?;
-    Ok((short == tag).then_some(hash))
+    Ok(matches_tag(tag, &short, &hash).then_some(hash))
+}
+
+#[derive(Clone, Copy)]
+enum Delivery {
+    Remote(usize),
+    // A limited endpoint has no base game files, even for a one-file repair.
+    Overrides(&'static str),
+    Local,
 }
 
 fn sync(
@@ -324,6 +341,17 @@ fn sync(
     sources: &[PathBuf],
     files: &Assets,
     workers: usize,
+    progress: &Progress,
+    fetch: impl Fn(&str, &Asset, &Mutex<Writer>) -> Result<()> + Sync,
+) -> Result<()> {
+    sync_from(root, sources, files, Delivery::Remote(workers), progress, fetch)
+}
+
+fn sync_from(
+    root: &Path,
+    sources: &[PathBuf],
+    files: &Assets,
+    delivery: Delivery,
     progress: &Progress,
     fetch: impl Fn(&str, &Asset, &Mutex<Writer>) -> Result<()> + Sync,
 ) -> Result<()> {
@@ -336,7 +364,7 @@ fn sync(
         .filter(|p| p.as_path() != root && !horizon::incomplete(p) && !p.is_symlink())
         .filter_map(|p| Index::open(p).ok().map(|index| (p.as_path(), index)))
         .collect();
-    let result = sync_assets(root, &sources, files, workers, progress, &writer, fetch);
+    let result = sync_assets(root, &sources, files, delivery, progress, &writer, fetch);
     // The pending marker blocks play until all files validate. Keep good downloads on retry.
     let mut completed = writer.into_inner().unwrap();
     if result.is_ok() {
@@ -353,7 +381,7 @@ fn sync_assets(
     root: &Path,
     sources: &[(&Path, Index)],
     files: &Assets,
-    workers: usize,
+    delivery: Delivery,
     progress: &Progress,
     writer: &Mutex<Writer>,
     fetch: impl Fn(&str, &Asset, &Mutex<Writer>) -> Result<()> + Sync,
@@ -374,15 +402,24 @@ fn sync_assets(
                 ensure!(writer.lock().unwrap().reuse(rel, &path, hash)?, "Damaged shared DAT {name}");
             }
         } else {
-            // The server owns the DLL, tables and install metadata. Match only
-            // numbered DATs and media. Media is copied into the destination.
+            // Only a full SHA-256 can qualify a DLL or file table for reuse.
+            // These are copied into the profile and rechecked, never pooled.
             let mut found = false;
-            if crate::dat::library::numbered(rel) || name.starts_with("sound") || name.starts_with("mov/") {
+            if file.tag.len() == 64
+                || crate::dat::library::numbered(rel)
+                || name.starts_with("sound")
+                || name.starts_with("mov/")
+            {
                 for (source, index) in sources {
                     let object = index.lookup(rel);
+                    let from = if name == "FFXiMain.dll" && crate::dat::own_ffximain(source).is_file() {
+                        Path::new(crate::dat::OWN_FFXIMAIN)
+                    } else {
+                        rel
+                    };
                     let local = match &object {
                         Some(p) => p.clone(),
-                        None => match horizon::checked(source, rel) {
+                        None => match horizon::checked(source, from) {
                             Ok(p) => p,
                             Err(_) => continue,
                         },
@@ -412,10 +449,17 @@ fn sync_assets(
         Ok(())
     })?;
     let missing = missing.into_inner().unwrap();
+    if let Delivery::Overrides(prefix) = delivery {
+        let count = missing.iter().filter(|(_, file)| !file.url.starts_with(prefix)).count();
+        if count != 0 {
+            return Err(NeedBase(count).into());
+        }
+    }
     // A large difference justifies trying Square Enix once. Once a completed
     // base has participated in this comparison, fetch the entire remainder
     // through the same rate-limited client, regardless of how old the server is.
-    if missing.len() > BASE_THRESHOLD
+    if matches!(delivery, Delivery::Remote(_))
+        && missing.len() > BASE_THRESHOLD
         && !sources.iter().any(|(game, _)| {
             (game.parent().is_some_and(crate::dat::library::is_base)
                 || (!horizon::managed(game) && game.join(crate::patch::STAMP_FILE).is_file()))
@@ -424,8 +468,13 @@ fn sync_assets(
     {
         return Err(NeedBase(missing.len()).into());
     }
+    let (workers, action) = match delivery {
+        Delivery::Remote(workers) => (workers, "downloaded"),
+        Delivery::Overrides(_) => (PARALLEL, "downloaded"),
+        Delivery::Local => (PARALLEL, "imported"),
+    };
     let downloaded = AtomicUsize::new(0);
-    progress.report(Step::Changes, 0, missing.len() as u64, format!("0 / {} files downloaded", missing.len()));
+    progress.report(Step::Changes, 0, missing.len() as u64, format!("0 / {} files {action}", missing.len()));
     parallel(&missing, workers, progress, |_, &(name, file)| {
         fetch(name, file, writer)?;
         let n = downloaded.fetch_add(1, Ordering::Relaxed) + 1;
@@ -433,7 +482,7 @@ fn sync_assets(
             Step::Changes,
             n as u64,
             missing.len() as u64,
-            format!("{n} / {} files downloaded", missing.len()),
+            format!("{n} / {} files {action}", missing.len()),
         );
         Ok(())
     })
@@ -1090,6 +1139,24 @@ mod tests {
         result?;
         assert_eq!(first?, b"abc");
         assert_eq!(second?, b"def");
+        Ok(())
+    }
+
+    #[test]
+    fn zenith_full_hash_is_checked_on_both_receipt_and_reuse() -> Result<()> {
+        let dir = std::env::temp_dir().join(format!("vana-zenith-hash-{}", std::process::id()));
+        fs::create_dir_all(&dir)?;
+        let p = Progress::default();
+        let writer = Mutex::new(Writer::open(&dir)?);
+        let hash = "ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad";
+        let path = dir.join("VTABLE.DAT");
+        receive(&dir, "VTABLE.DAT", &mut &b"abc"[..], hash, &p, &writer)?;
+        assert_eq!(matching_hash(&path, hash, &p)?.as_deref(), Some(hash));
+        let wrong = format!("{}00", &hash[..62]);
+        assert_eq!(matching_hash(&path, &wrong, &p)?, None);
+        assert!(receive(&dir, "VTABLE.DAT", &mut &b"bad"[..], hash, &p, &writer).is_err());
+        assert_eq!(fs::read(path)?, b"abc");
+        fs::remove_dir_all(dir)?;
         Ok(())
     }
 

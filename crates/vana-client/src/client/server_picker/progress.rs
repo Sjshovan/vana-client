@@ -13,6 +13,11 @@ const BASE: &[&str] =
 const CAT: &[&str] =
     &["Read CatsEyeXI file lists", "Check and reuse local files", "Download server changes", "Verify installation"];
 const FULL: &[&str] = &[CAT[0], BASE[0], BASE[1], BASE[2], BASE[3], CAT[1], CAT[2], CAT[3]];
+const ZENITH: &[&str] = &["Read ZenithXI file list", CAT[1], CAT[2], CAT[3]];
+const ZENITH_FULL: &[&str] = &[ZENITH[0], BASE[0], BASE[1], BASE[2], BASE[3], CAT[1], CAT[2], CAT[3]];
+const IMPORT: &[&str] = &[ZENITH[0], CAT[1], "Import game files", CAT[3]];
+const ZENITH_DOWNLOAD: &str = "zenithxi:game";
+const ZENITH_IMPORT: &str = "zenithxi:import";
 const ZIP: &[&str] = &["Download packages", "Install game files", "Verify installation", "Clean up"];
 const DAT: &[&str] = &["Download server DATs", "Link shared files", "Apply server DATs", ZIP[2], ZIP[3]];
 const DAT_WITH_BASE: &[&str] = &[BASE[0], BASE[1], BASE[2], BASE[3], DAT[0], DAT[1], DAT[2], DAT[3], DAT[4]];
@@ -35,6 +40,8 @@ pub(super) struct Status {
 impl Picker {
     pub(super) fn monitor(&self) -> Monitor {
         let host = match self.chosen.host.as_str() {
+            _ if self.zenith_busy() && self.zenith.as_ref().is_some_and(|s| s.local().is_some()) => ZENITH_IMPORT,
+            _ if self.zenith_busy() => ZENITH_DOWNLOAD,
             HORIZON => HORIZON,
             horizon::DREAMS => horizon::DREAMS,
             distribution::CAT => distribution::CAT,
@@ -107,6 +114,7 @@ impl Monitor {
             HORIZON => "HorizonXI",
             horizon::DREAMS => "VanaDreams",
             distribution::CAT => "CatsEyeXI",
+            ZENITH_DOWNLOAD | ZENITH_IMPORT => "ZenithXI",
             overlay::PHOENIX => "Phoenix",
             overlay::SUPERNOVA => "Supernova",
             _ => "FFXI",
@@ -129,7 +137,8 @@ impl Monitor {
 
     fn status(&self) -> Option<Status> {
         let t = self.progress.transfer.lock().unwrap();
-        let cat = self.host == distribution::CAT;
+        let cat = matches!(self.host, distribution::CAT | ZENITH_DOWNLOAD);
+        let full = if self.host == ZENITH_DOWNLOAD { ZENITH_FULL } else { FULL };
         let dat = overlay::preset(self.host).is_some();
         if t.step == Step::Idle {
             let p = self.base.as_ref()?;
@@ -146,7 +155,7 @@ impl Monitor {
             }
             return Some(Status {
                 steps: if cat {
-                    FULL
+                    full
                 } else if dat {
                     DAT_WITH_BASE
                 } else {
@@ -172,7 +181,11 @@ impl Monitor {
                     _ => 3,
                 };
                 if self.base.is_some() && !self.progress.deferred_base.load(Ordering::Relaxed) {
-                    (FULL, if i == 0 { 0 } else { 4 + i })
+                    (full, if i == 0 { 0 } else { 4 + i })
+                } else if self.host == ZENITH_IMPORT {
+                    (IMPORT, i)
+                } else if self.host == ZENITH_DOWNLOAD {
+                    (ZENITH, i)
                 } else {
                     (CAT, i)
                 }
