@@ -55,6 +55,9 @@ impl Picker {
             Page::AppUpdate => (3, "App update", app_update::version()),
             Page::Home => (1, "Connections", "Ready means the game files are available on this device."),
             Page::Custom => (1, "Connection details", "Use a hostname or a local network address."),
+            Page::Zenith | Page::ZenithReview => (1, "Server profile", "ZenithXI"),
+            Page::Folders if self.zenith_folder() => (2, "Device storage", "Choose the ZenithXI launcher folder."),
+            Page::Busy if self.zenith_busy() => (2, "Game files", "ZenithXI"),
             Page::Details => (1, "Server profile", "Check the connection and select your installation."),
             Page::Edit => (1, "Connection details", &self.chosen.name),
             Page::Library => {

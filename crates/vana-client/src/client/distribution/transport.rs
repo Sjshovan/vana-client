@@ -1,4 +1,4 @@
-//! One request budget for every CatsEye check, manifest, file and retry in this process.
+//! One request budget per provider for its checks, manifests, files and retries.
 use anyhow::{Result, bail, ensure};
 use std::{
     sync::{
@@ -20,7 +20,7 @@ impl Gate {
     // Reserve only the next start. Queued workers must see any new server pause.
     fn reserve(&mut self, now: Instant) -> Result<Duration> {
         if let Some(end) = self.paused_until.filter(|end| *end > now) {
-            bail!("CatsEyeXI downloads paused. Retry in {} seconds.", (end - now).as_secs().max(1));
+            bail!("Downloads paused. Retry in {} seconds.", (end - now).as_secs().max(1));
         }
         if let Some(next) = self.next.filter(|next| *next > now) {
             return Ok(next - now);
@@ -50,7 +50,7 @@ impl Client {
     }
 
     #[cfg(test)]
-    fn for_test() -> Self {
+    pub(super) fn for_test() -> Self {
         Self::configured(false)
     }
 
@@ -116,9 +116,9 @@ impl Client {
                         let now = Instant::now();
                         let end = now.checked_add(delay).unwrap_or(now + Duration::from_secs(86400));
                         gate.paused_until = gate.paused_until.max(Some(end));
-                        bail!("CatsEyeXI downloads paused by server (HTTP {status}). Resume later.");
+                        bail!("Downloads paused by server (HTTP {status}). Resume later.");
                     }
-                    ensure!((500..600).contains(&status) && attempt < 2, "CatsEyeXI returned HTTP {status}");
+                    ensure!((500..600).contains(&status) && attempt < 2, "Server returned HTTP {status}");
                 }
                 Err(e)
                     if attempt < 2
@@ -230,7 +230,12 @@ mod tests {
 
     #[test]
     fn redirects_and_permanent_refusals_do_not_retry() -> Result<()> {
-        for response in ["302 Found\r\nLocation: /other", "403 Forbidden", "404 Not Found"] {
+        for response in [
+            "302 Found\r\nLocation: /other",
+            "307 Temporary Redirect\r\nLocation: /other",
+            "403 Forbidden",
+            "404 Not Found",
+        ] {
             let (url, server) = serve(&[response])?;
             let error = Client::for_test().get(&url, &AtomicBool::new(false)).unwrap_err();
             assert!(error.to_string().contains(&response[..3]), "{error}");
